@@ -1,0 +1,97 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfigError, loadConfig, parseConfig, type Env } from './config.js';
+
+const VARS = [
+  'GS_TARGET_DIR',
+  'GS_WRITER_PROFILE',
+  'GS_WRITER_MODEL',
+  'GS_REVIEWER_PROFILE',
+  'GS_REVIEWER_MODEL',
+  'GS_EFFORT',
+] as const;
+
+const validEnv: Env = {
+  GS_TARGET_DIR: './target',
+  GS_WRITER_PROFILE: 'writer-profile',
+  GS_WRITER_MODEL: 'writer-model',
+  GS_REVIEWER_PROFILE: 'reviewer-profile',
+  GS_REVIEWER_MODEL: 'reviewer-model',
+  GS_EFFORT: 'high',
+};
+
+describe('parseConfig', () => {
+  const cwd = resolve('/work');
+
+  it('returns a typed config from valid settings', () => {
+    expect(parseConfig(validEnv, cwd)).toEqual({
+      targetDir: resolve(cwd, 'target'),
+      writer: { profile: 'writer-profile', model: 'writer-model' },
+      reviewer: { profile: 'reviewer-profile', model: 'reviewer-model' },
+      effort: 'high',
+    });
+  });
+
+  it('trims whitespace from values', () => {
+    const config = parseConfig({ ...validEnv, GS_WRITER_MODEL: '  spaced  ' }, cwd);
+    expect(config.writer.model).toBe('spaced');
+  });
+
+  it('defaults effort to medium when unset or blank', () => {
+    expect(parseConfig({ ...validEnv, GS_EFFORT: undefined }, cwd).effort).toBe('medium');
+    expect(parseConfig({ ...validEnv, GS_EFFORT: '  ' }, cwd).effort).toBe('medium');
+  });
+
+  it('rejects an unknown effort level', () => {
+    expect(() => parseConfig({ ...validEnv, GS_EFFORT: 'extreme' }, cwd)).toThrow(ConfigError);
+    expect(() => parseConfig({ ...validEnv, GS_EFFORT: 'extreme' }, cwd)).toThrow(/GS_EFFORT/);
+  });
+
+  it.each(VARS.filter((name) => name !== 'GS_EFFORT'))('names %s when it is missing', (name) => {
+    const env = { ...validEnv, [name]: undefined };
+    expect(() => parseConfig(env, cwd)).toThrow(ConfigError);
+    expect(() => parseConfig(env, cwd)).toThrow(`Missing required setting ${name}.`);
+  });
+
+  it('treats a blank value as missing', () => {
+    expect(() => parseConfig({ ...validEnv, GS_REVIEWER_PROFILE: '   ' }, cwd)).toThrow(
+      'Missing required setting GS_REVIEWER_PROFILE.',
+    );
+  });
+});
+
+describe('loadConfig', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'gs-config-'));
+    for (const name of VARS) vi.stubEnv(name, undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const name of VARS) Reflect.deleteProperty(process.env, name);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('loads settings from a .env file', () => {
+    const lines = Object.entries(validEnv).map(([key, value]) => `${key}=${value ?? ''}`);
+    writeFileSync(join(dir, '.env'), lines.join('\n'));
+
+    const config = loadConfig('.env', dir);
+    expect(config.targetDir).toBe(resolve(dir, 'target'));
+    expect(config.effort).toBe('high');
+  });
+
+  it('uses process.env when no .env file exists', () => {
+    for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
+
+    expect(loadConfig('.env', dir).writer.profile).toBe('writer-profile');
+  });
+
+  it('reports missing settings when nothing is configured', () => {
+    expect(() => loadConfig('.env', dir)).toThrow('Missing required setting GS_TARGET_DIR.');
+  });
+});
