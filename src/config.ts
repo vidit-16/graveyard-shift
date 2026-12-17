@@ -9,7 +9,12 @@ export interface ModelSettings {
   model: string;
 }
 
-export interface Config {
+export interface ScoutSettings {
+  stateDir: string;
+  target: string;
+}
+
+export interface Config extends ScoutSettings {
   targetDir: string;
   writer: ModelSettings;
   reviewer: ModelSettings;
@@ -45,6 +50,7 @@ export function parseConfig(env: Env, cwd: string = process.cwd()): Config {
   }
 
   return {
+    ...parseScoutSettings(env, cwd),
     targetDir: resolve(cwd, required(env, 'GS_TARGET_DIR')),
     writer: {
       profile: required(env, 'GS_WRITER_PROFILE'),
@@ -58,11 +64,32 @@ export function parseConfig(env: Env, cwd: string = process.cwd()): Config {
   };
 }
 
-/** Loads `.env` (if present) into process.env, then validates and returns the config. */
-export function loadConfig(envFile: string = '.env', cwd: string = process.cwd()): Config {
+export function parseScoutSettings(env: Env, cwd: string = process.cwd()): ScoutSettings {
+  const target = env.GS_TARGET?.trim() || 'date-fns';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(target)) {
+    throw new ConfigError(`Invalid value for GS_TARGET: "${target}". Expected a target name.`);
+  }
+  return {
+    stateDir: resolve(cwd, env.GS_STATE_DIR?.trim() || '.graveyard'),
+    target,
+  };
+}
+
+function loadEnv(envFile: string, cwd: string): void {
   const envPath = resolve(cwd, envFile);
   if (existsSync(envPath)) {
     process.loadEnvFile(envPath);
   }
+}
+
+/** Loads `.env` (if present) into process.env, then validates and returns the config. */
+export function loadConfig(envFile: string = '.env', cwd: string = process.cwd()): Config {
+  loadEnv(envFile, cwd);
   return parseConfig(process.env, cwd);
+}
+
+/** Scout does not need agent models or an existing local target directory. */
+export function loadScoutSettings(envFile: string = '.env', cwd: string = process.cwd()): ScoutSettings {
+  loadEnv(envFile, cwd);
+  return parseScoutSettings(process.env, cwd);
 }

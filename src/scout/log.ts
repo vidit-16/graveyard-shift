@@ -1,0 +1,22 @@
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export type Log = (step: string, event: string, duration: number) => void;
+
+export function createLog(projectDir: string): Log {
+  const dir = join(projectDir, 'runs');
+  mkdirSync(dir, { recursive: true });
+  let timestamp = Date.now();
+  for (;;) {
+    const file = join(dir, `${new Date(timestamp).toISOString().replaceAll(':', '-')}-scout.log`);
+    try {
+      writeFileSync(file, '', { flag: 'wx' });
+      return (step, event, duration) => {
+        appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), step, event, duration }) + '\n');
+      };
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+      timestamp++;
+    }
+  }
+}

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigError, loadConfig, parseConfig, type Env } from './config.js';
+import { ConfigError, loadConfig, loadScoutSettings, parseConfig, parseScoutSettings, type Env } from './config.js';
 
 const VARS = [
   'GS_TARGET_DIR',
@@ -12,6 +12,7 @@ const VARS = [
   'GS_REVIEWER_MODEL',
   'GS_EFFORT',
 ] as const;
+const SCOUT_VARS = ['GS_STATE_DIR', 'GS_TARGET'] as const;
 
 const validEnv: Env = {
   GS_TARGET_DIR: './target',
@@ -28,6 +29,8 @@ describe('parseConfig', () => {
   it('returns a typed config from valid settings', () => {
     expect(parseConfig(validEnv, cwd)).toEqual({
       targetDir: resolve(cwd, 'target'),
+      stateDir: resolve(cwd, '.graveyard'),
+      target: 'date-fns',
       writer: { profile: 'writer-profile', model: 'writer-model' },
       reviewer: { profile: 'reviewer-profile', model: 'reviewer-model' },
       effort: 'high',
@@ -62,17 +65,38 @@ describe('parseConfig', () => {
   });
 });
 
+describe('parseScoutSettings', () => {
+  const cwd = resolve('/work');
+
+  it('defaults blank Scout settings', () => {
+    expect(parseScoutSettings({ GS_STATE_DIR: ' ', GS_TARGET: ' ' }, cwd)).toEqual({
+      stateDir: resolve(cwd, '.graveyard'), target: 'date-fns',
+    });
+  });
+
+  it('trims overrides and resolves the state directory relative to cwd', () => {
+    expect(parseScoutSettings({ GS_STATE_DIR: ' ./state ', GS_TARGET: ' another-repo ' }, cwd)).toEqual({
+      stateDir: resolve(cwd, 'state'), target: 'another-repo',
+    });
+    expect(parseScoutSettings({ GS_STATE_DIR: cwd }, '/elsewhere').stateDir).toBe(cwd);
+  });
+
+  it('rejects paths as target names', () => {
+    expect(() => parseScoutSettings({ GS_TARGET: '../other' }, cwd)).toThrow(ConfigError);
+  });
+});
+
 describe('loadConfig', () => {
   let dir: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'gs-config-'));
-    for (const name of VARS) vi.stubEnv(name, undefined);
+    for (const name of [...VARS, ...SCOUT_VARS]) vi.stubEnv(name, undefined);
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    for (const name of VARS) Reflect.deleteProperty(process.env, name);
+    for (const name of [...VARS, ...SCOUT_VARS]) Reflect.deleteProperty(process.env, name);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -89,6 +113,11 @@ describe('loadConfig', () => {
     for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
 
     expect(loadConfig('.env', dir).writer.profile).toBe('writer-profile');
+  });
+
+  it('loads Scout settings without requiring agent settings', () => {
+    writeFileSync(join(dir, '.env'), 'GS_STATE_DIR=state\nGS_TARGET=other\n');
+    expect(loadScoutSettings('.env', dir)).toEqual({ stateDir: join(dir, 'state'), target: 'other' });
   });
 
   it('reports missing settings when nothing is configured', () => {
