@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { main, parseLimit } from './cli.js';
+import { HuntTempFailure } from './index.js';
+import type { Outcome } from './results.js';
 
 const mocks = vi.hoisted(() => ({ loadHuntSettings: vi.fn(), runHunt: vi.fn() }));
 vi.mock('../config.js', () => ({ loadHuntSettings: mocks.loadHuntSettings }));
-vi.mock('./index.js', () => ({ runHunt: mocks.runHunt }));
+vi.mock('./index.js', async (original) => ({ ...await original<typeof import('./index.js')>(), runHunt: mocks.runHunt }));
 
 describe('Hunt CLI', () => {
   it('defaults to three and accepts a positive integer override', () => {
@@ -31,13 +33,25 @@ describe('Hunt CLI', () => {
     }
   });
 
-  it('returns tempfail for a Hunt error carrying exit code 75', async () => {
-    const print = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('prints completed verdicts and unfinished errors even when Hunt stops with exit 75', async () => {
+    const print = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const outcome: Outcome = { key: 'finished', target: 'test', sha: 'sha', promptHash: 'hash',
+      verdict: 'possible-bug', attempts: [], review: null };
     try {
-      mocks.runHunt.mockRejectedValueOnce(Object.assign(new Error('three infrastructure failures'), { exitCode: 75 }));
+      mocks.loadHuntSettings.mockReturnValue({ stateDir: 'state' });
+      mocks.runHunt.mockImplementationOnce(async (...args: Parameters<typeof import('./index.js').runHunt>) => {
+        await Promise.resolve();
+        args[4]?.([{ key: 'failed', error: 'offline' }, { key: 'waiting' }]);
+        throw new HuntTempFailure('three infrastructure failures', [outcome]);
+      });
       expect(await main([])).toBe(75);
+      expect(error).toHaveBeenCalledWith('Unfinished: failed — offline');
+      expect(error).toHaveBeenCalledWith('Unfinished: waiting — not attempted');
+      expect(print).toHaveBeenCalledWith(expect.stringContaining('1 possible-bug'));
     } finally {
       print.mockRestore();
+      error.mockRestore();
     }
   });
 

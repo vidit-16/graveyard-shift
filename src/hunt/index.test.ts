@@ -201,7 +201,8 @@ describe('Hunt', () => {
   it.each([
     ['test', 'approve', 'approved'], ['test', 'reject', 'rejected-by-reviewer'], ['test', 'no-edit', 'rejected-by-reviewer'],
     ['test', 'invalid', 'unreviewed'], ['claim', 'approve', 'approved'], ['claim', 'reject', 'disputed'],
-    ['claim', 'claim', 'disputed'], ['claim', 'no-edit', 'disputed'],
+    ['test', 'claim', 'rejected-by-reviewer'], ['claim', 'claim', 'disputed'], ['claim', 'no-edit', 'disputed'],
+    ['claim', 'invalid', 'unreviewed'],
   ])('gives a rejected %s one revision (%s → %s)', async (initial, revision, verdict) => {
     captureOverride = (call) => {
       const next = call === 1 ? initial : revision;
@@ -381,7 +382,9 @@ describe('Hunt', () => {
       edited = false;
       return response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: unchanged.' });
     };
-    await expect(runHunt(root, settings, 7, runner)).rejects.toMatchObject({ exitCode: 75 });
+    await expect(runHunt(root, settings, 7, runner)).rejects.toMatchObject({
+      exitCode: 75, outcomes: [{ key: survivors[2]?.key, verdict: 'equivalent' }],
+    });
     expect(prompts()).toHaveLength(6);
     expect(outcomeLines()).toHaveLength(1);
     expect(outcomeLines()[0]).toContain(survivors[2]?.key);

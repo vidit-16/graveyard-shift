@@ -76,6 +76,10 @@ async function runSteps(journal: ScoutJournal, log: Log, steps: OmegaDurableTask
 
 export class HuntTempFailure extends Error {
   readonly exitCode = 75;
+
+  constructor(message: string, readonly outcomes: readonly Outcome[], options?: ErrorOptions) {
+    super(message, options);
+  }
 }
 
 export type Unfinished = { key: string; error?: string };
@@ -222,7 +226,9 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               await journal.run([activity(`infrastructure:${identity}`, () => { throw new Error(message); })]);
             }
             candidateLog(identity, 'infrastructure failure; left unfinished', Date.now() - started, message);
-            if (failures >= 3) throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', { cause: error });
+            if (failures >= 3) {
+              throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', outcomes, { cause: error });
+            }
           }
         }
         log('hunt', 'finished', Date.now() - start);
