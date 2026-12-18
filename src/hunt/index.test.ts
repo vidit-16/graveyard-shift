@@ -168,15 +168,52 @@ describe('Hunt', () => {
     expect(prompts()[2]).toContain('failed the writer check');
   });
 
+  const cancelled = { outcome: { status: 'cancelled' }, incomplete: { reason: 'cancelled' }, exit_classification: 'cancelled' };
+
+  it('counts a cancellation at 95% of the timeout with exit 143 as a failed attempt', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      failUntil = 2;
+      captureOverride = () => {
+        vi.advanceTimersByTime(171_000);
+        return response(cancelled, 143);
+      };
+      expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
+      expect(prompts()).toHaveLength(2);
+      expect(prompts()[1]).toContain('reached --timeout');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
-    { limit: '--timeout', result: response({ outcome: { status: 'cancelled', reason: 'timeout' } }, 143) },
-    { limit: '--max-model-requests', result: response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1) },
-  ])('counts hitting $limit without an edit as a real failure', async ({ limit, result }) => {
+    { elapsedMs: 170_999, code: 143 },
+    { elapsedMs: 180_000, code: 130 },
+  ])('resumes the same attempt after cancellation at $elapsedMs ms with exit $code', async ({ elapsedMs, code }) => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      failUntil = 1;
+      captureOverride = () => {
+        vi.advanceTimersByTime(elapsedMs);
+        return response(cancelled, code);
+      };
+      await expect(hunt()).rejects.toThrow('Tirion did not complete and changed no files (cancelled: cancelled)');
+      expect(prompts()).toHaveLength(1);
+      expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+      captureOverride = undefined;
+      expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }] }]);
+      expect(prompts()[1]).toBe(prompts()[0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts hitting --max-model-requests without an edit as a real failure', async () => {
     failUntil = 2;
-    captureOverride = () => result;
+    captureOverride = () => response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
     expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
     expect(prompts()).toHaveLength(2);
-    expect(prompts()[1]).toContain(`reached ${limit}`);
+    expect(prompts()[1]).toContain('reached --max-model-requests');
   });
 
   it.each([
