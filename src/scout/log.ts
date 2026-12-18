@@ -28,7 +28,7 @@ export function createNightLog(projectDir: string) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
     resumed = true;
   }
-  return { resumed, write(role: Role, message: string, duration?: number) {
+  return { date, resumed, write(role: Role, message: string, duration?: number) {
     const time = new Date(Date.now());
     const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
     const seconds = Math.round((duration ?? 0) / 1000);
