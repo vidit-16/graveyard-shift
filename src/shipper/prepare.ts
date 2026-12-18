@@ -1,0 +1,61 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadCandidates } from '../hunt/index.js';
+import { huntIdentity, type Outcome } from '../hunt/results.js';
+import { activity, type ScoutJournal } from '../journal.js';
+import type { Runner } from '../scout/runner.js';
+import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
+import { survivorKey } from '../scout/survivors.js';
+import type { Target } from '../scout/target.js';
+import type { Proposal } from './combine.js';
+
+export function shipInputs(stateDir: string, target: string) {
+  const { sha, survivors } = loadCandidates(stateDir, target);
+  if (!sha || !commitPattern.test(sha)) throw new Error('Run Scout with commit metadata before shipping.');
+  const file = join(stateDir, 'outcomes.jsonl');
+  const outcomes = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line) as Outcome).filter((item) => item.sha === sha && item.target === target) : [];
+  const candidates = new Map(survivors.map((item) => [survivorKey(item), item]));
+  const approved = new Map(outcomes.filter(({ verdict }) => verdict === 'approved').map((outcome) => [outcome.key, outcome]));
+  const groups = new Map<string, Proposal[]>();
+  for (const outcome of approved.values()) {
+    const item = candidates.get(outcome.key);
+    if (!item) throw new Error('Approved survivor is not in the Scout summary.');
+    const name = encodeURIComponent(huntIdentity(outcome.key, outcome.promptHash));
+    const artifact = readFileSync(join(stateDir, 'approved', target, sha, `${name}.patch`), 'utf8');
+    const separator = artifact.indexOf('\n\n');
+    const patch = artifact.slice(separator + 2);
+    const attempt = outcome.attempts.at(-1);
+    if (!artifact.startsWith('Graveyard Shift: ') || separator === -1 || attempt?.review?.decision !== 'approve' ||
+        attempt.verification?.verdict !== 'accepted' || createHash('sha256').update(patch).digest('hex') !== attempt.patchSha256) {
+      throw new Error(`Approved patch does not match the verified outcome for ${outcome.key}.`);
+    }
+    const claims = [item, ...(attempt.verification.killed ?? []).flatMap((key) => {
+      const sibling = candidates.get(key);
+      return sibling?.file === item.file && outcomes.some((other) => other.key === key && other.verdict === 'covered' &&
+        other.coveredBy === outcome.key && other.promptHash === outcome.promptHash) ? [sibling] : [];
+    })];
+    const proposals = groups.get(item.file) ?? [];
+    proposals.push({ key: outcome.key, patch, claims });
+    groups.set(item.file, proposals);
+  }
+  const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({ file, proposals }));
+  return { sha, files };
+}
+
+export async function prepareShipper(projectDir: string, stateDir: string, name: string, target: Target,
+  sha: string, runner: Runner, journal: ScoutJournal) {
+  const worktree = join(stateDir, 'work', name, 'shipper');
+  const packageDir = join(worktree, target.packageDir);
+  const git = gitRunner(runner);
+  const setup = checkoutActivities(projectDir, worktree, packageDir, target, sha, git, runner, activity);
+  const receipt = await journal.run(setup);
+  for (const step of receipt.steps) {
+    if (step.status !== 'succeeded') throw new Error(`${step.stepId}: ${step.error ?? step.status}`);
+  }
+  if (receipt.steps.length !== setup.length || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
+    throw new Error('Shipper checkout is not at the scanned commit.');
+  }
+  return { worktree, packageDir, git };
+}

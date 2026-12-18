@@ -128,7 +128,10 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   }
   const json = readFileSync(reportFile, 'utf8');
   const status = mutantStatus(json, survivor);
-  if (status === undefined) throw new Error(`Exact mutant at ${range} was not found.`);
+  if (status === undefined) {
+    if (requireAll) return reject('mutant', `Exact mutant at ${range} was not found.`);
+    throw new Error(`Exact mutant at ${range} was not found.`);
+  }
   if (status !== 'Killed') return reject('mutant', `Exact mutant at ${range} was ${status}.`);
 
   const killed = siblings.filter((item) => mutantStatus(json, item) === 'Killed').map(survivorKey);
