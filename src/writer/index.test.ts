@@ -71,7 +71,7 @@ describe('Writer', () => {
         final_text: 'Adds negative input coverage.', answer: 'Not used', usage: { session: tokens } });
       const capture = vi.fn().mockResolvedValue({ stdout, stderr: 'progress\n', code: 1, signal: null });
       const result = await writeTest({ capture }, settings, dir, attemptDir, 'the prompt');
-      expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, omitEnvPrefix: 'npm_', args: [
+      expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, tirionRole: 'writer', args: [
         '-p', 'the prompt', '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
         '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
         '--access', 'workspace', '--timeout', '180', '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', dir,

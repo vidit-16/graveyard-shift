@@ -7,7 +7,7 @@ import { shortHash } from '../scout/batches.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
-import { runHunt } from './index.js';
+import { runHunt, type Unfinished } from './index.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Outcome } from './results.js';
 
 const sha = 'a'.repeat(40);
@@ -260,7 +260,7 @@ describe('Hunt', () => {
     };
     const run = () => runHunt(root, settings, 2, runner);
     expect(await run()).toMatchObject([{ key: next.key, verdict: 'equivalent-claimed' }]);
-    expect(await run()).toMatchObject([{ key: survivor.key, verdict: 'equivalent-claimed' }, { key: next.key }]);
+    expect(await run()).toMatchObject([{ key: next.key }, { key: survivor.key, verdict: 'equivalent-claimed' }]);
     expect(prompts()).toHaveLength(3);
     const nights = readdirSync(join(root, 'runs')).filter((file) => file.startsWith('night-'));
     expect(nights).toHaveLength(1);
@@ -286,6 +286,26 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(6);
     expect(outcomeLines()).toHaveLength(1);
     expect(outcomeLines()[0]).toContain(survivors[2]?.key);
+  });
+
+  it('gets past three repeat infrastructure failures across restarts', async () => {
+    const survivors = Array.from({ length: 4 }, (_, index) => {
+      const item = { ...survivor, line: 10 + index, endLine: 10 + index };
+      return { ...item, key: survivorKey(item) };
+    });
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors }));
+    captureOverride = (call) => {
+      if (!prompts()[call - 1]?.includes('line 13')) throw new Error('persistent launch failure');
+      edited = false;
+      return response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: unchanged.' });
+    };
+    const report = vi.fn<(items: Unfinished[]) => void>();
+    await expect(runHunt(root, settings, 4, runner, report)).rejects.toMatchObject({ exitCode: 75 });
+    expect(report.mock.lastCall?.[0].map(({ key }) => key)).toEqual(survivors.map(({ key }) => key));
+    expect(report.mock.lastCall?.[0].slice(0, 3).map(({ error }) => error)).toEqual(
+      Array<unknown>(3).fill(expect.stringContaining('persistent launch failure')));
+    expect(await runHunt(root, settings, 1, runner, report)).toMatchObject([{ key: survivors[3]?.key }]);
+    expect(report.mock.lastCall?.[0]).toHaveLength(3);
   });
 
   it('leaves the same attempt unfinished if the exact mutant is missing', async () => {

@@ -24,7 +24,7 @@ describe('Hunt CLI', () => {
         { verdict: 'equivalent-claimed' }, { verdict: 'unrealistic-claimed' }, { verdict: 'unrealistic-claimed' }]);
       expect(await main(['--limit', '2'], 'test-cwd')).toBe(0);
       expect(mocks.loadHuntSettings).toHaveBeenCalledWith('.env', 'test-cwd');
-      expect(mocks.runHunt).toHaveBeenCalledWith('test-cwd', settings, 2);
+      expect(mocks.runHunt).toHaveBeenCalledWith('test-cwd', settings, 2, undefined, expect.any(Function));
       expect(print).toHaveBeenCalledWith(expect.stringContaining('1 accepted, 1 stubborn, 1 equivalent-claimed, 2 unrealistic-claimed'));
     } finally {
       print.mockRestore();

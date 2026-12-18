@@ -15,7 +15,9 @@ export async function main(args: readonly string[], cwd = process.cwd()): Promis
   try {
     const limit = parseLimit(args);
     const settings = loadHuntSettings('.env', cwd);
-    const outcomes = await runHunt(cwd, settings, limit);
+    const outcomes = await runHunt(cwd, settings, limit, undefined, (items) => {
+      for (const { key, error } of items) console.error(`Unfinished: ${key} — ${error ?? 'not attempted'}`);
+    });
     const counts = { accepted: 0, stubborn: 0, 'equivalent-claimed': 0, 'unrealistic-claimed': 0 };
     for (const { verdict } of outcomes) counts[verdict]++;
     const summary = Object.entries(counts).map(([verdict, count]) => `${String(count)} ${verdict}`).join(', ');

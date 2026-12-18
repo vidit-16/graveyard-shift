@@ -14,6 +14,7 @@ import { loadTarget } from '../scout/target.js';
 import { buildPrompt, type Failure } from '../writer/index.js';
 import { runAttempt, type JournaledAttempt } from './attempt.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Attempt, type Claim, type Outcome } from './results.js';
+import { orderCandidates } from './order.js';
 
 type Candidate = Survivor & { key: string };
 interface Summary { target?: string; sha?: string; survivors: Candidate[] }
@@ -53,10 +54,12 @@ function loggedActivity(log: Log, id: string, handler: OmegaDurableTaskStepHandl
   });
 }
 
+class FailedStep extends Error {}
+
 async function runSteps(journal: ScoutJournal, log: Log, steps: OmegaDurableTaskStepDefinition[]) {
   const receipt = await journal.run(steps);
   for (const step of receipt.steps) {
-    if (step.status !== 'succeeded') throw new Error(`${step.stepId}: ${step.error ?? step.status}`);
+    if (step.status !== 'succeeded') throw new FailedStep(`${step.stepId}: ${step.error ?? step.status}`);
     if (step.replayed) log(step.stepId, 'replayed', 0);
   }
   if (receipt.steps.length !== steps.length) throw new Error('Hunt did not receive all journal results.');
@@ -67,8 +70,10 @@ export class HuntTempFailure extends Error {
   readonly exitCode = 75;
 }
 
+export type Unfinished = { key: string; error?: string };
+
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
-  runner: CaptureRunner = createRunner(settings.stateDir)): Promise<Outcome[]> {
+  runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void): Promise<Outcome[]> {
   const { stateDir, target: name } = settings;
   const jsonLog = createLog(projectDir, 'hunt');
   const night = createNightLog(projectDir);
@@ -103,14 +108,28 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       if (!commitPattern.test(sha)) throw new Error('Could not determine the commit scanned by Scout.');
       const journal = await openScoutJournal(stateDir, `hunt:${name}`, sha);
       const logged = (id: string, handler: OmegaDurableTaskStepHandler) => loggedActivity(log, id, handler);
+      const unfinished = new Map<string, Unfinished>();
       try {
         const setup = checkoutActivities(projectDir, worktree, packageDir, target, sha, git, runner, logged);
         const template = readTemplate(projectDir, 'writer-prompt.md');
         const promptHash = shortHash(template);
-        const candidates = summary.survivors.slice(0, limit).map((item) => {
+        const history = new Map<string, { failures: number; error?: string }>();
+        const completedSteps = new Set(await journal.completedSteps());
+        for (const step of [...await journal.failedSteps()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+          const first = step.stepId.startsWith('src/') ? 0 : step.stepId.indexOf(':src/') + 1;
+          if (first === 0 && !step.stepId.startsWith('src/')) continue;
+          const identity = step.stepId.slice(first);
+          const failures = (history.get(identity)?.failures ?? 0) + 1;
+          history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
+        }
+        let remaining = limit;
+        const candidates = orderCandidates(summary.survivors.map((item) => {
           const key = survivorKey(item);
-          return { item, key, identity: huntIdentity(key, promptHash) };
-        });
+          const identity = huntIdentity(key, promptHash);
+          const previous = history.get(identity);
+          if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
+          return { item, key, identity, failures: previous?.failures ?? 0 };
+        })).filter(({ identity }) => completedSteps.has(identity) || remaining-- > 0);
         if (night.resumed) {
           const eligible = new Set([...setup.map(({ stepId }) => stepId), ...candidates.flatMap(({ identity }) => [
             identity, `attempt:1:${identity}`, `attempt:2:${identity}`,
@@ -178,13 +197,18 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               return { result: outcome };
             })]);
             outcomes.push(outcome);
+            unfinished.delete(key);
             failures = 0;
             needsReset = false;
           } catch (error) {
             failures++;
             needsReset = true;
-            candidateLog(identity, 'infrastructure failure; left unfinished', Date.now() - started,
-              error instanceof Error ? error.message : String(error));
+            const message = error instanceof Error ? error.message : String(error);
+            unfinished.set(key, { key, error: message });
+            if (!(error instanceof FailedStep)) {
+              await journal.run([activity(`infrastructure:${identity}`, () => { throw new Error(message); })]);
+            }
+            candidateLog(identity, 'infrastructure failure; left unfinished', Date.now() - started, message);
             if (failures >= 3) throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', { cause: error });
           }
         }
@@ -192,6 +216,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         return outcomes;
       } finally {
         journal.close();
+        for (const { key, error } of unfinished.values()) log(key, 'unfinished', 0, error);
+        if (unfinished.size) report?.([...unfinished.values()]);
       }
     } finally {
       unlock();

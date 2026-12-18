@@ -5,7 +5,7 @@ import type { HuntSettings } from '../config.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
 
-const TIRION_TIMEOUT_SECONDS = 180;
+import { TIRION_TIMEOUT_SECONDS } from '../crew.js';
 
 export interface Failure {
   failedCheck: string;
@@ -115,7 +115,7 @@ export async function writeTest(runner: Pick<CaptureRunner, 'capture'>, settings
       '--reasoning-effort', settings.effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
       '--access', 'workspace', '--timeout', String(TIRION_TIMEOUT_SECONDS), '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', packageDir],
     cwd: packageDir,
-    omitEnvPrefix: 'npm_',
+    tirionRole: 'writer',
   }).catch((error: unknown) => {
     throw new Error(`Could not start Tirion (${settings.tirionBin}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   });
