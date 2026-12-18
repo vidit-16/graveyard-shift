@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { publishOutcome, type Outcome } from '../hunt/results.js';
 import { openProofLedger, recordVerdict, verifyLedger } from '../ledger.js';
 import type { Command } from '../scout/runner.js';
+import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 import { runShip } from './index.js';
 import type { Fetch } from './remote.js';
@@ -17,6 +18,9 @@ let settings: GithubSettings;
 let scanned: string;
 let ref: string | null;
 let pushed: string[];
+let branches: Map<string, string>;
+let openedHeads: Map<string, number>;
+let commandOutage: (request: Command) => boolean;
 let prs: number;
 let losePush: boolean;
 let losePR: boolean;
@@ -30,11 +34,29 @@ let writerCalls: number;
 let outOfScope: boolean;
 let reviewerCalls: number;
 let issuesRead: number;
+let confirmStatus: string[];
 const secret = 'shipping-secret-for-tests';
 const model = { profile: 'fixture', model: 'writer' };
 const reviewer = { profile: 'fixture', model: 'reviewer' };
 const fork = 'https://github.com/alice/project.git';
 const review = { decision: 'approve', reason: 'Valid regression.', model: reviewer.model, promptHash: 'review', calls: [] } as const;
+
+function scout(items: Survivor[]) {
+  writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha: scanned,
+    survivors: items.map((item) => ({ ...item, key: survivorKey(item) })) }));
+}
+
+async function approve(item: Survivor, text: string, promptHash = 'prompt') {
+  const made = await proposal(join(root, 'repo'), item, text);
+  const outcome: Outcome = { key: made.key, sha: scanned, target: settings.target, promptHash, verdict: 'approved',
+    review: { ...review, calls: [] }, attempts: [{ number: 1, writer: { answer: null, tokens: null, subscription_covered_usd_micros: null },
+      writerModel: model.model, review: { ...review, calls: [] }, verification: { verdict: 'accepted', failedCheck: null, evidence: 'Killed.' },
+      patchSha256: createHash('sha256').update(made.patch).digest('hex') }] };
+  const ledger = openProofLedger(settings.stateDir);
+  try { recordVerdict(ledger, outcome, made.patch, model, reviewer); }
+  finally { ledger.close?.(); }
+  publishOutcome(settings.stateDir, outcome, made.patch);
+}
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'gs-ship-test-'));
@@ -48,18 +70,14 @@ beforeEach(async () => {
   for (const file of ['stryker.gs.mjs.template', 'vitest.stryker.config.ts.template', 'reviewer-prompt.md', 'writer-prompt.md']) {
     writeFileSync(join(root, 'templates', file), readFileSync(join('templates', file), 'utf8'));
   }
-  const made = await proposal(repo, mutant(1), 'test 1');
-  writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha: scanned, survivors: [{ ...mutant(1), key: made.key }] }));
-  const outcome: Outcome = { key: made.key, sha: scanned, target: settings.target, promptHash: 'prompt', verdict: 'approved',
-    review: { ...review, calls: [] }, attempts: [{ number: 1, writer: { answer: null, tokens: null, subscription_covered_usd_micros: null },
-      writerModel: model.model, review: { ...review, calls: [] }, verification: { verdict: 'accepted', failedCheck: null, evidence: 'Killed.' },
-      patchSha256: createHash('sha256').update(made.patch).digest('hex') }] };
-  const ledger = openProofLedger(settings.stateDir);
-  try { recordVerdict(ledger, outcome, made.patch, model, reviewer); }
-  finally { ledger.close?.(); }
-  publishOutcome(settings.stateDir, outcome, made.patch);
+  scout([mutant(1)]);
+  await approve(mutant(1), 'test 1');
   ref = null;
   pushed = [];
+  branches = new Map();
+  openedHeads = new Map();
+  commandOutage = () => false;
+  confirmStatus = [];
   prs = 0;
   losePush = false;
   losePR = false;
@@ -91,16 +109,22 @@ function ship(afterStep?: (id: string) => void, local = false) {
       cpSync(join(root, 'repo'), staging, { recursive: true });
       return '';
     }
-    if (args[0] === 'ls-remote') return ref ? `${ref}\t${args.at(-1) ?? ''}\n` : '';
+    if (args[0] === 'ls-remote') {
+      const requested = args.at(-1) ?? '';
+      const sha = branches.get(requested) ?? (pushed.length === 0 ? ref : null);
+      return sha ? `${sha}\t${requested}\n` : '';
+    }
     if (args[0] === 'push') {
-      const sha = args.at(-1)?.split(':')[0];
-      if (!sha) throw new Error('Missing SHA.');
+      const [sha, branch] = args.at(-1)?.split(':') ?? [];
+      if (!sha || !branch) throw new Error('Missing SHA or branch.');
       await git(['cat-file', '-e', sha], cwd);
       pushed.push(sha);
+      branches.set(branch, sha);
       ref = sha;
       if (losePush) { losePush = false; throw new Error(secret); }
       return '';
     }
+    if (commandOutage(request)) throw new Error('Temporary tool failure (ENOSPC).');
     return runner.run(request);
   };
   const fetcher = vi.fn<Fetch>(async (url, init) => {
@@ -112,12 +136,14 @@ function ship(afterStep?: (id: string) => void, local = false) {
       parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } });
     if (url.pathname.endsWith('/pulls') && init?.method === 'GET') {
       const refName = url.searchParams.get('head')?.split(':')[1];
-      return Response.json(prs ? [{ number: 1, head: { ref: refName, repo: { full_name: settings.repo } } }] : []);
+      const number = openedHeads.get(refName ?? '');
+      return Response.json(number ? [{ number, head: { ref: refName, repo: { full_name: settings.repo } } }] : []);
     }
     if (url.pathname.endsWith('/pulls')) {
-      prs++;
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { head: string };
+      openedHeads.set(body.head, ++prs);
       if (losePR) { losePR = false; throw new Error(secret); }
-      return Response.json({ number: 1 });
+      return Response.json({ number: prs });
     }
     if (url.pathname.startsWith('/repos/alice/project/labels/')) {
       const name = url.pathname.split('/').at(-1) ?? '';
@@ -136,10 +162,18 @@ function ship(afterStep?: (id: string) => void, local = false) {
       }
       return Response.json(labels.map((name) => ({ name })));
     }
-    if (url.pathname === '/api/qualitygates/project_status') return Response.json({ projectStatus: { status: statuses[pushed.length - 1] ?? 'NONE' } });
-    if (url.pathname === '/api/ce/component') return Response.json({ current: { id: 'task', status: 'SUCCESS' } });
-    if (url.pathname === '/api/ce/task') return Response.json({ task: { id: 'task', status: 'SUCCESS', analysisId: 'analysis',
-      componentKey: settings.sonarProject, pullRequest: '1', scannerContext: `sonar.scm.revision=${stale ? scanned : ref ?? ''}` } });
+    if (url.pathname === '/api/qualitygates/project_status') {
+      expect(url.searchParams.get('projectKey')).toBe(settings.sonarProject);
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      return Response.json({ projectStatus: { status: confirmStatus.shift() ?? statuses[pushed.length - 1] ?? 'NONE' } });
+    }
+    if (url.pathname.startsWith('/api/ce/')) return new Response(null, { status: 401 });
+    if (url.pathname === '/api/project_pull_requests/list') {
+      expect(url.searchParams.get('project')).toBe(settings.sonarProject);
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      return Response.json({ pullRequests: [{ key: String(prs), status: { qualityGateStatus: statuses[pushed.length - 1] },
+        analysisDate: '2026-01-01T01:00:00Z', commit: { sha: stale ? scanned : ref } }] });
+    }
     if (url.pathname === '/api/issues/search') {
       expect(url.searchParams.get('pullRequest')).toBe('1');
       issuesRead++;
@@ -183,7 +217,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   losePR = true;
   await expect(ship()).rejects.toThrow(/^pr-opened:.*GitHub request failed/);
   expect(prs).toBe(1);
-  for (const stage of ['pr-opened', 'gate-deadline', 'gate-result', 'labelled', 'shipment', 'reported', 'finished']) {
+  for (const stage of ['pr-opened', 'gate-deadline', 'gate-result', 'labelled', 'shipment', 'reported']) {
     if (stage === 'labelled') {
       loseLabel = true;
       await expect(ship()).rejects.toThrow(/^labelled:.*GitHub request failed/);
@@ -198,7 +232,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   expect(repoLabels).toEqual(labels);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect((await git(['diff', '--name-only', scanned, ref ?? 'invalid'], worktree)).trim()).toBe(testPath);
-  expect((await git(['log', '-1', '--format=%s', ref ?? 'invalid'], worktree)).trim()).toBe(`Add regression tests for ${source}.`);
+  expect((await git(['log', '-1', '--format=%an%n%s', ref ?? 'invalid'], worktree)).trim()).toBe('Graveyard Shift\nAdd tests for add');
   expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
   expect(mailboxLogs()).not.toContain(secret);
   const logs = join(root, 'runs');
@@ -207,7 +241,10 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   const milestones = readFileSync(join(logs, night ?? 'missing'), 'utf8');
   expect(milestones.match(/handed to shipper/g)).toHaveLength(1);
   expect(milestones.match(/handed to reporter/g)).toHaveLength(1);
-  expect(milestones.match(/PR #1 opened, SonarQube passed/g)).toHaveLength(1);
+  expect(milestones.match(/add -> PR #1 opened, SonarQube passed/g)).toHaveLength(1);
+  expect(milestones.match(/add -> 1 tests combined, 1 survivors killed/g)).toHaveLength(1);
+  expect(milestones.match(/add -> pushed graveyard-shift\//g)).toHaveLength(1);
+  expect(await ship()).toEqual([]);
   expect(verifyLedger(settings.stateDir).count).toBe(2);
   const ledger = openProofLedger(settings.stateDir);
   try {
@@ -247,15 +284,107 @@ it('discards an out-of-scope repair without a second commit or review', async ()
   expect(pushed).toHaveLength(1);
 }, 60_000);
 
-it.each(['NONE', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {
+it.each(['NONE', 'missing', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {
   stale = status === 'stale';
-  statuses = [stale ? 'OK' : 'NONE'];
+  statuses = status === 'missing' ? [] : [stale ? 'OK' : 'NONE'];
   const [result] = await ship();
   expect(result?.gate).toBe('no-verdict');
   expect(labels).toEqual(['needs-you']);
   expect(writerCalls).toBe(0);
-  expect(elapsed).toBe(stale ? 600_000 : 0);
+  expect(elapsed).toBe(stale ? 600_000 : 60_000);
 }, 60_000);
+
+it('waits when the public PR analysis and quality gate disagree', async () => {
+  confirmStatus = ['ERROR'];
+  const [result] = await ship();
+  expect(result?.gate).toBe('passed');
+  expect(elapsed).toBe(15_000);
+  expect(issuesRead).toBe(0);
+}, 60_000);
+
+it('ships the newest approval and resumes a numbered batch for later approvals the same night', async () => {
+  scout([mutant(1), mutant(2)]);
+  await approve(mutant(1), 'test 1\nnewest approval', 'changed-prompt');
+  statuses = ['OK', 'OK'];
+  await expect(ship((id) => { if (id === 'finished') throw new Error('Stopped after finish.'); })).rejects.toThrow('Stopped after finish.');
+  expect(pushed).toHaveLength(1);
+  const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
+  expect(await git(['show', `${pushed[0] ?? ''}:${testPath}`], worktree)).toContain('newest approval');
+  expect(await ship()).toEqual([]);
+  await approve(mutant(2), 'test 2');
+  await expect(ship((id) => { if (id.startsWith('pushed:')) throw new Error('Stopped after second batch push.'); }))
+    .rejects.toThrow('Stopped after second batch push.');
+  const [second] = await ship();
+  const firstHead = [...openedHeads.keys()][0];
+  expect(second).toMatchObject({ head: `${firstHead ?? ''}-2`, pr: { number: 2 }, survivors: [survivorKey(mutant(2))] });
+  expect(await git(['show', `${pushed[1] ?? ''}:${testPath}`], worktree)).toBe('old\ntest 2\nend\n');
+  expect(pushed).toHaveLength(2);
+  expect(await ship()).toEqual([]);
+}, 60_000);
+
+it('skips shipped survivors even without the logs but retries a dropped patch the next night', async () => {
+  scout([mutant(1), mutant(2)]);
+  await approve(mutant(2), 'broken');
+  const [initial] = await ship();
+  expect(initial?.survivors).toEqual([survivorKey(mutant(1))]);
+  expect(initial?.dropped[0]?.reason).toContain('broken: Test failed');
+  expect(await ship()).toEqual([]);
+  rmSync(join(root, 'runs'), { recursive: true });
+  const now = Date.now();
+  const time = vi.spyOn(Date, 'now').mockReturnValue(now + 86_400_000);
+  try {
+    const [next] = await ship();
+    expect(next).toMatchObject({ pr: null, survivors: [] });
+    expect(next?.dropped[0]?.key).toContain(survivorKey(mutant(2)));
+    expect(next?.head).not.toBe(initial?.head);
+    expect(prs).toBe(1);
+    expect(pushed).toHaveLength(1);
+  } finally { time.mockRestore(); }
+}, 60_000);
+
+it('retries a final check without journalizing its outage as a rejection', async () => {
+  await expect(ship((id) => { if (id.startsWith('combined:')) throw new Error('Stopped after combine.'); })).rejects.toThrow('Stopped after combine.');
+  commandOutage = ({ args }) => args.includes('stryker');
+  const retry = ship();
+  await expect(retry).rejects.toMatchObject({ exitCode: 75, results: [] });
+  await expect(retry).rejects.toThrow('verified:');
+  expect(pushed).toEqual([]);
+  commandOutage = () => false;
+  expect(await ship()).toMatchObject([{ pr: { number: 1 }, dropped: [] }]);
+}, 60_000);
+
+it('continues other files during outages, stopping after the third consecutive failure', async () => {
+  const repo = join(root, 'repo');
+  const items = [mutant(1)];
+  for (const name of ['b', 'c', 'd', 'e', 'f']) {
+    mkdirSync(join(repo, 'src', name));
+    const file = `src/${name}/index.ts`;
+    writeFileSync(join(repo, file), 'first\nsecond\nthird\n');
+    writeFileSync(join(repo, 'src', name, 'test.ts'), 'old\nend\n');
+    items.push({ ...mutant(1), file });
+  }
+  await git(['add', '--', 'src'], repo);
+  await git(['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'Add more test fixtures.'], repo);
+  scanned = (await git(['rev-parse', 'HEAD'], repo)).trim();
+  scout(items);
+  for (const item of items) await approve(item, 'test 1');
+  statuses = Array.from({ length: items.length }, () => 'OK');
+  const failed = new Set<string>();
+  commandOutage = ({ args }) => {
+    const index = args.indexOf('--mutate');
+    const file = index < 0 ? undefined : args[index + 1]?.split(':')[0];
+    if (!file || file === 'src/b/index.ts') return false;
+    failed.add(file);
+    return true;
+  };
+  await expect(ship()).rejects.toMatchObject({ exitCode: 75, results: [{ file: 'src/b/index.ts', pr: { number: 1 } }] });
+  expect([...failed]).toEqual([source, 'src/c/index.ts', 'src/d/index.ts', 'src/e/index.ts']);
+  expect(existsSync(join(settings.stateDir, 'ship-fixture.pending'))).toBe(true);
+  commandOutage = () => false;
+  expect((await ship()).filter(({ pr }) => pr)).toHaveLength(items.length);
+  expect(pushed).toHaveLength(items.length);
+  expect(prs).toBe(items.length);
+}, 90_000);
 
 it('reports and seals a local PR without claiming a quality verdict', async () => {
   const [result] = await ship(undefined, true);

@@ -55,10 +55,10 @@ export function createRunner(stateDir: string): CaptureRunner {
     const worker = fileURLToPath(new URL(tirionRole ? '../tirion-worker.js' : './command-worker.js', import.meta.url));
     const extraEnv = tirionRole ? parseTirionEnvNames(process.env.GS_TIRION_ENV) : [];
     const workerArgs = tirionRole ? [tirionRole, command, extraEnv.join(','), ...args] : [command, ...args];
-    const parentEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GS_(?:GITHUB|SONAR)_TOKEN$/i.test(key)));
+    const parentEnv = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([key]) => !/^GS_(?:GITHUB|SONAR)_TOKEN$/i.test(key)));
     const child = spawn(process.execPath, [worker, commandLockPath(stateDir), String(process.pid), ...workerArgs], {
       cwd,
-      env: tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : { ...parentEnv, ...env },
+      env: tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : parentEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Let the worker finish a command if the owner alone is killed. Recovery waits for its lock.
       detached: process.platform !== 'win32',

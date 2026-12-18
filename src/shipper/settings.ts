@@ -1,10 +1,15 @@
-import { ConfigError, parseScoutSettings, type Env, type ScoutSettings } from '../config.js';
+import { ConfigError, loadEnv, parseScoutSettings, type Env, type ScoutSettings } from '../config.js';
 
 export type LocalSettings = ScoutSettings & { mode: 'local' };
 export type GithubSettings = ScoutSettings & { mode: 'github'; repo: string; token: string; sonarProject: string; sonarToken?: string };
 export type ShipSettings = LocalSettings | GithubSettings;
 
 export const repoPattern = /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i;
+
+export function loadShipSettings(envFile = '.env', cwd = process.cwd()): ShipSettings {
+  loadEnv(envFile, cwd);
+  return parseShipSettings(process.env, cwd);
+}
 
 export function parseShipSettings(env: Env, cwd = process.cwd()): ShipSettings {
   const common = parseScoutSettings(env, cwd);

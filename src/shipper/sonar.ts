@@ -9,7 +9,7 @@ export const gateClock: GateClock = { now: Date.now, wait: setTimeout };
 export const gateTimeout = 10 * 60_000;
 const interval = 15_000;
 
-type Task = { id?: string; analysisId?: string; status?: string; pullRequest?: string; componentKey?: string; revision?: string; scannerContext?: string };
+type Analysis = { key: string; status?: { qualityGateStatus?: string }; analysisDate: string; commit?: { sha?: string } };
 type GateStatus = { projectStatus?: { status?: string } };
 export type SonarIssue = { key: string; component: string; rule: string; line: number | null; message: string };
 type Issues = { issues: SonarIssue[]; paging?: { total?: number } };
@@ -18,36 +18,40 @@ export function sonarCloud(settings: GithubSettings, fetcher: Fetch, clock = gat
   const project = settings.sonarProject;
   const headers = settings.sonarToken ? { Authorization: `Bearer ${settings.sonarToken}` } : {};
   const secrets = [settings.token, ...(settings.sonarToken ? [settings.sonarToken] : [])];
-  const client = (fetch: Fetch) => jsonClient('SonarQube', 'https://sonarcloud.io', fetch, headers, secrets);
-  const request = client(fetcher);
+  const client = (fetch: Fetch, auth = {}) => jsonClient('SonarQube', 'https://sonarcloud.io', fetch, auth, secrets);
+  const request = client(fetcher, headers);
   const query = (params: Record<string, string>) => new URLSearchParams(params).toString();
   return {
     async gate(number: number, sha: string, deadline: number): Promise<SonarVerdict> {
       if (clock.now() >= deadline) return 'no-verdict';
       const pullRequest = String(number);
-      const signal = AbortSignal.timeout(Math.max(1, deadline - clock.now()));
-      const send = client((url, init) => fetcher(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }));
-      while (clock.now() < deadline) {
+      let noGateDeadline = Infinity;
+      const until = () => Math.min(deadline, noGateDeadline);
+      const send = client((url, init) => {
+        const signal = AbortSignal.timeout(Math.max(1, until() - clock.now()));
+        return fetcher(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+      });
+      const analyses = `/api/project_pull_requests/list?${query({ project })}`;
+      const current = async () => (await send<{ pullRequests: Analysis[] }>(analyses)).pullRequests.find((pr) => pr.key === pullRequest);
+      while (clock.now() < until()) {
         try {
-          const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
-          const status = projectStatus?.status;
-          if (status === 'OK' || status === 'ERROR' || status === 'NONE') {
-            const { current } = await send<{ current?: Task }>(`/api/ce/component?${query({ component: project, pullRequest })}`);
-            if (current?.id && current.status === 'SUCCESS') {
-              const { task } = await send<{ task?: Task }>(`/api/ce/task?${query({ id: current.id, additionalFields: 'scannerContext' })}`);
-              const revision = task?.revision ?? /^\s*sonar\.scm\.revision=([0-9a-f]+)\s*$/m.exec(task?.scannerContext ?? '')?.[1];
-              if (task?.id === current.id && task.status === 'SUCCESS' && task.componentKey === project && task.pullRequest === pullRequest &&
-                  task.analysisId && revision === sha) {
-                // Check the immutable analysis too: the PR status can change between these requests.
-                const pinned = await send<GateStatus>(`/api/qualitygates/project_status?${query({ analysisId: task.analysisId })}`);
-                if (clock.now() < deadline && pinned.projectStatus?.status === status) {
-                  return status === 'OK' ? 'passed' : status === 'ERROR' ? 'failed' : 'no-verdict';
-                }
+          const analysis = await current();
+          if (analysis?.commit?.sha === sha) {
+            const status = analysis.status?.qualityGateStatus;
+            if (!status || status === 'NONE') noGateDeadline = Math.min(noGateDeadline, clock.now() + 60_000);
+            else if (status === 'OK' || status === 'ERROR') {
+              noGateDeadline = Infinity;
+              const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
+              if (projectStatus?.status === status) {
+                // The PR-wide gate is mutable. Reject it if the analysis changed during confirmation.
+                const confirmed = await current();
+                if (confirmed?.commit?.sha === sha && confirmed.analysisDate === analysis.analysisDate &&
+                    confirmed.status?.qualityGateStatus === status && clock.now() < until()) return status === 'OK' ? 'passed' : 'failed';
               }
             }
-          }
+          } else noGateDeadline = Infinity;
         } catch { /* No trustworthy answer yet, including transient service or permission errors. */ }
-        const remaining = deadline - clock.now();
+        const remaining = until() - clock.now();
         if (remaining > 0) await clock.wait(Math.min(remaining, interval));
       }
       return 'no-verdict';

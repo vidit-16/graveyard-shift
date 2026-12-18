@@ -84,7 +84,7 @@ export function parseScoutSettings(env: Env, cwd: string = process.cwd()): Scout
   };
 }
 
-function loadEnv(envFile: string, cwd: string): void {
+export function loadEnv(envFile: string, cwd: string): void {
   const envPath = resolve(cwd, envFile);
   if (existsSync(envPath)) {
     process.loadEnvFile(envPath);

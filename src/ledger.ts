@@ -98,8 +98,29 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
   return { count, latestHash };
 }
 
+/** Read shipped survivors from sealed receipts, including receipts predating batch numbers. */
+export function shippedSurvivors(stateDir: string, target: string, destination: string): Set<string> {
+  const survivors = new Set<string>();
+  if (!existsSync(ledgerPath(stateDir))) return survivors;
+  const ledger = openProofLedger(stateDir);
+  try {
+    for (const { decision } of requireIntact(ledger).entries) {
+      if (decision.subject.kind !== 'graveyard-shift-shipment') continue;
+      const receipt = decision.metadata?.evidenceProofReceipt as JsonObject | undefined;
+      const metadata = receipt?.metadata as JsonObject | undefined;
+      if (metadata?.target !== target || !Array.isArray(metadata.survivors)) continue;
+      const url = typeof metadata.url === 'string' ? metadata.url.toLowerCase() : '';
+      const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url)?.[1];
+      const recorded = metadata.destination ?? (repo ? `github:${repo}` : url.startsWith('file:') ? 'local' : null);
+      if (recorded !== destination) continue;
+      for (const key of metadata.survivors) if (typeof key === 'string') survivors.add(key);
+    }
+    return survivors;
+  } finally { ledger.close?.(); }
+}
+
 /** Shipper holds the same state-owner lock as Hunt. One receipt records the final state of the PR. */
-export function recordShipment(ledger: PromotionLedger, target: string, result: ShipResult) {
+export function recordShipment(ledger: PromotionLedger, target: string, destination: string, result: ShipResult) {
   const { pr, sha, head, file, survivors, gate, dropped } = result;
   if (!pr || !sha) throw new Error('A shipped receipt requires a PR and commit.');
   const id = digest(JSON.stringify(['shipment', target, head, pr.url]));
@@ -111,7 +132,7 @@ export function recordShipment(ledger: PromotionLedger, target: string, result: 
     status: gate === 'passed' ? 'passed' : gate === 'failed' ? 'failed' : 'skipped', summary: gate };
   const checks = [...verification, gateCheck];
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-shipper', subject, checks,
-    metadata: { target, file, head, sha, url: pr.url, survivors, gate, dropped, error: result.error ?? null } });
+    metadata: { target, destination, file, head, sha, url: pr.url, survivors, gate, dropped, error: result.error ?? null } });
   const decision = gate === 'passed' ? 'promote' : gate === 'not-run' ? 'oracle_insufficient' : 'needs_human';
   const groundTruthReceipts = gate === 'passed' ? [createGroundTruthReceipt({ subject,
     verifier: { id: crew.shipper.id, kind: 'execution', trustTier: 'medium', independent: true }, checks })] : [];

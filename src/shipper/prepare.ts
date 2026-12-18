@@ -4,26 +4,32 @@ import { join } from 'node:path';
 import { loadCandidates } from '../hunt/index.js';
 import { huntIdentity, type Outcome } from '../hunt/results.js';
 import { activity, type ScoutJournal } from '../journal.js';
+import { shippedSurvivors } from '../ledger.js';
 import type { Runner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
 import { survivorKey } from '../scout/survivors.js';
 import type { Target } from '../scout/target.js';
 import type { Proposal } from './combine.js';
-import { prTitle } from './delivery.js';
+import { fileLabel, prTitle } from './delivery.js';
 
-export function shipInputs(stateDir: string, target: string) {
+export const approvalId = (sha: string, identity: string) => `${sha}:${identity}`;
+
+export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>) {
   const { sha, survivors } = loadCandidates(stateDir, target);
   if (!sha || !commitPattern.test(sha)) throw new Error('Run Scout with commit metadata before shipping.');
   const file = join(stateDir, 'outcomes.jsonl');
   const outcomes = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean)
     .map((line) => JSON.parse(line) as Outcome).filter((item) => item.sha === sha && item.target === target) : [];
   const candidates = new Map(survivors.map((item) => [survivorKey(item), item]));
-  const approved = outcomes.filter(({ verdict }) => verdict === 'approved');
+  // Outcomes are atomically appended in publication order. Select before opening any patch artifact.
+  const approved = new Map(outcomes.filter(({ verdict }) => verdict === 'approved').map((outcome) => [outcome.key, outcome]));
+  const shipped = shippedSurvivors(stateDir, target, destination);
   const groups = new Map<string, Proposal[]>();
-  for (const outcome of approved) {
+  for (const outcome of approved.values()) {
+    const identity = huntIdentity(outcome.key, outcome.promptHash);
+    if (shipped.has(outcome.key) || attempted.has(approvalId(sha, identity))) continue;
     const item = candidates.get(outcome.key);
     if (!item) throw new Error('Approved survivor is not in the Scout summary.');
-    const identity = huntIdentity(outcome.key, outcome.promptHash);
     const name = encodeURIComponent(identity);
     const artifact = readFileSync(join(stateDir, 'approved', target, sha, `${name}.patch`), 'utf8');
     const separator = artifact.indexOf('\n\n');
@@ -35,7 +41,7 @@ export function shipInputs(stateDir: string, target: string) {
     }
     const claims = [item, ...(attempt.verification.killed ?? []).flatMap((key) => {
       const sibling = candidates.get(key);
-      return sibling?.file === item.file && outcomes.some((other) => other.key === key && other.verdict === 'covered' &&
+      return !shipped.has(key) && sibling?.file === item.file && outcomes.some((other) => other.key === key && other.verdict === 'covered' &&
         other.coveredBy === outcome.key && other.promptHash === outcome.promptHash) ? [sibling] : [];
     })];
     const proposals = groups.get(item.file) ?? [];
@@ -43,7 +49,7 @@ export function shipInputs(stateDir: string, target: string) {
     groups.set(item.file, proposals);
   }
   const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({
-    file, proposals, title: prTitle(file), repairTitle: `Address quality findings in the tests for ${file}.`,
+    file, proposals, title: prTitle(file), repairTitle: `Address quality findings in the tests for ${fileLabel(file)}`,
   }));
   return { sha, files };
 }

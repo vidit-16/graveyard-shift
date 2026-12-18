@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, posix } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
 import { parseHuntSettings, type HuntSettings } from '../config.js';
-import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
+import { activity, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
@@ -13,7 +13,8 @@ import { loadTarget } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
 import { testFileFor } from '../writer/index.js';
 import { combine, restoreCombined } from './combine.js';
-import { headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
+import { fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
+import { nextBatch } from './batch.js';
 import { shortHash } from '../scout/batches.js';
 import { prepareShipper, shipInputs } from './prepare.js';
 import { githubAccess, localRemote, type Fetch, type PullRequest } from './remote.js';
@@ -27,13 +28,23 @@ export type ShipResult = { file: string; head: string; sha: string | null; pr: P
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
   clock?: GateClock; agentSettings?: () => HuntSettings };
 
-type Plan = ReturnType<typeof shipInputs> & { date: string; author: typeof shipAuthor; ledgerHash: string; destination: string; configuration: string };
+export class ShipTempFailure extends Error {
+  readonly exitCode = 75;
+
+  constructor(readonly results: ShipResult[], failures: readonly string[]) {
+    super(`Shipping left unfinished; retry this batch.\n${failures.join('\n')}`);
+  }
+}
+
+class ShipStepFailure extends Error {}
 const nightPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function shipSteps(journal: ScoutJournal, afterStep?: ShipOptions['afterStep']) {
   return async <T extends JsonValue>(id: string, run: () => T | Promise<T>): Promise<T> => {
-    const [step] = (await journal.run([activity(id, async () => ({ result: await run() }))])).steps;
-    if (step?.status !== 'succeeded') throw new Error(`${id}: ${step?.error ?? step?.status ?? 'missing journal result'}`);
+    const [step] = (await journal.run([activity(id, async () => ({ result: await run() }))]).catch((cause: unknown) => {
+      throw new ShipStepFailure(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    })).steps;
+    if (step?.status !== 'succeeded') throw new ShipStepFailure(`${id}: ${step?.error ?? step?.status ?? 'missing journal result'}`);
     if (!step.replayed) afterStep?.(id);
     return step.result as T;
   };
@@ -46,7 +57,6 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
   const fetcher = options.fetcher ?? fetch;
   const clock = options.clock ?? gateClock;
   const sonar = settings.mode === 'github' ? sonarCloud(settings, fetcher, clock) : null;
-  const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
   const destination = settings.mode === 'github' ? `github:${settings.repo.toLowerCase()}` : 'local';
   const configuration = shortHash(JSON.stringify([target, settings.mode === 'github' ? settings.sonarProject : null]));
   mkdirSync(stateDir, { recursive: true });
@@ -58,18 +68,31 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
     const pointer = join(stateDir, `ship-${name}.pending`);
     const pending = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : undefined;
     if (pending !== undefined && !nightPattern.test(pending)) throw new Error('Invalid pending shipping night.');
-    const log = createNightLog(projectDir, pending);
-    const night = log.date;
-    const events = createLog(projectDir, 'ship');
-    const journal = await openScoutJournal(stateDir, `ship:${name}`, night);
+    let log = createNightLog(projectDir, pending);
+    let batch = await nextBatch(stateDir, name, log.date, destination);
+    if (pending && !batch.plan) {
+      // A process may have stopped after recording finished but before clearing the pointer.
+      const today = createNightLog(projectDir);
+      if (today.date !== pending) {
+        batch.journal.close();
+        rmSync(pointer, { force: true });
+        log = today;
+        batch = await nextBatch(stateDir, name, log.date, destination);
+      }
+    }
+    const { journal, epoch, number: batchNumber } = batch;
     try {
       const step = shipSteps(journal, options.afterStep);
-      const completed = await journal.completedResult('finished') as ShipResult[] | undefined;
-      if (completed) { rmSync(pointer, { force: true }); return completed; }
-      let plan = await journal.completedResult('plan') as Plan | undefined;
+      let { plan } = batch;
+      if (plan && (plan.destination !== destination || plan.configuration !== configuration)) {
+        throw new Error('Resume this shipping batch with its original target, destination and SonarCloud project.');
+      }
+      const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted);
+      if (!inputs.files.length) { rmSync(pointer, { force: true }); return []; }
+      const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
+      const events = createLog(projectDir, 'ship');
+      const night = log.date;
       if (!plan) {
-        const inputs = shipInputs(stateDir, name);
-        if (!inputs.files.length) { rmSync(pointer, { force: true }); return []; }
         // Persist the pending night before the first journaled effect, even across noon.
         writeFileSync(`${pointer}.tmp`, night);
         renameSync(`${pointer}.tmp`, pointer);
@@ -79,54 +102,79 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           return { ...inputs, date: new Date().toISOString(), author: shipAuthor, destination, configuration, ledgerHash: latestHash };
         });
       }
-      if (plan.destination !== destination || plan.configuration !== configuration) {
-        throw new Error('Resume this shipping night with its original target, destination and SonarCloud project.');
-      }
       const { sha: base, date, author, ledgerHash, files } = plan;
       const { worktree, packageDir, git } = await prepareShipper(projectDir, stateDir, name, target, base, runner, journal, options.afterStep);
       const remote = github ? github(worktree, runner) : await localRemote(stateDir, name, worktree, runner);
       const results: ShipResult[] = [];
+      const failures: string[] = [];
+      let consecutive = 0;
       for (const { file, proposals, title, repairTitle } of files) {
-        const head = headFor(night, file);
+        if (consecutive >= 3) break;
+        const head = headFor(night, file, batchNumber);
+        const label = fileLabel(file);
         const at = (id: string) => `${id}:${file}`;
+        const progress = { checked: false, unfinished: false };
+        const check = async <T extends JsonValue>(id: string, action: () => Promise<T>) => {
+          try {
+            return await step(at(id), () => { progress.checked = true; return action(); });
+          } catch (error) {
+            if (!(error instanceof ShipStepFailure)) throw error;
+            consecutive++;
+            const stepId = at(id);
+            const summary = `${label} -> ${id}: ${error.message.slice(stepId.length + 2)}; left unfinished`;
+            failures.push(summary);
+            log.write('shipper', summary);
+            return null;
+          }
+        };
         const first = proposals[0]?.claims[0];
         if (!first) throw new Error('Shipping plan contains an empty proposal.');
-        const handoff = huntMailbox(stateDir, name, night, file, (id, event) => { events(id, event, 0); },
-          (from, to) => { log.write(from, `${file} -> handed to ${to}`); }, 'ship');
-        const combined = await step(at('combined'), async () => {
+        const handoff = huntMailbox(stateDir, name, epoch, file, (id, event) => { events(id, event, 0); },
+          (from, to) => { log.write(from, `${label} -> handed to ${to}`); }, 'ship');
+        const combined = await check('combined', async () => {
           for (const proposal of proposals) await handoff('reviewer', 'shipper', proposal.source ?? `plan#${proposal.key}`, at('combined'));
           return combine(runner, worktree, target.packageDir, target.testCommand, first, proposals);
         });
+        if (!combined) continue;
+        await step(at('combined-log'), () => {
+          log.write('shipper', `${label} -> ${String(combined.testCount ?? combined.accepted.length)} tests combined, ${String(combined.claims.length)} survivors killed`);
+          return null;
+        });
         const result: ShipResult = { file, head, sha: null, pr: null, gate: 'not-run', survivors: combined.claims.map(survivorKey), dropped: combined.dropped };
-        results.push(result);
-        if (!combined.patch) continue;
-        const verified = await step(at('verified'), async () => {
+        const finishFile = () => {
+          if (progress.checked) consecutive = 0;
+          results.push(result);
+        };
+        if (!combined.patch) { finishFile(); continue; }
+        const verified = await check('verified', async () => {
           const [primary, ...claims] = combined.claims;
           if (!primary) throw new Error('Combined patch has no survivor claims.');
           await restoreCombined(git, worktree, target.packageDir, combined.patch);
           const verification = await verify(runner, packageDir, target.testCommand, primary,
-            join(stateDir, `ship-${name}-mutation.json`), combined.baseline, claims, true).catch((error: unknown) => ({
-              verdict: 'rejected' as const, failedCheck: 'verification', evidence: error instanceof Error ? error.message : String(error),
-            }));
+            join(stateDir, `ship-${name}-mutation.json`), combined.baseline, claims, true);
           if (verification.verdict === 'rejected') return { sha: null, error: `${verification.failedCheck}: ${verification.evidence}` };
           const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(file));
           return { sha: await reproducibleCommit(runner, worktree, path, base, { author, date, message: title }), error: null };
         });
+        if (!verified) continue;
         if (!verified.sha) {
-          result.error = verified.error ?? 'Verification failed.';
-          result.dropped = [...combined.dropped, ...combined.accepted.map((key) => ({ key, reason: 'The combined patch failed final verification.' }))];
+          const reason = verified.error ?? 'The combined patch failed final verification.';
+          result.error = reason;
+          result.dropped = [...combined.dropped, ...combined.accepted.map((key) => ({ key, reason }))];
+          finishFile();
           continue;
         }
         const sha = verified.sha;
         result.sha = sha;
         const conflict = await step(at('pushed'), () => publishBranch(remote, head, sha));
-        if (conflict) { result.error = conflict; continue; }
+        if (conflict) { result.error = conflict; finishFile(); continue; }
+        await step(at('push-log'), () => { log.write('shipper', `${label} -> pushed ${head}`); return null; });
         const opened = await step(at('pr-opened'), async () => {
           if (await remote.branch(head) !== sha) return { pr: null, error: `The remote branch ${head} changed before PR creation.` };
           const pr = await remote.find(head) ?? await remote.open(head, title, prBody(combined, ledgerHash, settings.mode));
           return { pr, error: null };
         });
-        if (!opened.pr) { result.error = opened.error; continue; }
+        if (!opened.pr) { result.error = opened.error; finishFile(); continue; }
         const { pr } = opened;
         result.pr = pr;
         const number = pr.number;
@@ -163,19 +211,20 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               if (!agent) result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.';
               else {
                 const ctx = { runner, git, projectDir, worktree, target, combined, settings: agent,
-                  artifactDir: join(stateDir, 'repairs', name, night, shortHash(file)) };
+                  artifactDir: join(stateDir, 'repairs', name, epoch, shortHash(file)) };
                 const repair = await step(at('repair-written'), async () => {
                   await handoff('shipper', 'writer', at('gate-issues'), at('repair-written'));
                   return revise(ctx, feedback.issues);
                 });
                 if (repair.patch) {
                   const patch = repair.patch;
-                  const revised = await step(at('repair-verified'), () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle })
-                    .catch(() => ({ sha: null, error: 'The revised test could not complete verification and review.' })));
+                  const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }));
+                  if (!revised) { progress.unfinished = true; return; }
                   if (revised.sha) {
                     const revision = revised.sha;
                     const error = await step(at('repair-pushed'), () => publishBranch(remote, head, revision, sha));
                     if (error) { result.error = error; return; }
+                    await step(at('repair-push-log'), () => { log.write('shipper', `${label} -> pushed a repair to ${head}`); return null; });
                     result.sha = revision;
                     const final = await poll('repair-', revision);
                     result.gate = final.verdict;
@@ -193,20 +242,23 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           if (labelError) result.error = labelError;
         };
         await judge();
+        if (progress.unfinished) continue;
+        finishFile();
         const shipment = await step(at('shipment'), () => result);
         Object.assign(result, shipment);
         await step(at('reported'), async () => {
           await handoff('shipper', 'reporter', at('shipment'), at('reported'));
           const ledger = openProofLedger(stateDir);
           try {
-            const anchor = recordShipment(ledger, name, shipment);
+            const anchor = recordShipment(ledger, name, destination, shipment);
             const gate = shipment.gate === 'not-run' ? 'not run' : shipment.gate === 'no-verdict' ? 'has no verdict' : shipment.gate;
-            log.write('shipper', `${file} -> ${number === null ? 'local PR' : `PR #${String(number)}`} opened, SonarQube ${gate}`);
+            log.write('shipper', `${label} -> ${number === null ? 'local PR' : `PR #${String(number)}`} opened, SonarQube ${gate}`);
             events(at('reported'), `proof ledger: ${String(anchor.count)} entries; latest hash: ${anchor.latestHash ?? 'none'}`, 0);
             return anchor;
           } finally { ledger.close?.(); }
         });
       }
+      if (failures.length) throw new ShipTempFailure(results, failures);
       const finished = await step('finished', () => results);
       rmSync(pointer, { force: true });
       return finished;

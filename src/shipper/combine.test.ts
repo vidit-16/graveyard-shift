@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { survivorKey } from '../scout/survivors.js';
 import { combine, restoreCombined } from './combine.js';
-import { reproducibleCommit, shipAuthor } from './delivery.js';
+import { prBody, reproducibleCommit, shipAuthor } from './delivery.js';
 import { candidates, fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 
 let repo: string;
@@ -37,6 +37,27 @@ it('drops a patch that does not kill every survivor it claims', async () => {
   expect(result.dropped[0]?.reason).toContain('Not all claimed survivors');
   expect(result.patch).toBe('');
 }, 60_000);
+
+it('leaves out the later patch when it adds the same test title in that suite', async () => {
+  const first = mutant(1);
+  const second = mutant(2);
+  const result = await combine(fixtureRunner(), repo, '.', 'vitest run', first, [
+    await proposal(repo, first, 'same title\ntest 1'), await proposal(repo, second, 'same title\ntest 2'),
+  ]);
+  expect(result.accepted).toEqual([survivorKey(first)]);
+  expect(result.dropped).toEqual([{ key: survivorKey(second), reason: 'diff: Duplicate test title in the same suite: same title.' }]);
+}, 60_000);
+
+it('renders mutation diffs without JSON quoting and uses a fence longer than the snippets', () => {
+  const result = { claims: [{ ...mutant(1), originalLine: '  "original"\n`````', mutatedLine: '  "mutated"' }],
+    accepted: [], patch: '', baseline: [], evidence: '', dropped: [{ key: 'patch', reason: 'Failed\nwith detail' }] };
+  const text = prBody(result, 'ledger-id', 'github');
+  expect(text).toMatch(/^This PR adds regression tests for the mutations below and changes only tests\./);
+  expect(text).toContain('` src/add/index.ts `, line 1\n\n``````diff\n-   "original"\n- `````\n+   "mutated"\n``````');
+  expect(text).toContain('The test file passed 20 times in a row.');
+  expect(text).toContain('Proof ledger hash: ledger-id.');
+  expect(text).toContain('- patch: Failed with detail');
+});
 
 it('rebuilds the same test-only commit even when the ordinary index holds unrelated edits', async () => {
   const runner = fixtureRunner();

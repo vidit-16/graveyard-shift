@@ -4,20 +4,24 @@ import { join, posix } from 'node:path';
 import { shortHash } from '../scout/batches.js';
 import type { Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
-import { verifierChecks } from '../verifier/index.js';
 import type { Combined } from './combine.js';
 import type { Remote } from './remote.js';
 
-export function headFor(night: string, file: string): string {
-  const functionName = posix.basename(posix.dirname(file));
-  const simple = file === `src/${functionName}/index.ts` && /^[\w-]+$/.test(functionName);
-  const name = simple ? functionName : `file.${shortHash(file)}`;
-  return `graveyard-shift/${night}/${name}`;
+export function fileLabel(file: string) {
+  const directory = posix.dirname(file);
+  return directory === '.' ? posix.basename(file) : posix.basename(directory);
 }
 
-export const prTitle = (file: string) => `Add regression tests for ${file}.`;
+export function headFor(night: string, file: string, batch: number): string {
+  const functionName = fileLabel(file);
+  const simple = file === `src/${functionName}/index.ts` && /^[\w-]+$/.test(functionName);
+  const name = simple ? functionName : `file.${shortHash(file)}`;
+  return `graveyard-shift/${night}/${name}${batch === 1 ? '' : `-${String(batch)}`}`;
+}
 
-export const shipAuthor = { name: 'Regression Tests', email: 'regression-tests@example.invalid' };
+export const prTitle = (file: string) => `Add tests for ${fileLabel(file)}`;
+
+export const shipAuthor = { name: 'Graveyard Shift', email: 'regression-tests@example.invalid' };
 export type CommitMetadata = { author: typeof shipAuthor; date: string; message: string };
 
 export async function reproducibleCommit(runner: Runner, worktree: string, path: string, parent: string, metadata: CommitMetadata) {
@@ -46,16 +50,26 @@ export async function publishBranch(remote: Remote, head: string, sha: string, p
 }
 
 export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github') {
-  const code = (text: string) => {
-    const fence = '`'.repeat(1 + Math.max(0, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length)));
-    return `${fence} ${JSON.stringify(text)} ${fence}`;
+  const fenceFor = (text: string, min: number) => {
+    let length = min;
+    for (const [ticks] of text.matchAll(/`+/g)) length = Math.max(length, ticks.length + 1);
+    return '`'.repeat(length);
   };
-  const survivors = combined.claims.map(({ file, line, endLine, originalLine, mutatedLine }) =>
-    `- ${code(file)}, ${line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`}\n` +
-    `  - Original: ${code(originalLine)}\n  - Mutated: ${code(mutatedLine)}`);
-  const checks = Object.values(verifierChecks).map((check) => `- Passed: ${check}`);
-  const dropped = combined.dropped.map(({ key, reason }) => `- ${key}: ${reason.replace(/\s+/g, ' ')}`);
-  return [`These regression tests catch the following mutations.`, ...survivors, '', 'Verification results:', ...checks, '',
+  const survivors = combined.claims.map(({ file, line, endLine, originalLine, mutatedLine }) => {
+    const label = line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`;
+    const inline = fenceFor(file, 1);
+    const diff = [...originalLine.split('\n').map((text) => `- ${text}`), ...mutatedLine.split('\n').map((text) => `+ ${text}`)].join('\n');
+    const fence = fenceFor(diff, 3);
+    return `${inline} ${file} ${inline}, ${label}\n\n${fence}diff\n${diff}\n${fence}\n`;
+  });
+  const checks = ['The verifier recorded which tests passed before the changes.', 'Only the sibling test file changed.',
+    'The test file passed on the original code.', 'All previously passing tests still passed, and the new tests passed too.',
+    'The tests killed every listed mutation.', 'The test file passed 20 times in a row.', 'The full test suite passed.'].map((check) => `- ${check}`);
+  const dropped = combined.dropped.map(({ key, reason }) => {
+    const summary = reason.replace(/\s+/g, ' ').trim();
+    return `- ${key}: ${summary.length > 240 ? `${summary.slice(0, 239)}…` : summary}`;
+  });
+  return ['This PR adds regression tests for the mutations below and changes only tests.', '', ...survivors, 'Verification:', ...checks, '',
     mode === 'local' ? 'SonarQube was not run in local mode.' : 'SonarQube results will be reported by the gate label.',
     '', `Proof ledger hash: ${ledgerHash}.`, ...(dropped.length ? ['', 'Dropped patches:', ...dropped] : [])].join('\n');
 }
