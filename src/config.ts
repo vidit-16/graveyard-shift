@@ -14,6 +14,12 @@ export interface ScoutSettings {
   target: string;
 }
 
+export interface HuntSettings extends ScoutSettings {
+  writer: ModelSettings;
+  effort: Effort;
+  tirionBin: string;
+}
+
 export interface Config extends ScoutSettings {
   targetDir: string;
   writer: ModelSettings;
@@ -42,20 +48,26 @@ function isEffort(value: string): value is Effort {
   return (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-/** Validates settings from the given environment and returns a typed config. */
-export function parseConfig(env: Env, cwd: string = process.cwd()): Config {
+function parseEffort(env: Env): Effort {
   const effort = (env.GS_EFFORT?.trim() ?? '') || 'medium';
   if (!isEffort(effort)) {
     throw new ConfigError(`Invalid value for GS_EFFORT: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);
   }
 
+  return effort;
+}
+
+function writerSettings(env: Env): ModelSettings {
+  return { profile: required(env, 'GS_WRITER_PROFILE'), model: required(env, 'GS_WRITER_MODEL') };
+}
+
+/** Validates settings from the given environment and returns a typed config. */
+export function parseConfig(env: Env, cwd: string = process.cwd()): Config {
+  const effort = parseEffort(env);
   return {
     ...parseScoutSettings(env, cwd),
     targetDir: resolve(cwd, required(env, 'GS_TARGET_DIR')),
-    writer: {
-      profile: required(env, 'GS_WRITER_PROFILE'),
-      model: required(env, 'GS_WRITER_MODEL'),
-    },
+    writer: writerSettings(env),
     reviewer: {
       profile: required(env, 'GS_REVIEWER_PROFILE'),
       model: required(env, 'GS_REVIEWER_MODEL'),
@@ -92,4 +104,14 @@ export function loadConfig(envFile: string = '.env', cwd: string = process.cwd()
 export function loadScoutSettings(envFile: string = '.env', cwd: string = process.cwd()): ScoutSettings {
   loadEnv(envFile, cwd);
   return parseScoutSettings(process.env, cwd);
+}
+
+export function loadHuntSettings(envFile = '.env', cwd = process.cwd()): HuntSettings {
+  loadEnv(envFile, cwd);
+  return {
+    ...parseScoutSettings(process.env, cwd),
+    writer: writerSettings(process.env),
+    effort: parseEffort(process.env),
+    tirionBin: process.env.GS_TIRION_BIN?.trim() || 'tirion',
+  };
 }

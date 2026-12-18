@@ -12,6 +12,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "scout": "npm run build --silent && node dist/scout/cli.js",
+    "hunt": "npm run build --silent && node dist/hunt/cli.js",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json",

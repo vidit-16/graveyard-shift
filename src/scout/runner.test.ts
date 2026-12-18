@@ -51,6 +51,41 @@ describe('runner', () => {
     await expect(failed).rejects.toThrow('git exited with 1: reported on stdout');
   });
 
+  it('captures both full streams regardless of exit status', async () => {
+    const pending = createRunner(stateDir).capture(request);
+    const stdout = 'x'.repeat(70000);
+    const stderr = 'y'.repeat(70000);
+    child.stdout.write(stdout);
+    child.stderr.write(stderr);
+    child.emit('close', 143, null);
+    await expect(pending).resolves.toEqual({ stdout, stderr, code: 143, signal: null });
+  });
+
+  it('filters every case variant of the requested prefix only for that child', async () => {
+    vi.stubEnv('npm_config_cache', 'outside the workspace');
+    vi.stubEnv('NPM_LIFECYCLE_EVENT', 'hunt');
+    vi.stubEnv('GS_KEEP', 'unrelated');
+    try {
+      const runner = createRunner(stateDir);
+      const filtered = runner.capture({ ...request, omitEnvPrefix: 'npm_', env: { NpM_CONFIG_USERCONFIG: 'also omit' } });
+      child.emit('close', 0, null);
+      await filtered;
+      const regular = runner.run(request);
+      child.emit('close', 0, null);
+      await regular;
+      const filteredEnv = spawn.mock.calls[0]?.[2].env ?? {};
+      expect(Object.keys(filteredEnv).filter((key) => /^npm_/i.test(key))).toEqual([]);
+      expect(filteredEnv.GS_KEEP).toBe('unrelated');
+      const regularEnv = Object.fromEntries(Object.entries(spawn.mock.calls[1]?.[2].env ?? {})
+        .map(([key, value]) => [key.toLowerCase(), value]));
+      expect(regularEnv.npm_config_cache).toBe('outside the workspace');
+      expect(regularEnv.npm_lifecycle_event).toBe('hunt');
+      expect(process.env.npm_config_cache).toBe('outside the workspace');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('propagates launch failures', async () => {
     const pending = createRunner(stateDir).run(request);
     child.emit('error', new Error('ENOENT'));

@@ -7,7 +7,7 @@ type Mutation = {
   replacement: string;
   status: string;
 };
-type MutationReport = { files: Record<string, { source: string; mutants: Mutation[] }> };
+export type MutationReport = { files: Record<string, { source: string; mutants: Mutation[] }> };
 
 export type Survivor = {
   file: string;

@@ -1,0 +1,16 @@
+You are adding one unit test to {{project}}.
+In {{file}}, line {{line}} currently reads:
+    {{original line}}
+If someone changed it to:
+    {{mutated line}}
+every existing test would still pass, so that bug would go unnoticed.
+Add ONE test to {{test file}} that passes on the current code and fails if that change is made.
+Rules:
+- Edit only {{test file}}. Never change source files.
+- Match the file's existing style (vitest, describe/it, the same imports).
+- Test the intended behaviour that the change breaks, with a short test name that says what it checks.
+- Use realistic, documented inputs. Do not rely on NaN, invalid types, extreme dates, or mocked internals unless the documentation describes that behaviour.
+- Run the file with: {{test command}} {{test file}}
+When done, reply with the test name and one sentence on the bug it catches.
+If no test can tell the two versions apart, change nothing and start your reply with EQUIVALENT: followed by the reason.
+If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.

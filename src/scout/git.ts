@@ -5,9 +5,17 @@ export type Git = (args: string[], cwd: string, fullStdout?: boolean) => Promise
 
 const noConversion = ['-c', 'core.autocrlf=false'];
 
-export async function resetPackage(git: Git, packageDir: string): Promise<void> {
-  await git([...noConversion, 'checkout', '--', '.'], packageDir);
-  await git(['clean', '-fd', '--', 'src'], packageDir);
+export async function resetPackage(git: Git, packageDir: string, srcOnly = false): Promise<void> {
+  if (srcOnly) {
+    await git([...noConversion, 'restore', '--source=HEAD', '--staged', '--worktree', '--', 'src'], packageDir);
+  } else {
+    await git([...noConversion, 'checkout', '--', '.'], packageDir);
+  }
+  await git(['clean', srcOnly ? '-fdx' : '-fd', '--', 'src'], packageDir);
+  const setupFiles = await git(['ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'], packageDir, true);
+  for (const file of setupFiles.split('\0')) {
+    if (/^stryker-setup-\d+\.js$/.test(file)) rmSync(join(packageDir, file), { force: true });
+  }
 }
 
 /** Git separates the padded EOL fields from the raw (-z) filename with a tab. */

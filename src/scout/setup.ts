@@ -1,0 +1,68 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
+import { shortHash } from './batches.js';
+import { normalizeCheckout, resetPackage, type Git } from './git.js';
+import type { Log } from './log.js';
+import type { Runner } from './runner.js';
+import type { Target } from './target.js';
+
+export const strykerConfig = 'stryker.gs.mjs';
+const configs = [strykerConfig, 'vitest.stryker.config.ts'];
+export const commitPattern = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export function gitRunner(runner: Runner): Git {
+  return (args, cwd, fullStdout = false) => runner.run({ command: 'git', args, cwd, fullStdout });
+}
+
+export async function remoteCommit(git: Git, repo: string, cwd: string): Promise<string> {
+  const remoteHead = await git(['ls-remote', '--exit-code', '--', repo, 'HEAD'], cwd);
+  // Git's pattern HEAD can also match refs ending in /HEAD.
+  const sha = /^([0-9a-f]{40}|[0-9a-f]{64})\tHEAD\r?$/m.exec(remoteHead)?.[1];
+  if (!sha) throw new Error(`Could not read the HEAD commit of ${repo}.`);
+  return sha;
+}
+
+export async function resetCheckout(git: Git, worktree: string, packageDir: string, log: Log, srcOnly = false): Promise<void> {
+  if (!existsSync(worktree)) return;
+  const start = Date.now();
+  log('reset', 'started', 0);
+  await resetPackage(git, packageDir, srcOnly);
+  await normalizeCheckout(git, worktree);
+  log('reset', 'finished', Date.now() - start);
+}
+
+export function checkoutActivities(projectDir: string, worktree: string, packageDir: string, target: Target,
+  sha: string, git: Git, runner: Runner, logged: (id: string, handler: OmegaDurableTaskStepHandler) => OmegaDurableTaskStepDefinition) {
+  const templates = configs.map((file) => ({ file, content: readFileSync(join(projectDir, 'templates', `${file}.template`), 'utf8') }));
+  return [
+    logged('prepare', async () => {
+      if (!existsSync(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
+        const parent = dirname(worktree);
+        const staging = `${worktree}-cloning`;
+        mkdirSync(parent, { recursive: true });
+        rmSync(staging, { recursive: true, force: true });
+        await git(['clone', '-c', 'core.autocrlf=false', '--no-checkout', '--', target.repo, staging], parent);
+        await git(['checkout', '--detach', sha], staging);
+        rmSync(worktree, { recursive: true, force: true });
+        renameSync(staging, worktree);
+      }
+      return { result: null };
+    }),
+    logged('install', async () => {
+      // A killed addStryker can leave a manifest/lockfile pair half-written.
+      await git(['restore', '--source=HEAD', '--staged', '--worktree', '--', '.'], worktree);
+      for (const line of [target.install, target.addStryker]) {
+        const [command, ...args] = line.trim().split(/\s+/);
+        if (!command) throw new Error('Empty target install command.');
+        await runner.run({ command, args, cwd: packageDir });
+      }
+      return { result: null };
+    }),
+    // Refresh changed templates without reinstalling dependencies or rerunning batches.
+    logged(`write-configs:${shortHash(JSON.stringify(templates))}`, () => {
+      for (const { file, content } of templates) writeFileSync(join(packageDir, file), content);
+      return { result: null };
+    }),
+  ];
+}
