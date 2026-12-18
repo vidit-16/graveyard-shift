@@ -114,12 +114,16 @@ export function parseTirionEnvNames(list: string | undefined): string[] {
   return [...names];
 }
 
+export function parseHuntSettings(env: Env, cwd = process.cwd()): HuntSettings {
+  parseTirionEnvNames(env.GS_TIRION_ENV);
+  return {
+    ...parseConfig(env, cwd),
+    bugEffort: parseEffort(env, 'GS_BUG_EFFORT', 'high'),
+    tirionBin: env.GS_TIRION_BIN?.trim() || 'tirion',
+  };
+}
+
 export function loadHuntSettings(envFile = '.env', cwd = process.cwd()): HuntSettings {
   loadEnv(envFile, cwd);
-  parseTirionEnvNames(process.env.GS_TIRION_ENV);
-  return {
-    ...parseConfig(process.env, cwd),
-    bugEffort: parseEffort(process.env, 'GS_BUG_EFFORT', 'high'),
-    tirionBin: process.env.GS_TIRION_BIN?.trim() || 'tirion',
-  };
+  return parseHuntSettings(process.env, cwd);
 }

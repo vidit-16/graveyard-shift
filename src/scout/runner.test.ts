@@ -64,6 +64,8 @@ describe('runner', () => {
   it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
     vi.stubEnv('GH_TOKEN', 'not for Tirion');
+    vi.stubEnv('GS_GITHUB_TOKEN', 'not for any worker');
+    vi.stubEnv('GS_SONAR_TOKEN', 'also not for any worker');
     vi.stubEnv('USERPROFILE', 'profile root');
     try {
       const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'writer' });
@@ -74,6 +76,14 @@ describe('runner', () => {
       expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), 'writer', 'tirion']);
       expect(options?.env).toMatchObject({ USERPROFILE: 'profile root' });
       expect(options?.env).not.toHaveProperty('GH_TOKEN');
+      expect(options?.env).not.toHaveProperty('GS_GITHUB_TOKEN');
+      expect(options?.env).not.toHaveProperty('GS_SONAR_TOKEN');
+      const command = createRunner(stateDir).run(request);
+      child.emit('close', 0, null);
+      await command;
+      const workerEnv = spawn.mock.calls[1]?.[2].env;
+      expect(workerEnv).not.toHaveProperty('GS_GITHUB_TOKEN');
+      expect(workerEnv).not.toHaveProperty('GS_SONAR_TOKEN');
       expect(options?.env).not.toHaveProperty('npm_config_cache');
     } finally {
       vi.unstubAllEnvs();
