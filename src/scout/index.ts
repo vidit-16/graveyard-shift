@@ -1,10 +1,10 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { OmegaDurableTaskEpochReceipt, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import type { ScoutSettings } from '../config.js';
 import { activity, openScoutJournal } from '../journal.js';
 import { makeBatches, matchingFiles, shortHash } from './batches.js';
-import { normalizeCheckout, resetSource, type Git } from './git.js';
+import { normalizeCheckout, resetPackage, type Git } from './git.js';
 import { acquireLock, waitForLock } from './lock.js';
 import { createLog } from './log.js';
 import { commandLockPath, createRunner, type Runner } from './runner.js';
@@ -36,7 +36,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
       if (existsSync(worktree)) {
         const resetStart = Date.now();
         log('reset', 'started', 0);
-        await resetSource(git, packageDir);
+        await resetPackage(git, packageDir);
         await normalizeCheckout(git, worktree);
         log('reset', 'finished', Date.now() - resetStart);
       }
@@ -60,6 +60,9 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
       });
       try {
         const reportDir = join(stateDir, 'reports', name, sha);
+        const templates = configs.map((file) => ({ file, content: readFileSync(join(projectDir, 'templates', `${file}.template`), 'utf8') }));
+        // A resumed scan must pick up template changes without reinstalling dependencies or rerunning finished batches.
+        const configStepId = `write-configs:${shortHash(JSON.stringify(templates))}`;
         const setup = [
           logged('prepare', async () => {
             if (!existsSync(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
@@ -84,9 +87,9 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             }
             return { result: null };
           }),
-          logged('write-configs', () => {
-            for (const file of configs) {
-              copyFileSync(join(projectDir, 'templates', `${file}.template`), join(packageDir, file));
+          logged(configStepId, () => {
+            for (const { file, content } of templates) {
+              writeFileSync(join(packageDir, file), content);
             }
             return { result: null };
           }),
@@ -127,7 +130,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
           if (outcome.status === 'failed') {
             failedBatches.push({ id, files, error: outcome.error ?? 'activity failed' });
             // A failed in-place Stryker run can leave mutations that would contaminate the next batch.
-            await resetSource(git, packageDir);
+            await resetPackage(git, packageDir);
           } else {
             if (outcome.replayed) log(id, 'replayed', 0);
             for (const survivor of outcome.result as Survivor[]) collected.push(survivor);

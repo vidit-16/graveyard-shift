@@ -8,6 +8,7 @@ export default {
   coverageAnalysis: 'perTest',
   ignoreStatic: true,
   inPlace: true,
+  disableTypeChecks: false,
   concurrency: Math.max(1, cpus().length - 2),
   timeoutMS: 10000,
   reporters: ['json'],

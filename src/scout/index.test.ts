@@ -11,7 +11,7 @@ import { acquireLock } from './lock.js';
 const fixture = readFileSync(new URL('./fixtures/mutation.json', import.meta.url), 'utf8');
 const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
-const checkout = ['-c', 'core.autocrlf=false', 'checkout', '--', 'src'];
+const checkout = ['-c', 'core.autocrlf=false', 'checkout', '--', '.'];
 const clean = ['clean', '-fd', '--', 'src'];
 const isMutation = ({ command, args }: Command) => command === 'npx' && args[1] === 'stryker';
 
@@ -73,7 +73,7 @@ describe('Scout', () => {
   const run = () => runScout(root, { stateDir, target: 'date-fns' }, runner);
   const commands = () => calls.map(({ command, args }) => [command, ...args]);
 
-  it('resets src before any other command on restart and replays all finished activities', async () => {
+  it('resets the package before any other command on restart and replays all finished activities', async () => {
     expect(await run()).toBe(6);
     expect(commands().slice(0, 3).map((command) => command.slice(0, 2))).toEqual([
       ['git', 'ls-remote'], ['git', 'clone'], ['git', 'checkout'],
@@ -106,6 +106,22 @@ describe('Scout', () => {
     expect(logs).toHaveLength(2);
     const replayLog = readFileSync(join(root, 'runs', logs[1] ?? ''), 'utf8');
     expect(replayLog).toMatch(/"step":"summary:[0-9a-f]+","event":"replayed","duration":0/);
+  });
+
+  it('refreshes the Stryker config on resume when the template changes', async () => {
+    const template = join(root, 'templates', 'stryker.gs.mjs.template');
+    const config = join(packageDir, 'stryker.gs.mjs');
+    const current = readFileSync(template, 'utf8');
+    expect(current).toContain('disableTypeChecks: false');
+    writeFileSync(template, current.replace(/^.*disableTypeChecks: false,\r?\n/m, ''));
+    expect(await run()).toBe(6);
+    expect(readFileSync(config, 'utf8')).not.toContain('disableTypeChecks');
+
+    writeFileSync(template, current);
+    calls.length = 0;
+    expect(await run()).toBe(6);
+    expect(readFileSync(config, 'utf8')).toBe(current);
+    expect(calls.map(({ command }) => command)).not.toContain('npx');
   });
 
   it('journals a failed batch, runs later batches, and retries only the failure once per restart', async () => {

@@ -5,8 +5,8 @@ export type Git = (args: string[], cwd: string, fullStdout?: boolean) => Promise
 
 const noConversion = ['-c', 'core.autocrlf=false'];
 
-export async function resetSource(git: Git, packageDir: string): Promise<void> {
-  await git([...noConversion, 'checkout', '--', 'src'], packageDir);
+export async function resetPackage(git: Git, packageDir: string): Promise<void> {
+  await git([...noConversion, 'checkout', '--', '.'], packageDir);
   await git(['clean', '-fd', '--', 'src'], packageDir);
 }
 
