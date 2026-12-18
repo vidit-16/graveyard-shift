@@ -3,4 +3,6 @@ coverage/
 dist/
 .env
 runs/*.tmp
+runs/*.log
+/.graveyard/
 reports/

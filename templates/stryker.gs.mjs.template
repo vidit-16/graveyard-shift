@@ -1,0 +1,17 @@
+import { cpus } from 'node:os';
+
+export default {
+  testRunner: 'vitest',
+  plugins: ['@stryker-mutator/vitest-runner'],
+  tsconfigFile: 'no-tsconfig.json',
+  vitest: { configFile: 'vitest.stryker.config.ts' },
+  coverageAnalysis: 'perTest',
+  ignoreStatic: true,
+  inPlace: true,
+  disableTypeChecks: false,
+  concurrency: Math.max(1, cpus().length - 2),
+  timeoutMS: 10000,
+  reporters: ['json'],
+  jsonReporter: { fileName: process.env.GS_STRYKER_REPORT },
+  tempDirName: 'node_modules/.stryker-tmp',
+};
