@@ -3,11 +3,23 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { normalizeCheckout, resetPackage } from './git.js';
+import { lineEndingRewritePath, normalizeCheckout, resetPackage } from './git.js';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
+
+describe('Git EOL records', () => {
+  it.each(['crlf', 'mixed'])('selects LF index files with %s checkout line endings and preserves raw paths', (eol) => {
+    const path = ' docs/with spaces\tand a tab\nand newline.ts ';
+    expect(lineEndingRewritePath(`i/lf    w/${eol}   attr/text eol=lf  \t${path}`)).toBe(path);
+  });
+
+  it.each(['i/crlf  w/crlf  attr/\tsrc/a.ts', 'i/lf    w/lf    attr/\tsrc/a.ts', 'i/lf    w/crlfoo attr/\tsrc/a.ts',
+    'i/lf    w/crlf  attr/   src/a.ts', 'i/lf    w/crlf  attr/\t', ''])('ignores nonmatching or incomplete records: %j', (entry) => {
+    expect(lineEndingRewritePath(entry)).toBeUndefined();
+  });
+});
 
 describe('Scout Git checkout', () => {
   let dir: string;

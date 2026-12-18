@@ -20,7 +20,8 @@ export interface Batch {
 }
 
 export function makeBatches(files: readonly string[]): Batch[] {
-  const sorted = [...new Set(files)].sort();
+  // Preserve the default UTF-16 code-unit order used by existing journal IDs.
+  const sorted = [...new Set(files)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const batches: Batch[] = [];
   for (let index = 0; index < sorted.length; index += 15) {
     const group = sorted.slice(index, index + 15);

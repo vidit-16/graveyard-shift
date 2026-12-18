@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { makeBatches, matchingFiles } from './batches.js';
+import { describe, expect, it, vi } from 'vitest';
+import { makeBatches, matchingFiles, shortHash } from './batches.js';
 import { loadTarget } from './target.js';
 
 const files = Array.from({ length: 32 }, (_, index) => `src/${String(index).padStart(2, '0')}/index.ts`);
@@ -18,6 +18,19 @@ describe('mutation batches', () => {
     expect(makeBatches([...files.slice(0, 31), 'src/99/index.ts']).map(({ id }) => id).slice(0, 2))
       .toEqual(batches.map(({ id }) => id).slice(0, 2));
     expect(makeBatches([...files.slice(0, 31), 'src/99/index.ts']).at(-1)?.id).not.toBe(batches.at(-1)?.id);
+  });
+
+  it('keeps code-unit order and the same batch ID regardless of locale collation', () => {
+    const ordered = ['A', 'Z', '_', 'a', 'z', 'ä'].map((name) => `src/${name}/index.ts`);
+    const localeCompare = vi.spyOn(String.prototype, 'localeCompare').mockReturnValue(0);
+    try {
+      expect(makeBatches([...ordered].reverse())).toEqual([
+        { files: ordered, id: `batch:1:${shortHash(JSON.stringify(ordered))}` },
+      ]);
+      expect(localeCompare).not.toHaveBeenCalled();
+    } finally {
+      localeCompare.mockRestore();
+    }
   });
 
   it('rejects a comma in a path and can return no batches', () => {

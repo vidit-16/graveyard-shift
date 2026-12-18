@@ -10,6 +10,15 @@ export async function resetPackage(git: Git, packageDir: string): Promise<void> 
   await git(['clean', '-fd', '--', 'src'], packageDir);
 }
 
+/** Git separates the padded EOL fields from the raw (-z) filename with a tab. */
+export function lineEndingRewritePath(entry: string): string | undefined {
+  const tab = entry.indexOf('\t');
+  if (tab < 0 || tab === entry.length - 1) return undefined;
+  const [index, worktree] = entry.slice(0, tab).split(' ').filter(Boolean);
+  if (index !== 'i/lf' || (worktree !== 'w/crlf' && worktree !== 'w/mixed')) return undefined;
+  return entry.slice(tab + 1);
+}
+
 /** Rewrite CRLF-only checkout differences in clones created before Scout set core.autocrlf. */
 export async function normalizeCheckout(git: Git, worktree: string): Promise<void> {
   const localConfig = await git(['config', '--local', '--null', '--list'], worktree);
@@ -34,7 +43,7 @@ export async function normalizeCheckout(git: Git, worktree: string): Promise<voi
       length = 0;
     };
     for (const entry of endings.split('\0')) {
-      const path = /^i\/lf\s+w\/(?:crlf|mixed)\s+[^\t]*\t([\s\S]+)$/.exec(entry)?.[1];
+      const path = lineEndingRewritePath(entry);
       if (!path || edited.has(path)) continue;
       // Keep command lines well below the Windows limit, even for large worktrees.
       if (paths.length && length + path.length > 8000) await rewrite();
