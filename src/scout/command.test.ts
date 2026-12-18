@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandInvocation, runWorker } from './command.js';
 import { acquireLock, waitForLock } from './lock.js';
+import { loadTarget } from './target.js';
 
 describe('command worker', () => {
   let dir: string;
@@ -28,6 +29,17 @@ describe('command worker', () => {
     expect(commandInvocation('pnpm', ['install'], 'win32').file).toBe('cmd.exe');
     expect(commandInvocation('git', ['status'], 'win32').file).toBe('git');
     expect(() => commandInvocation('pnpm', ['"unsafe"'], 'win32')).toThrow(/Unsupported character/);
+  });
+
+  it.each([
+    ['install', '"npx.cmd "--yes" "pnpm@10" "install" "--frozen-lockfile""'],
+    ['addStryker', '"npx.cmd "--yes" "pnpm@10" "add" "-D" "-w" "@stryker-mutator/core@10.1.1" "@stryker-mutator/vitest-runner@10.1.1""'],
+  ] as const)('preserves versioned package arguments for date-fns %s on Windows', (step, script) => {
+    const target = loadTarget(process.cwd(), 'date-fns');
+    const [command = '', ...args] = target[step].split(/\s+/);
+    expect(commandInvocation(command, args, 'win32', 'cmd.exe')).toEqual({
+      file: 'cmd.exe', args: ['/d', '/v:off', '/s', '/c', script], verbatim: true,
+    });
   });
 
   it('runs a real subprocess, returns its status, and releases the guard on exit or spawn failure', async () => {

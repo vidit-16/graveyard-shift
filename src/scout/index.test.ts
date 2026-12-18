@@ -12,6 +12,7 @@ const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
 const checkout = ['checkout', '--', 'src'];
 const clean = ['clean', '-fd', '--', 'src'];
+const isMutation = ({ command, args }: Command) => command === 'npx' && args[1] === 'stryker';
 
 describe('Scout', () => {
   let root: string;
@@ -51,7 +52,7 @@ describe('Scout', () => {
         }
       }
       if (request.command === 'git' && request.args[1] === '--detach') checkedOut = sha;
-      if (request.command === 'npx') {
+      if (isMutation(request)) {
         const report = request.env?.GS_STRYKER_REPORT;
         if (!report) throw new Error('Missing reporter filename');
         if (request.args.at(-1) === failedBatch) {
@@ -73,9 +74,9 @@ describe('Scout', () => {
     expect(commands().slice(0, 3).map((command) => command.slice(0, 2))).toEqual([
       ['git', 'ls-remote'], ['git', 'clone'], ['git', 'checkout'],
     ]);
-    expect(commands()).toContainEqual(['pnpm', 'install', '--frozen-lockfile']);
-    expect(commands()).toContainEqual(['pnpm', 'add', '-D', '-w', '@stryker-mutator/core@10.1.1', '@stryker-mutator/vitest-runner@10.1.1']);
-    const mutations = calls.filter(({ command }) => command === 'npx');
+    expect(commands()).toContainEqual(['npx', '--yes', 'pnpm@10', 'install', '--frozen-lockfile']);
+    expect(commands()).toContainEqual(['npx', '--yes', 'pnpm@10', 'add', '-D', '-w', '@stryker-mutator/core@10.1.1', '@stryker-mutator/vitest-runner@10.1.1']);
+    const mutations = calls.filter(isMutation);
     expect(mutations.map(({ args }) => args.filter((arg) => arg === '--mutate').length)).toEqual([1, 1]);
     expect(mutations.map(({ args }) => args.at(-1)?.split(',').length)).toEqual([15, 1]);
     expect(readFileSync(join(packageDir, 'stryker.gs.mjs'), 'utf8')).toContain('inPlace: true');
@@ -109,14 +110,14 @@ describe('Scout', () => {
     failedBatch = undefined;
     calls.length = 0;
     expect(await run()).toBe(6);
-    expect(calls.filter(({ command }) => command === 'npx').map(({ args }) => args.at(-1))).toEqual(['src/15/index.ts']);
+    expect(calls.filter(isMutation).map(({ args }) => args.at(-1))).toEqual(['src/15/index.ts']);
     expect(readdirSync(join(stateDir, 'reports', 'date-fns', oldSha))).toHaveLength(2);
 
     sha = newSha;
     calls.length = 0;
     expect(await run()).toBe(6);
     expect(commands()).toContainEqual(['git', 'checkout', '--detach', newSha]);
-    expect(calls.filter(({ command }) => command === 'npx')).toHaveLength(2);
+    expect(calls.filter(isMutation)).toHaveLength(2);
     expect(readdirSync(join(stateDir, 'reports', 'date-fns'))).toEqual([oldSha, newSha]);
   });
 
