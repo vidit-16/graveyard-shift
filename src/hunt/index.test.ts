@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HuntSettings } from '../config.js';
 import { shortHash } from '../scout/batches.js';
+import { verifyLedger } from '../ledger.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
@@ -115,7 +116,7 @@ describe('Hunt', () => {
   it('publishes an approved patch with metadata, resets src, and replays an outcome without more agent calls', async () => {
     const [outcome] = await hunt();
     expect(outcome).toMatchObject({ verdict: 'approved', key: survivor.key, sha, attempts: [{ number: 1 }] });
-    const patch = readFileSync(join(settings.stateDir, 'approved', `${encodeURIComponent(identity())}.patch`), 'utf8');
+    const patch = readFileSync(join(settings.stateDir, 'approved', settings.target, sha, `${encodeURIComponent(identity())}.patch`), 'utf8');
     expect(patch).toContain('Checks negative inputs.');
     expect(patch).toContain('was Killed');
     expect(patch).toContain('"output_tokens":12');
@@ -127,6 +128,22 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(1);
     expect(outcomeLines()).toHaveLength(1);
     expect(readdirSync(join(root, 'runs')).filter((file) => file.endsWith('-hunt.log'))).toHaveLength(2);
+  });
+
+  it('does not append again if interrupted after the ledger write but before publishing the outcome', async () => {
+    const output = join(settings.stateDir, 'outcomes.jsonl');
+    mkdirSync(output);
+    expect(await hunt()).toEqual([]);
+    const anchor = verifyLedger(settings.stateDir);
+    expect(anchor.count).toBe(1);
+    rmSync(output, { recursive: true });
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(verifyLedger(settings.stateDir)).toEqual(anchor);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(1);
+    const logs = readdirSync(join(root, 'runs')).filter((file) => file.endsWith('-hunt.log'));
+    expect(logs).toHaveLength(2);
+    for (const name of logs) expect(readFileSync(join(root, 'runs', name), 'utf8')).toContain(`latest hash: ${anchor.latestHash ?? ''}`);
   });
 
   it('refuses to start with the same reviewer model, even under a different profile', async () => {
@@ -411,7 +428,7 @@ describe('Hunt', () => {
     expect(prompts()[1]).toContain('Try another strategy.');
     for (const key of [oldIdentity, identity()]) {
       expect(existsSync(join(attemptDirectory(settings.stateDir, key, 1), 'stdout.json'))).toBe(true);
-      expect(existsSync(join(settings.stateDir, 'approved', `${encodeURIComponent(key)}.patch`))).toBe(true);
+      expect(existsSync(join(settings.stateDir, 'approved', settings.target, sha, `${encodeURIComponent(key)}.patch`))).toBe(true);
     }
     expect(outcomeLines()).toHaveLength(2);
     expect(calls.filter(({ args }) => args[0] === 'clone')).toHaveLength(1);

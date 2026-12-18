@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import type { HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
+import { openProofLedger, recordVerdict } from '../ledger.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage } from '../scout/git.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
@@ -179,13 +180,28 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               jsonLog(`${role}:${identity}`, event, duration, error);
               night.write(role, `${label} -> ${event}`, event === 'started' ? undefined : duration);
             };
-            const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
-              testCommand: target.testCommand, survivor, identity, writerTemplate, reviewerTemplate, step, log: roleLog });
-            const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
-            await runSteps(journal, candidateLog, [loggedActivity(candidateLog, identity, () => {
-              publishOutcome(stateDir, outcome, diff);
-              return { result: outcome };
-            })]);
+            const decisionId = `decision:${identity}`;
+            type Pending = { outcome: Outcome; diff: string | null; writer: HuntSettings['writer']; reviewer: HuntSettings['reviewer'] };
+            let pending = await journal.completedResult(decisionId) as Pending | undefined;
+            if (!pending) {
+              const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
+                testCommand: target.testCommand, survivor, identity, writerTemplate, reviewerTemplate, step, log: roleLog });
+              const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
+              pending = (await step(decisionId, () => ({ outcome, diff: diff ?? null,
+                writer: { ...settings.writer }, reviewer: { ...settings.reviewer } }))).result;
+            }
+            const { outcome, diff, writer, reviewer } = pending;
+            await step(identity, () => {
+              const ledger = openProofLedger(stateDir);
+              try {
+                const { count, latestHash } = recordVerdict(ledger, outcome, diff, writer, reviewer);
+                const anchor = `proof ledger: ${String(count)} entries; latest hash: ${latestHash ?? 'none'}`;
+                jsonLog('ledger', anchor, 0);
+                night.write('system', anchor);
+              } finally { ledger.close?.(); }
+              publishOutcome(stateDir, outcome, diff ?? undefined);
+              return outcome;
+            });
             outcomes.push(outcome);
             unfinished.delete(key);
             failures = 0;

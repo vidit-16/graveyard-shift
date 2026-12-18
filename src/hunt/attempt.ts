@@ -15,7 +15,7 @@ export type JournaledAttempt = { attempt: Attempt; diff: string | null };
 export type Step = <T extends JsonValue>(id: string, action: () => Promise<T> | T) => Promise<{ result: T; replayed: boolean }>;
 export type RoleLog = (role: Role, event: string, duration: number, error?: string) => void;
 
-type Written = { baseline: string[]; changed: boolean; result: WriterRun; problem: string | null; patch: string | null };
+type Written = { writerModel: string; baseline: string[]; changed: boolean; result: WriterRun; problem: string | null; patch: string | null };
 
 async function snapshot(git: Git, packageDir: string): Promise<string> {
   const tracked = await git(['diff', '--no-ext-diff', '--binary', 'HEAD', '--'], packageDir, true);
@@ -71,12 +71,13 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
       const patch = changed && !problem
         ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;
-      return { baseline, changed, result, problem, patch };
+      return { writerModel: settings.writer.model, baseline, changed, result, problem, patch };
     }, ({ changed }) => changed ? 'test written' : 'no edit');
   });
   return step<JournaledAttempt>(`attempt:${String(number)}:${identity}`, async () => {
-    const { result: { writer, status, limit }, changed, problem, patch, baseline } = written.result;
-    if (problem) return { attempt: { number, writer, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
+    const { result: { writer, status, limit }, writerModel, changed, problem, patch, baseline } = written.result;
+    const attempt = { number, writer, writerModel };
+    if (problem) return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
     if (changed && patch !== null) {
       if (written.replayed) {
         await resetPackage(git, packageDir, true);
@@ -86,14 +87,14 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       }
       const verification = await timed('verifier', () => verify(runner, packageDir, testCommand, survivor,
         join(attemptDir, 'mutation.json'), baseline), (result) => result.failedCheck ? `rejected (${result.failedCheck})` : 'accepted');
-      return { attempt: { number, writer, verification }, diff: patch };
+      return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
     }
 
     const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
-    if (claim) return { attempt: { number, writer, verification: null, claim }, diff: null };
+    if (claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
 
     const evidence = limit ? `Tirion reached ${limit} without changing files.`
       : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`;
-    return { attempt: { number, writer, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
+    return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
   });
 }

@@ -11,6 +11,8 @@ type WriterRejection = { verdict: 'rejected'; failedCheck: 'writer'; evidence: s
 export type Attempt = {
   number: number;
   writer: WriterResult;
+  writerModel: string;
+  patchSha256?: string;
   review?: Review;
 } & ({ verification: Verification | WriterRejection } | { verification: null; claim: Claim });
 
@@ -45,12 +47,16 @@ function atomicWrite(file: string, content: string): void {
   renameSync(tmp, file);
 }
 
+export function approvedPatch(outcome: Outcome, diff: string): string {
+  const accepted = outcome.attempts.at(-1);
+  const metadata = { key: outcome.key, sha: outcome.sha, promptHash: outcome.promptHash, writer: accepted?.writer, verifier: accepted?.verification, review: outcome.review };
+  return `Graveyard Shift: ${JSON.stringify(metadata)}\n\n${diff}`;
+}
+
 export function publishOutcome(stateDir: string, outcome: Outcome, diff: string | undefined): void {
   if (outcome.verdict === 'approved' && diff !== undefined) {
-    const accepted = outcome.attempts.at(-1);
-    const metadata = { key: outcome.key, sha: outcome.sha, promptHash: outcome.promptHash, writer: accepted?.writer, verifier: accepted?.verification, review: outcome.review };
     const key = artifactKey(huntIdentity(outcome.key, outcome.promptHash));
-    atomicWrite(join(stateDir, 'approved', `${key}.patch`), `Graveyard Shift: ${JSON.stringify(metadata)}\n\n${diff}`);
+    atomicWrite(join(stateDir, 'approved', outcome.target, outcome.sha, `${key}.patch`), approvedPatch(outcome, diff));
   }
   const file = join(stateDir, 'outcomes.jsonl');
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : '';

@@ -7,9 +7,18 @@ import { testFileFor } from '../writer/index.js';
 import { diffProblem } from './diff.js';
 
 export type FailedCheck = 'diff' | 'test' | 'mutant' | 'repeat' | 'suite';
+export const verifierChecks = {
+  baseline: 'Capture the passing tests before the Writer edits.',
+  diff: 'Only allowed additions to the tracked sibling test file.',
+  test: 'The test file passes on the current code.',
+  regression: 'Every previously passing test still passes and at least one new test passes.',
+  mutant: 'The exact survivor is killed.',
+  repeat: 'The test file passes twenty repeat runs.',
+  suite: 'The full test suite passes.',
+} as const;
 export type Verification =
   | { verdict: 'accepted'; failedCheck: null; evidence: string }
-  | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string };
+  | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string; stoppedAt?: 'regression' };
 
 export function mutantStatus(json: string, survivor: Survivor): string | undefined {
   const { files } = JSON.parse(json) as MutationReport;
@@ -62,7 +71,7 @@ export async function capturePassingTests(runner: Runner, packageDir: string, te
   }
 }
 
-const reject = (failedCheck: FailedCheck, error: unknown): Verification =>
+const reject = (failedCheck: FailedCheck, error: unknown): Extract<Verification, { verdict: 'rejected' }> =>
   ({ verdict: 'rejected', failedCheck, evidence: shortEvidence(error) });
 
 export async function changedTestProblem(git: ReturnType<typeof gitRunner>, cwd: string, testFile: string): Promise<string | undefined> {
@@ -100,10 +109,10 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   for (const name of passed) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const name of baseline) {
     const count = counts.get(name) ?? 0;
-    if (count === 0) return reject('diff', 'A previously passing test did not run and pass.');
+    if (count === 0) return { ...reject('diff', 'A previously passing test did not run and pass.'), stoppedAt: 'regression' };
     counts.set(name, count - 1);
   }
-  if (![...counts.keys()].some((name) => !before.has(name))) return reject('diff', 'No new passing test was added.');
+  if (![...counts.keys()].some((name) => !before.has(name))) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
 
   rmSync(reportFile, { force: true });
   rmSync(join(cwd, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });

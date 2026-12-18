@@ -40,6 +40,9 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
       attempt.verification?.evidence ?? 'Baseline captured; no edits proposed and mutation verification not run.');
     const promptHash = shortHash(prompt);
     const model = settings.reviewer.model;
+    if (attempt.writerModel.trim().toLowerCase() === model.trim().toLowerCase()) {
+      throw new Error('GS_REVIEWER_MODEL must differ from the model that wrote this journaled attempt.');
+    }
     const reviewId = `${promptHash}:${shortHash(model)}`;
     const calls: ReviewCall[] = [];
     for (const call of [1, 2]) {
