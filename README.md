@@ -4,8 +4,31 @@ Your tests pass. Would they catch a bug? Graveyard Shift finds out overnight.
 
 `npm run scout` writes `survivors.json` in the Scout state directory (`.graveyard` by default). The summary contains a `survivors` array and a `failedBatches` array, whose entries record the batch `id`, `files`, and `error`. A failed batch doesn't stop the scan. Running Scout again retries each failed batch once and replays completed batches.
 
-`npm run hunt -- --limit 3` runs the Writer and Verifier on the first three Scout survivors (also the default limit). Set `GS_WRITER_PROFILE` and `GS_WRITER_MODEL` in `.env` or the environment. `GS_TIRION_BIN` defaults to `tirion` and `GS_EFFORT` to `medium`. Hunt uses a separate clone at `<GS_STATE_DIR>/work/<target>/writer` and resumes completed attempts from the journal. A survivor-level infrastructure failure leaves the attempt unfinished and Hunt moves on; three consecutive failures stop Hunt with exit code 75. The next run retries unfinished attempts. A second rejection marks a survivor `stubborn`; completed `EQUIVALENT:` and `UNREALISTIC:` replies with no edits are recorded as claims for a reviewer without retrying. Increase the limit to process more survivors, or edit the prompt template to hunt them again.
+## Hunt
 
-Hunt records raw Tirion stdout and stderr in `attempts/<identity>/<attempt>/`, accepted patches in `accepted/<identity>.patch`, and final outcomes in `outcomes.jsonl` under `GS_STATE_DIR`. The artifact identity is the percent-encoded survivor key with its short prompt-template hash appended. Outcome records retain the survivor key and the prompt hash separately.
+`npm run hunt -- --limit 4` picks up to four unfinished Scout survivors (the default limit is three). On Windows use `npm.cmd` in place of `npm`. Configure Hunt in the environment or in `.env`:
 
-Hunt writes its readable shift log to `runs/night-YYYY-MM-DD.log` in this repo, alongside the per-run JSON event logs. Restarts append to the same shift log across midnight; a new shift date starts at local noon. The JSON logs remain ignored by Git.
+| Setting | Purpose |
+| --- | --- |
+| `GS_WRITER_PROFILE`, `GS_WRITER_MODEL` | Required Tirion profile and model for writing tests. |
+| `GS_REVIEWER_PROFILE`, `GS_REVIEWER_MODEL` | Required profile and model for a second opinion. The Reviewer model must differ from the Writer model. |
+| `GS_EFFORT` | Normal reasoning effort, default `medium`. |
+| `GS_BUG_EFFORT` | Reasoning effort for review of `POSSIBLE BUG:` claims only, default `high`. |
+| `GS_TIRION_BIN` | Tirion executable, default `tirion`. |
+| `GS_STATE_DIR`, `GS_TARGET` | State directory and target name, default `.graveyard` and `date-fns`. |
+
+Within each group with the same number of journaled infrastructure failures, Hunt takes one survivor per file in turn. Within a file it prefers equality, conditional and logical operators, and takes string literals last. Three consecutive infrastructure failures stop Hunt with exit code 75. The next run prioritizes survivors with fewer previous failures, and the summary lists unfinished survivors and their last error, if any.
+
+The Omega crew runs Writer and Reviewer through separate Tirion profiles without inheriting the parent environment; only an explicit Windows environment allowlist is passed. Hunt writes tests in a separate clone at `<GS_STATE_DIR>/work/<target>/writer`. The Reviewer judges the patch or claim in a read-only checkout; a detected edit makes the call fail and the checkout is discarded. Crew handoffs are sent, claimed and acknowledged through Omega's mailbox. The journal, not the mailbox, determines which steps have finished. Restarting in the same state directory resumes at the next unfinished step and does not resend a committed handoff.
+
+- A verified test that the Reviewer approves becomes `approved`. If rejected, it gets one revision and must pass verification and review again; otherwise it cannot be approved.
+- Approved `EQUIVALENT:`, `UNREALISTIC:` and `POSSIBLE BUG:` claims become `equivalent`, `unrealistic` and `possible-bug`. A rejected claim gets one attempt to produce an approved test; otherwise it can end as `disputed`. Possible bugs are reports, not patches or PRs.
+- Two failed review calls produce `unreviewed`, never approval. A revised test that is rejected or fails verification ends `rejected-by-reviewer`. Two Writer/Verifier attempts with no reviewable result end `stubborn` without review.
+
+## Results and proof ledger
+
+Hunt writes final verdicts and reviews to `<GS_STATE_DIR>/outcomes.jsonl` and counts all verdicts in the CLI summary. Raw Tirion output is under `attempts/`. Only approved tests write a patch, under `approved/<target>/<commit>/<identity>.patch`; `accepted/` is no longer used. The filename encodes the survivor key and Writer prompt-template hash.
+
+Each verdict also gets an Omega proof receipt in `<GS_STATE_DIR>/proof-ledger.sqlite`. It records the target commit, models, verification checks (including checks that did not run), patch hash, review reason and token usage. `npm run verify-ledger` checks the chain, prints its entry count and latest hash, and exits 1 on a verification failure. A valid shorter chain can still be missing its tail: compare the count and hash against the last trusted anchor Hunt wrote to its run logs.
+
+The readable shift log is `runs/night-YYYY-MM-DD.log`, alongside the per-run JSON event logs. Restarts append to the same shift log across midnight; a new shift date starts at local noon.
