@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { publishOutcome, type Outcome } from '../hunt/results.js';
-import { openProofLedger, recordVerdict } from '../ledger.js';
+import { openProofLedger, recordVerdict, verifyLedger } from '../ledger.js';
 import type { Command } from '../scout/runner.js';
 import { fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 import { runShip } from './index.js';
@@ -69,7 +70,12 @@ beforeEach(async () => {
 }, 60_000);
 afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
 
-function ship(afterStep?: (id: string) => void) {
+function mailboxLogs() {
+  const dir = join(settings.stateDir, 'mailbox', settings.target);
+  return readdirSync(dir).flatMap((night) => readdirSync(join(dir, night)).map((file) => readFileSync(join(dir, night, file), 'utf8'))).join('\n');
+}
+
+function ship(afterStep?: (id: string) => void, local = false) {
   const runner = fixtureRunner();
   const run = async (request: Command) => {
     const { args, cwd } = request;
@@ -93,6 +99,7 @@ function ship(afterStep?: (id: string) => void) {
   };
   const fetcher = vi.fn<Fetch>(async (url, init) => {
     await Promise.resolve();
+    if (local) throw new Error('Local delivery must not use the network.');
     if (!(url instanceof URL)) throw new Error('Expected a URL.');
     if (url.pathname === '/user') return Response.json({ login: 'alice' });
     if (url.pathname === '/repos/alice/project') return Response.json({ full_name: 'alice/project', fork: true,
@@ -140,7 +147,8 @@ function ship(afterStep?: (id: string) => void) {
   const clock = { now: () => elapsed, wait: (ms: number) => { elapsed += ms; return Promise.resolve(); } };
   const agentSettings = () => ({ stateDir: settings.stateDir, target: settings.target, writer: model, reviewer,
     effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion' } as const);
-  return runShip(root, settings, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
+  const delivery = local ? { mode: 'local', target: settings.target, stateDir: settings.stateDir } as const : settings;
+  return runShip(root, delivery, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
 }
 
 it('resumes after every delivery checkpoint and reconciles both lost remote responses', async () => {
@@ -155,7 +163,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   losePR = true;
   await expect(ship()).rejects.toThrow(/^pr-opened:.*GitHub request failed/);
   expect(prs).toBe(1);
-  for (const stage of ['pr-opened', 'gate-result', 'labelled', 'finished']) {
+  for (const stage of ['pr-opened', 'gate-result', 'labelled', 'shipment', 'reported', 'finished']) {
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   const results = await ship();
@@ -167,6 +175,20 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   expect((await git(['diff', '--name-only', scanned, ref ?? 'invalid'], worktree)).trim()).toBe(testPath);
   expect((await git(['log', '-1', '--format=%s', ref ?? 'invalid'], worktree)).trim()).toBe(`Add regression tests for ${source}.`);
   expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
+  expect(mailboxLogs()).not.toContain(secret);
+  const logs = join(root, 'runs');
+  for (const file of readdirSync(logs)) expect(readFileSync(join(logs, file), 'utf8')).not.toContain(secret);
+  const night = readdirSync(logs).find((file) => file.startsWith('night-'));
+  const milestones = readFileSync(join(logs, night ?? 'missing'), 'utf8');
+  expect(milestones.match(/handed to shipper/g)).toHaveLength(1);
+  expect(milestones.match(/handed to reporter/g)).toHaveLength(1);
+  expect(milestones.match(/PR #1 opened, SonarQube passed/g)).toHaveLength(1);
+  expect(verifyLedger(settings.stateDir).count).toBe(2);
+  const ledger = openProofLedger(settings.stateDir);
+  try {
+    const receipt = ledger.list().at(-1)?.decision.metadata?.evidenceProofReceipt;
+    expect(receipt).toMatchObject({ metadata: { sha: ref, url: 'https://github.com/alice/project/pull/1', gate: 'passed' } });
+  } finally { ledger.close?.(); }
 }, 60_000);
 
 it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis (%s)', async (status) => {
@@ -181,6 +203,8 @@ it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis 
   expect(issuesRead).toBe(1);
   expect(writerCalls).toBe(1);
   expect(reviewerCalls).toBe(1);
+  expect(mailboxLogs()).toContain(`gate-issues:${source}`);
+  expect(verifyLedger(settings.stateDir).count).toBe(2);
   expect(pushed).toHaveLength(2);
   expect(prs).toBe(1);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
@@ -195,6 +219,14 @@ it.each(['NONE', 'stale'])('never passes a no-verdict or stale analysis (%s)', a
   expect(labels).toEqual(['needs-you']);
   expect(writerCalls).toBe(0);
   expect(elapsed).toBe(stale ? 600_000 : 0);
+}, 60_000);
+
+it('reports and seals a local PR without claiming a quality verdict', async () => {
+  const [result] = await ship(undefined, true);
+  expect(result).toMatchObject({ gate: 'not-run', pr: { number: null } });
+  expect(readFileSync(fileURLToPath(result?.pr?.url ?? ''), 'utf8')).toContain('SonarQube was not run in local mode.');
+  expect(verifyLedger(settings.stateDir).count).toBe(2);
+  expect(labels).toEqual([]);
 }, 60_000);
 
 it('stops a file rather than overwriting another commit on its branch', async () => {

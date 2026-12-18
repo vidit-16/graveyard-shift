@@ -8,7 +8,7 @@ import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { capturePassingTests, verify } from '../verifier/index.js';
 import { testFileFor } from '../writer/index.js';
 
-export type Proposal = { key: string; patch: string; claims: Survivor[] };
+export type Proposal = { key: string; patch: string; claims: Survivor[]; source?: string };
 export type Combined = { patch: string; claims: Survivor[]; accepted: string[]; dropped: { key: string; reason: string }[];
   baseline: string[]; evidence: string };
 

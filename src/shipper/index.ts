@@ -3,9 +3,10 @@ import { join, posix } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
 import { parseHuntSettings, type HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
-import { verifyLedger } from '../ledger.js';
+import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
+import { huntMailbox } from '../mailbox.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
-import { createNightLog } from '../scout/log.js';
+import { createLog, createNightLog } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
 import { survivorKey } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
@@ -53,10 +54,12 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
   try {
     const releaseCommandLock = await waitForLock(commandLockPath(stateDir));
     releaseCommandLock();
-    const log = createNightLog(projectDir);
     const pointer = join(stateDir, `ship-${name}.pending`);
-    const night = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : log.date;
-    if (!nightPattern.test(night)) throw new Error('Invalid pending shipping night.');
+    const pending = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : undefined;
+    if (pending !== undefined && !nightPattern.test(pending)) throw new Error('Invalid pending shipping night.');
+    const log = createNightLog(projectDir, pending);
+    const night = log.date;
+    const events = createLog(projectDir, 'ship');
     const journal = await openScoutJournal(stateDir, `ship:${name}`, night);
     try {
       const step = shipSteps(journal, options.afterStep);
@@ -85,7 +88,12 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         const at = (id: string) => `${id}:${file}`;
         const first = proposals[0]?.claims[0];
         if (!first) throw new Error('Shipping plan contains an empty proposal.');
-        const combined = await step(at('combined'), () => combine(runner, worktree, target.packageDir, target.testCommand, first, proposals));
+        const handoff = huntMailbox(stateDir, name, night, file, (id, event) => { events(id, event, 0); },
+          (from, to) => { log.write(from, `${file} -> handed to ${to}`); }, 'ship');
+        const combined = await step(at('combined'), async () => {
+          for (const proposal of proposals) await handoff('reviewer', 'shipper', proposal.source ?? `plan#${proposal.key}`, at('combined'));
+          return combine(runner, worktree, target.packageDir, target.testCommand, first, proposals);
+        });
         const result: ShipResult = { file, head, sha: null, pr: null, gate: 'not-run', survivors: combined.claims.map(survivorKey), dropped: combined.dropped };
         results.push(result);
         if (!combined.patch) continue;
@@ -110,9 +118,15 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           return { pr, error: null };
         });
         if (!opened.pr) { result.error = opened.error; continue; }
-        result.pr = opened.pr;
-        const number = opened.pr.number;
-        if (sonar && number !== null) {
+        const { pr } = opened;
+        result.pr = pr;
+        const number = pr.number;
+        const judge = async () => {
+          if (!sonar || number === null) {
+            await step(at('gate-result'), () => 'not-run');
+            await step(at('labelled'), () => null);
+            return;
+          }
           const poll = async (prefix: string, commit: string) => {
             const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + gateTimeout);
             return step(at(`${prefix}gate-result`), async () => {
@@ -122,7 +136,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           };
           const initial = await poll('', sha);
           result.gate = initial.verdict;
-          if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; continue; }
+          if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
           if (result.gate === 'failed') {
             const feedback = await step(at('gate-issues'), async () => {
               try { return { issues: await sonar.issues(number), error: null }; }
@@ -136,18 +150,21 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               if (agent) {
                 const ctx = { runner, git, projectDir, worktree, target, combined, settings: agent,
                   artifactDir: join(stateDir, 'repairs', name, night, shortHash(file)) };
-                const repair = await step(at('repair-written'), () => revise(ctx, feedback.issues));
+                const repair = await step(at('repair-written'), async () => {
+                  await handoff('shipper', 'writer', at('gate-issues'), at('repair-written'));
+                  return revise(ctx, feedback.issues);
+                });
                 if (repair.patch) {
                   const patch = repair.patch;
                   const revised = await step(at('repair-verified'), () => reviewRepair(ctx, patch, sha, date));
                   if (revised.sha) {
                     const revision = revised.sha;
                     const error = await step(at('repair-pushed'), () => publishBranch(remote, head, revision, sha));
-                    if (error) { result.error = error; continue; }
+                    if (error) { result.error = error; return; }
                     result.sha = revision;
                     const final = await poll('repair-', revision);
                     result.gate = final.verdict;
-                    if (final.changed) { result.error = `The remote branch ${head} changed before analysis.`; continue; }
+                    if (final.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
                   } else if (revised.error) result.error = revised.error;
                 } else if (repair.error) result.error = repair.error;
               }
@@ -155,16 +172,24 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           }
           const labelError = await step(at('labelled'), async () => {
             if (await remote.branch(head) !== result.sha) return `The remote branch ${head} changed before labelling.`;
-            await remote.label(opened.pr, result.gate === 'passed' ? 'sonarqube-passed' : 'needs-you');
+            await remote.label(pr, result.gate === 'passed' ? 'sonarqube-passed' : 'needs-you');
             return null;
           });
           if (labelError) result.error = labelError;
-        } else {
-          await step(at('gate-result'), () => 'not-run');
-          await step(at('labelled'), () => null);
-        }
-        const gate = result.gate === 'not-run' ? 'not run' : result.gate === 'no-verdict' ? 'has no verdict' : result.gate;
-        log.write('shipper', `${file} -> ${number === null ? 'local PR' : `PR #${String(number)}`} opened, SonarQube ${gate}`);
+        };
+        await judge();
+        const shipment = await step(at('shipment'), () => result);
+        await step(at('reported'), async () => {
+          await handoff('shipper', 'reporter', at('shipment'), at('reported'));
+          const ledger = openProofLedger(stateDir);
+          try {
+            const anchor = recordShipment(ledger, name, shipment);
+            const gate = shipment.gate === 'not-run' ? 'not run' : shipment.gate === 'no-verdict' ? 'has no verdict' : shipment.gate;
+            log.write('shipper', `${file} -> ${number === null ? 'local PR' : `PR #${String(number)}`} opened, SonarQube ${gate}`);
+            events(at('reported'), `proof ledger: ${String(anchor.count)} entries; latest hash: ${anchor.latestHash ?? 'none'}`, 0);
+            return anchor;
+          } finally { ledger.close?.(); }
+        });
       }
       const finished = await step('finished', () => results);
       rmSync(pointer, { force: true });

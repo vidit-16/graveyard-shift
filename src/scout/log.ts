@@ -10,7 +10,7 @@ const twoDigits = (value: number) => String(value).padStart(2, '0');
 
 export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-export function createNightLog(projectDir: string) {
+export function createNightLog(projectDir: string, priorNight?: string) {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });
   const now = new Date(Date.now());
@@ -19,7 +19,7 @@ export function createNightLog(projectDir: string) {
   // One night's shift can span midnight. Roll over at local noon, not UTC midnight.
   const night = new Date(now);
   if (night.getHours() < 12) night.setDate(night.getDate() - 1);
-  const date = `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
+  const date = priorNight ?? `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
   const file = join(dir, `night-${date}.log`);
   let resumed = false;
   try {
@@ -37,7 +37,7 @@ export function createNightLog(projectDir: string) {
   } };
 }
 
-export function createLog(projectDir: string, kind: 'scout' | 'hunt' = 'scout'): Log {
+export function createLog(projectDir: string, kind: 'scout' | 'hunt' | 'ship' = 'scout'): Log {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });
   let timestamp = Date.now();

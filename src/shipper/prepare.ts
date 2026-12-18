@@ -37,7 +37,7 @@ export function shipInputs(stateDir: string, target: string) {
         other.coveredBy === outcome.key && other.promptHash === outcome.promptHash) ? [sibling] : [];
     })];
     const proposals = groups.get(item.file) ?? [];
-    proposals.push({ key: outcome.key, patch, claims });
+    proposals.push({ key: outcome.key, patch, claims, source: `hunt:${target}/${sha}/decision:${huntIdentity(outcome.key, outcome.promptHash)}` });
     groups.set(item.file, proposals);
   }
   const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({ file, proposals }));

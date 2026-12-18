@@ -10,17 +10,18 @@ const endpoint = (role: CrewRole) => ({ id: crew[role].id, kind: 'agent' } as co
 
 /** A mailbox transports immutable journal references; its acknowledgements are receipts, not completion. */
 export function huntMailbox(stateDir: string, target: string, epochId: string, identity: string,
-  log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole) => void): Handoff {
-  const taskId = `hunt:${target}`;
+  log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole) => void,
+  task: 'hunt' | 'ship' = 'hunt'): Handoff {
+  const taskId = `${task}:${target}`;
   const sessionKey = hash(omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId: identity }));
   // Omega atomically replaces the snapshot for each transition. Only Hunt's SQLite state
   // owner may mutate it, so Omega's expired file locks never admit overlapping Hunt writers.
   const store = new FileAgentMailboxStore(join(stateDir, 'mailbox', target, epochId, `${sessionKey}.json`));
-  const sessionId = `hunt-${sessionKey}`;
+  const sessionId = `${task}-${sessionKey}`;
   return async (from, to, source, destination) => {
     if (!await store.getSession(sessionId)) {
       await store.saveSession(createAgentMailboxSession({ id: sessionId, taskId,
-        objective: 'Pass journaled Hunt work between crew roles.', policy: { requireAcknowledgement: true, allowedIntentKinds: ['handoff'] },
+        objective: `Pass journaled ${task} work between crew roles.`, policy: { requireAcknowledgement: true, allowedIntentKinds: ['handoff'] },
         participants: Object.values(crew).map(({ id, job, touches }) => ({ endpoint: endpoint(id),
           role: id === 'reviewer' ? 'reviewer' : 'worker', metadata: { job, touches } })),
       }));
