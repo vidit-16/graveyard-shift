@@ -31,6 +31,16 @@ describe('Hunt CLI', () => {
     }
   });
 
+  it('returns tempfail for a Hunt error carrying exit code 75', async () => {
+    const print = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mocks.runHunt.mockRejectedValueOnce(Object.assign(new Error('three infrastructure failures'), { exitCode: 75 }));
+      expect(await main([])).toBe(75);
+    } finally {
+      print.mockRestore();
+    }
+  });
+
   it('reports an invalid command with a nonzero result', async () => {
     const print = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

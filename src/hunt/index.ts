@@ -6,10 +6,10 @@ import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage } from '../scout/git.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
-import { createLog, type Log } from '../scout/log.js';
+import { createLog, createNightLog, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
-import { checkoutActivities, commitPattern, gitRunner, remoteCommit, resetCheckout } from '../scout/setup.js';
-import { survivorKey, type Survivor } from '../scout/survivors.js';
+import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
+import { mutationExcerpt, survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { buildPrompt, type Failure } from '../writer/index.js';
 import { runAttempt, type JournaledAttempt } from './attempt.js';
@@ -18,15 +18,21 @@ import { attemptDirectory, huntIdentity, publishOutcome, type Attempt, type Clai
 type Candidate = Survivor & { key: string };
 interface Summary { target?: string; sha?: string; survivors: Candidate[] }
 
+function legacyKey({ file, line, column, mutatorName, replacement }: Survivor): string {
+  return `${file}:${String(line)}:${String(column)}:${mutatorName}:${shortHash(replacement)}`;
+}
+
 function loadCandidates(stateDir: string, target: string): Summary {
   const summary = JSON.parse(readFileSync(join(stateDir, 'survivors.json'), 'utf8')) as Summary;
   if (summary.target !== undefined && summary.target !== target) throw new Error(`survivors.json is for ${summary.target}, not ${target}. Run Scout for ${target}.`);
   if (summary.sha !== undefined && !commitPattern.test(summary.sha)) throw new Error('Invalid Scout commit in survivors.json.');
   if (!Array.isArray(summary.survivors)) throw new Error('survivors.json must contain a survivors array.');
   for (const item of summary.survivors) {
-    if (!item.file.startsWith('src/') || /[\\:\r\n]/.test(item.file) || posix.normalize(item.file) !== item.file ||
-        !Number.isSafeInteger(item.line) || item.line < 1 || item.key !== survivorKey(item)) {
-      throw new Error('Invalid survivor path, line, or key in survivors.json.');
+    if (!item.file.startsWith('src/') || /[\\:,\r\n]/.test(item.file) || posix.normalize(item.file) !== item.file ||
+        [item.line, item.column, item.endLine, item.endColumn].some((value) => !Number.isSafeInteger(value) || value < 1) ||
+        item.endLine < item.line || (item.endLine === item.line && item.endColumn < item.column) ||
+        (item.key !== survivorKey(item) && item.key !== legacyKey(item))) {
+      throw new Error('Invalid survivor path, range, or key in survivors.json.');
     }
   }
   return summary;
@@ -57,10 +63,19 @@ async function runSteps(journal: ScoutJournal, log: Log, steps: OmegaDurableTask
   return receipt.steps;
 }
 
+export class HuntTempFailure extends Error {
+  readonly exitCode = 75;
+}
+
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
   runner: CaptureRunner = createRunner(settings.stateDir)): Promise<Outcome[]> {
   const { stateDir, target: name } = settings;
-  const log = createLog(projectDir, 'hunt');
+  const jsonLog = createLog(projectDir, 'hunt');
+  const night = createNightLog(projectDir);
+  const log: Log = (step, event, duration, error) => {
+    jsonLog(step, event, duration, error);
+    night.write('system', `${step.split(':', 1)[0] ?? 'hunt'} -> ${event}`, duration);
+  };
   const start = Date.now();
   log('hunt', 'started', 0);
   try {
@@ -77,6 +92,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
       if (summary.survivors.length === 0) {
+        if (night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
         return [];
       }
@@ -88,49 +104,89 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const journal = await openScoutJournal(stateDir, `hunt:${name}`, sha);
       const logged = (id: string, handler: OmegaDurableTaskStepHandler) => loggedActivity(log, id, handler);
       try {
-        await runSteps(journal, log, checkoutActivities(projectDir, worktree, packageDir, target, sha, git, runner, logged));
-        const template = readFileSync(join(projectDir, 'templates', 'writer-prompt.md'), 'utf8');
+        const setup = checkoutActivities(projectDir, worktree, packageDir, target, sha, git, runner, logged);
+        const template = readTemplate(projectDir, 'writer-prompt.md');
         const promptHash = shortHash(template);
+        const candidates = summary.survivors.slice(0, limit).map((item) => {
+          const key = survivorKey(item);
+          return { item, key, identity: huntIdentity(key, promptHash) };
+        });
+        if (night.resumed) {
+          const eligible = new Set([...setup.map(({ stepId }) => stepId), ...candidates.flatMap(({ identity }) => [
+            identity, `attempt:1:${identity}`, `attempt:2:${identity}`,
+          ])]);
+          const kept = new Set((await journal.completedSteps()).filter((id) => eligible.has(id))).size;
+          night.write('system', `picked up again, ${String(kept)} finished steps kept`);
+        }
+        await runSteps(journal, log, setup);
         const outcomes: Outcome[] = [];
-        for (const survivor of summary.survivors.slice(0, limit)) {
-          const identity = huntIdentity(survivor.key, promptHash);
-          const completed = await journal.completedResult(identity) as Outcome | undefined;
-          if (completed) {
-            log(identity, 'replayed', 0);
-            outcomes.push(completed);
-            continue;
-          }
-          const attempts: Attempt[] = [];
-          let retry: Failure | undefined;
-          let diff: string | undefined;
-          let claim: Claim | undefined;
-          for (const number of [1, 2]) {
-            const attemptDir = attemptDirectory(stateDir, identity, number);
-            const [step] = await runSteps(journal, log, [logged(`attempt:${String(number)}:${identity}`, async () => ({
-              result: await runAttempt(runner, git, settings, packageDir, target.testCommand, survivor, number, attemptDir,
-                buildPrompt(template, name, survivor, target.testCommand, retry)),
-            }))]);
-            const result = step?.result as JournaledAttempt;
-            const { attempt } = result;
-            attempts.push(attempt);
-            if (!step?.replayed) await resetPackage(git, packageDir, true);
-            if (attempt.verification === null) {
-              claim = attempt.claim;
-              break;
+        let failures = 0;
+        let needsReset = false;
+        for (const { item, key, identity } of candidates) {
+          const started = Date.now();
+          const folder = posix.basename(posix.dirname(item.file));
+          const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
+          const label = `${folder} ${location}`;
+          const candidateLog: Log = (step, event, duration, error) => {
+            jsonLog(step, event, duration, error);
+            const action = step.startsWith('attempt:') ? `attempt ${step.split(':')[1] ?? ''} ` : '';
+            night.write('system', `${label} -> ${action}${event}`, duration);
+          };
+          try {
+            const completed = await journal.completedResult(identity) as Outcome | undefined;
+            if (completed) {
+              candidateLog(identity, 'replayed', 0);
+              outcomes.push(completed);
+              continue;
             }
-            if (attempt.verification.verdict === 'accepted') {
-              diff = result.diff ?? undefined;
-              break;
+            if (needsReset) await resetPackage(git, packageDir, true);
+            // Old Scout summaries have correct positions but truncated excerpts and keys.
+            const survivor = key === item.key ? item : { ...item, key,
+              ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+            const attempts: Attempt[] = [];
+            let retry: Failure | undefined;
+            let diff: string | undefined;
+            let claim: Claim | undefined;
+            for (const number of [1, 2]) {
+              const attemptId = `attempt:${String(number)}:${identity}`;
+              const attemptDir = attemptDirectory(stateDir, identity, number);
+              const [step] = await runSteps(journal, candidateLog, [loggedActivity(candidateLog, attemptId, async () => ({
+                result: await runAttempt(runner, git, settings, packageDir, target.testCommand, survivor, number, attemptDir,
+                  buildPrompt(template, name, survivor, target.testCommand, retry), (role, event, duration, error) => {
+                    jsonLog(`${role}:${attemptId}`, event, duration, error);
+                    night.write(role, `${label} -> ${event}`, event === 'started' ? undefined : duration);
+                  }),
+              }))]);
+              const result = step?.result as JournaledAttempt;
+              const { attempt } = result;
+              attempts.push(attempt);
+              if (!step?.replayed) await resetPackage(git, packageDir, true);
+              if (attempt.verification === null) {
+                claim = attempt.claim;
+                break;
+              }
+              if (attempt.verification.verdict === 'accepted') {
+                diff = result.diff ?? undefined;
+                break;
+              }
+              retry = attempt.verification;
             }
-            retry = attempt.verification;
+            const outcome: Outcome = { key, target: name, sha, promptHash, attempts,
+              ...(claim ?? { verdict: diff === undefined ? 'stubborn' : 'accepted' }) };
+            await runSteps(journal, candidateLog, [loggedActivity(candidateLog, identity, () => {
+              publishOutcome(stateDir, outcome, diff);
+              return { result: outcome };
+            })]);
+            outcomes.push(outcome);
+            failures = 0;
+            needsReset = false;
+          } catch (error) {
+            failures++;
+            needsReset = true;
+            candidateLog(identity, 'infrastructure failure; left unfinished', Date.now() - started,
+              error instanceof Error ? error.message : String(error));
+            if (failures >= 3) throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', { cause: error });
           }
-          const outcome: Outcome = { key: survivor.key, target: name, sha, promptHash, attempts,
-            ...(claim ?? { verdict: diff === undefined ? 'stubborn' : 'accepted' }) };
-          await runSteps(journal, log, [logged(identity, () => {
-            publishOutcome(stateDir, outcome, diff);
-            return { result: outcome };
-          })]);
-          outcomes.push(outcome);
         }
         log('hunt', 'finished', Date.now() - start);
         return outcomes;

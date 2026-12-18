@@ -22,12 +22,21 @@ export type Survivor = {
   status: 'Survived' | 'NoCoverage';
 };
 
-export function survivorKey({ file, line, column, mutatorName, replacement }: Survivor): string {
-  return `${file}:${String(line)}:${String(column)}:${mutatorName}:${shortHash(replacement)}`;
+export function survivorKey({ file, line, column, endLine, endColumn, mutatorName, replacement }: Survivor): string {
+  return `${file}:${String(line)}:${String(column)}:${String(endLine)}:${String(endColumn)}:${mutatorName}:${shortHash(replacement)}`;
 }
 
-function beforeLineBreak(text: string): string {
-  return text.slice(0, text.search(/\r?\n|$/));
+export function mutationExcerpt(lines: readonly string[], { file, line, column, endLine, endColumn, replacement }:
+  Pick<Survivor, 'file' | 'line' | 'column' | 'endLine' | 'endColumn' | 'replacement'>) {
+  const first = lines[line - 1];
+  const last = lines[endLine - 1];
+  if (first === undefined || last === undefined) {
+    throw new Error(`Missing source lines for ${file}:${String(line)}:${String(column)}.`);
+  }
+  return {
+    originalLine: lines.slice(line - 1, endLine).join('\n'),
+    mutatedLine: first.slice(0, column - 1) + replacement.replaceAll('\r\n', '\n') + last.slice(endColumn - 1),
+  };
 }
 
 export function parseSurvivors(json: string): Survivor[] {
@@ -37,17 +46,9 @@ export function parseSurvivors(json: string): Survivor[] {
     const survivors: Survivor[] = [];
     for (const { status, location: { start, end }, mutatorName, replacement } of mutants) {
       if (status !== 'Survived' && status !== 'NoCoverage') continue;
-      const originalLine = lines[start.line - 1];
-      const lastLine = lines[end.line - 1];
-      if (originalLine === undefined || lastLine === undefined) {
-        throw new Error(`Missing source lines for ${file}:${String(start.line)}:${String(start.column)}.`);
-      }
-      const changed = originalLine.slice(0, start.column - 1) + replacement + lastLine.slice(end.column - 1);
-      survivors.push({
-        file: file.replaceAll('\\', '/'), line: start.line, column: start.column,
-        endLine: end.line, endColumn: end.column,
-        mutatorName, replacement, originalLine, mutatedLine: beforeLineBreak(changed), status,
-      });
+      const range = { file: file.replaceAll('\\', '/'), line: start.line, column: start.column,
+        endLine: end.line, endColumn: end.column, replacement };
+      survivors.push({ ...range, ...mutationExcerpt(lines, range), mutatorName, status });
     }
     return survivors;
   });

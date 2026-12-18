@@ -49,10 +49,17 @@ export function publishOutcome(stateDir: string, outcome: Outcome, diff: string 
   const file = join(stateDir, 'outcomes.jsonl');
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : '';
   const alreadyPublished = previous.trimEnd().split('\n').some((line) => {
-    if (line === '') return false;
-    const { key, target, sha, promptHash } = JSON.parse(line) as Outcome;
-    return key === outcome.key && target === outcome.target && sha === outcome.sha && promptHash === outcome.promptHash;
+    let record: Partial<Outcome> | null;
+    try { record = JSON.parse(line) as Partial<Outcome> | null; } catch (error) {
+      if (error instanceof SyntaxError) return false;
+      throw error;
+    }
+    return record?.key === outcome.key && record.target === outcome.target &&
+      record.sha === outcome.sha && record.promptHash === outcome.promptHash;
   });
   // Append logically but replace atomically so interruption can't leave a torn JSON line.
-  if (!alreadyPublished) atomicWrite(file, previous + JSON.stringify(outcome) + '\n');
+  if (!alreadyPublished) {
+    const separator = previous !== '' && !previous.endsWith('\n') ? '\n' : '';
+    atomicWrite(file, previous + separator + JSON.stringify(outcome) + '\n');
+  }
 }

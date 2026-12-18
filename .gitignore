@@ -4,5 +4,6 @@ dist/
 .env
 runs/*.tmp
 runs/*.log
+!runs/night-*.log
 /.graveyard/
 reports/

@@ -20,11 +20,13 @@ export function buildPrompt(template: string, project: string, survivor: Survivo
   retry?: Failure, platform = process.platform): string {
   const values: Record<string, string> = {
     project, file: survivor.file, line: String(survivor.line),
+    'line range': survivor.line === survivor.endLine ? `line ${String(survivor.line)}`
+      : `lines ${String(survivor.line)}–${String(survivor.endLine)}`,
     'original line': survivor.originalLine, 'mutated line': survivor.mutatedLine,
     'test file': testFileFor(survivor.file),
     'test command': platform === 'win32' ? testCommand.replace(/^npx(?=\s|$)/, 'npx.cmd') : testCommand,
   };
-  const text = template.trimEnd();
+  const text = template.replaceAll('\r\n', '\n').trimEnd();
   const parts: string[] = [];
   let copied = 0;
   let cursor = 0;
@@ -40,7 +42,9 @@ export function buildPrompt(template: string, project: string, survivor: Survivo
     const key = text.slice(start + 2, end);
     const value = Object.hasOwn(values, key) ? values[key] : undefined;
     if (value === undefined) continue;
-    parts.push(text.slice(copied, start), value);
+    const prefix = text.slice(text.lastIndexOf('\n', start - 1) + 1, start);
+    const indent = /^ +$/.test(prefix) ? prefix : '';
+    parts.push(text.slice(copied, start), value.replaceAll('\n', `\n${indent}`));
     copied = cursor;
   }
   parts.push(text.slice(copied));

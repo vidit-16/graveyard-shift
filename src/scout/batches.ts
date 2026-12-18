@@ -28,7 +28,8 @@ export function makeBatches(files: readonly string[]): Batch[] {
     if (group.some((file) => file.includes(','))) {
       throw new Error('A mutation path contains a comma and cannot be passed to Stryker.');
     }
-    batches.push({ id: `batch:${String(batches.length + 1)}:${shortHash(JSON.stringify(group))}`, files: group });
+    // Old batch results truncated multi-line excerpts and cannot populate the new summary.
+    batches.push({ id: `batch:${String(batches.length + 1)}:${shortHash(JSON.stringify({ schema: 2, files: group }))}`, files: group });
   }
   return batches;
 }

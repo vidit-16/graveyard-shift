@@ -25,7 +25,7 @@ describe('mutation batches', () => {
     const localeCompare = vi.spyOn(String.prototype, 'localeCompare').mockReturnValue(0);
     try {
       expect(makeBatches([...ordered].reverse())).toEqual([
-        { files: ordered, id: `batch:1:${shortHash(JSON.stringify(ordered))}` },
+        { files: ordered, id: `batch:1:${shortHash(JSON.stringify({ schema: 2, files: ordered }))}` },
       ]);
       expect(localeCompare).not.toHaveBeenCalled();
     } finally {

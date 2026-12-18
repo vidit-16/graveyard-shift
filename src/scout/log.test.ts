@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLog } from './log.js';
+import { createLog, createNightLog } from './log.js';
 
 describe('Scout logs', () => {
   let dir: string;
@@ -25,6 +25,24 @@ describe('Scout logs', () => {
     const log = readFileSync(join(runs, files[0] ?? ''), 'utf8').trimEnd().split('\n');
     expect(log).toHaveLength(2);
     expect(log[1]).toContain('"step":"prepare","event":"finished","duration":10');
+  });
+
+  it('appends readable events to the same shift after local midnight', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15, 23, 59, 58).getTime());
+    const first = createNightLog(dir);
+    expect(first.resumed).toBe(false);
+    first.write('writer', 'addBusinessDays line 54 -> test written', 38_000);
+    now.mockReturnValue(new Date(2026, 0, 16, 0, 1, 2).getTime());
+    const second = createNightLog(dir);
+    expect(second.resumed).toBe(true);
+    second.write('system', 'picked up again, 12 finished steps kept');
+    const runs = join(dir, 'runs');
+    expect(readdirSync(runs)).toEqual(['night-2026-01-15.log']);
+    expect(readFileSync(join(runs, 'night-2026-01-15.log'), 'utf8').trimEnd().split('\n')).toEqual([
+      expect.stringMatching(/night of 2026-01-15 \(UTC[+-]\d\d:\d\d\)/),
+      '23:59:58  writer    addBusinessDays line 54 -> test written (38s)',
+      '00:01:02  system    picked up again, 12 finished steps kept',
+    ]);
   });
 
   it('reports a blocked log directory', () => {
