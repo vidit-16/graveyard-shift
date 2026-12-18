@@ -1,0 +1,78 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { HuntSettings } from '../config.js';
+import type { Survivor } from '../scout/survivors.js';
+import { buildPrompt, parseWriterResult, writeTest } from './index.js';
+
+const survivor: Survivor = {
+  file: 'src/add/index.ts', line: 12, column: 4, endLine: 12, endColumn: 6,
+  mutatorName: 'ArithmeticOperator', replacement: '-', originalLine: '  return a + b;',
+  mutatedLine: '  return a - b;', status: 'Survived',
+};
+const template = readFileSync(join('templates', 'writer-prompt.md'), 'utf8');
+const command = 'npx vitest run -c vitest.stryker.config.ts';
+
+describe('Writer', () => {
+  it('renders the brief prompt with the sibling test file and platform-specific command', () => {
+    const windows = buildPrompt(template, 'date-fns', survivor, command, undefined, 'win32');
+    expect(windows).toBe([
+      'You are adding one unit test to date-fns.',
+      'In src/add/index.ts, line 12 currently reads:',
+      '      return a + b;',
+      'If someone changed it to:',
+      '      return a - b;',
+      'every existing test would still pass, so that bug would go unnoticed.',
+      'Add ONE test to src/add/test.ts that passes on the current code and fails if that change is made.',
+      'Rules:',
+      '- Edit only src/add/test.ts. Never change source files.',
+      "- Match the file's existing style (vitest, describe/it, the same imports).",
+      '- Test the intended behaviour that the change breaks, with a short test name that says what it checks.',
+      '- Use realistic, documented inputs. Do not rely on NaN, invalid types, extreme dates, or mocked internals unless the documentation describes that behaviour.',
+      '- Run the file with: npx.cmd vitest run -c vitest.stryker.config.ts src/add/test.ts',
+      'When done, reply with the test name and one sentence on the bug it catches.',
+      'If no test can tell the two versions apart, change nothing and start your reply with EQUIVALENT: followed by the reason.',
+      'If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.',
+    ].join('\n'));
+    expect(buildPrompt(template, 'date-fns', survivor, command, undefined, 'linux')).toBe(windows.replace('npx.cmd', 'npx'));
+  });
+
+  it('uses the exact headless invocation and keeps raw streams and usage even for an incomplete result', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gs-writer-'));
+    try {
+      const attemptDir = join(dir, 'attempts', 'key', '1');
+      const settings: HuntSettings = { stateDir: dir, target: 'date-fns', effort: 'high', tirionBin: 'my-tirion',
+        writer: { profile: 'test-profile', model: 'test-model' } };
+      const tokens = { input_tokens: 25, output_tokens: 5, subscription_covered_usd_micros: 41 };
+      const stdout = 'diagnostic prefix\n' + JSON.stringify({ outcome: { status: 'incomplete', reason: 'other' },
+        final_text: 'Adds negative input coverage.', answer: 'Not used', usage: { session: tokens } });
+      const capture = vi.fn().mockResolvedValue({ stdout, stderr: 'progress\n', code: 1, signal: null });
+      const result = await writeTest({ capture }, settings, dir, attemptDir, 'the prompt');
+      expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, omitEnvPrefix: 'npm_', args: [
+        '-p', 'the prompt', '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
+        '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
+        '--access', 'workspace', '--timeout', '180', '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', dir,
+      ] });
+      expect(readFileSync(join(attemptDir, 'stdout.json'), 'utf8')).toBe(stdout);
+      expect(readFileSync(join(attemptDir, 'stderr.log'), 'utf8')).toBe('progress\n');
+      expect(result).toEqual({ status: 'incomplete', limit: null, diagnostic: 'incomplete: other',
+        writer: { answer: 'Adds negative input coverage.', tokens, subscription_covered_usd_micros: 41 } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['', 'timed out', '{truncated'])('rejects an unparseable result: %j', (stdout) => {
+    expect(() => parseWriterResult(stdout)).toThrow('no parseable result JSON');
+  });
+
+  it.each(['{}', '{"outcome":{}}', '{"outcome":{"status":5}}'])('rejects JSON without a result status: %j', (stdout) => {
+    expect(() => parseWriterResult(stdout)).toThrow('no outcome status');
+  });
+
+  it('does not mistake a generic cancellation or cost cap for our limits', () => {
+    expect(parseWriterResult('{"outcome":{"status":"cancelled"},"exit_classification":"cancelled"}').limit).toBeNull();
+    expect(parseWriterResult('{"outcome":{"status":"failed"},"exit_classification":"budget_cap"}').limit).toBeNull();
+  });
+});

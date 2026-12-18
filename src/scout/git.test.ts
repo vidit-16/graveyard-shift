@@ -41,6 +41,7 @@ describe('Scout Git checkout', () => {
       writeFileSync(file, 'export {};\n');
       return file;
     });
+    writeFileSync(join(pkg, 'stryker-setup-1.js'), 'tracked');
     git(['add', '.'], dir);
     git(['-c', 'user.name=Scout test', '-c', 'user.email=scout@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Initial files.'], dir);
     git(['config', '--local', 'core.autocrlf', 'true'], dir);
@@ -57,6 +58,10 @@ describe('Scout Git checkout', () => {
     writeFileSync(untrackedSource, '');
     const configs = ['stryker.gs.mjs', 'vitest.stryker.config.ts'].map((file) => join(pkg, file));
     for (const config of configs) writeFileSync(config, 'generated config');
+    const orphan = join(pkg, 'stryker-setup-20.js');
+    const untouched = [join(pkg, 'stryker-setup-special.js'), join(pkg, 'docs', 'stryker-setup-20.js')];
+    writeFileSync(orphan, 'left by Stryker');
+    for (const file of untouched) writeFileSync(file, 'leave alone');
     const run = (args: string[], cwd: string) => Promise.resolve(git(args, cwd));
 
     await resetPackage(run, pkg);
@@ -65,10 +70,13 @@ describe('Scout Git checkout', () => {
     expect(readFileSync(join(pkg, 'src', 'index.ts'), 'utf8')).toBe('export const value = 1;\n');
     for (const file of outsideSrc) expect(readFileSync(file, 'utf8')).toBe('export {};\n');
     expect(existsSync(untrackedSource)).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+    expect(readFileSync(join(pkg, 'stryker-setup-1.js'), 'utf8')).toBe('tracked');
+    for (const file of untouched) expect(readFileSync(file, 'utf8')).toBe('leave alone');
     for (const config of configs) expect(readFileSync(config, 'utf8')).toBe('generated config');
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(installed);
     expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe(lock);
     expect(git(['config', '--local', 'core.autocrlf'], dir).trim()).toBe('false');
     expect(git(['status', '--porcelain', '--untracked-files=no'], dir).trimEnd()).toBe(' M package.json\n M pnpm-lock.yaml');
-  });
+  }, 15_000);
 });

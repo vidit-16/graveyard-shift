@@ -14,6 +14,7 @@ export function activity(stepId: string, handler: OmegaDurableTaskStepHandler): 
 
 export interface ScoutJournal {
   run(steps: readonly OmegaDurableTaskStepDefinition[]): ReturnType<typeof runOmegaDurableTaskEpoch>;
+  completedResult(stepId: string): Promise<unknown>;
   close(): void;
 }
 
@@ -43,6 +44,12 @@ export async function openScoutJournal(stateDir: string, taskId: string, epochId
         definitions.push({ ...step, idempotencyKey: attempt.key });
       }
       return runOmegaDurableTaskEpoch({ taskId, epochId, steps: definitions, journal, takeOverStepIds });
+    },
+    async completedResult(stepId) {
+      const base = omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId });
+      const { key } = await currentAttempt(journal, base);
+      const record = await journal.get(key);
+      return record?.status === 'succeeded' ? record.result : undefined;
     },
     close: () => { journal.close(); },
   };

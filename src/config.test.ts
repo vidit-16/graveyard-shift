@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigError, loadConfig, loadScoutSettings, parseConfig, parseScoutSettings, type Env } from './config.js';
+import { ConfigError, loadConfig, loadHuntSettings, loadScoutSettings, parseConfig, parseScoutSettings, type Env } from './config.js';
 
 const VARS = [
   'GS_TARGET_DIR',
@@ -91,12 +91,12 @@ describe('loadConfig', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'gs-config-'));
-    for (const name of [...VARS, ...SCOUT_VARS]) vi.stubEnv(name, undefined);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) vi.stubEnv(name, undefined);
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    for (const name of [...VARS, ...SCOUT_VARS]) Reflect.deleteProperty(process.env, name);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) Reflect.deleteProperty(process.env, name);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -118,6 +118,14 @@ describe('loadConfig', () => {
   it('loads Scout settings without requiring agent settings', () => {
     writeFileSync(join(dir, '.env'), 'GS_STATE_DIR=state\nGS_TARGET=other\n');
     expect(loadScoutSettings('.env', dir)).toEqual({ stateDir: join(dir, 'state'), target: 'other' });
+  });
+
+  it('loads just the Writer and Scout settings for Hunt and defaults the binary', () => {
+    writeFileSync(join(dir, '.env'), 'GS_WRITER_PROFILE=writer\nGS_WRITER_MODEL=model\n');
+    expect(loadHuntSettings('.env', dir)).toEqual({ stateDir: join(dir, '.graveyard'), target: 'date-fns',
+      writer: { profile: 'writer', model: 'model' }, effort: 'medium', tirionBin: 'tirion' });
+    vi.stubEnv('GS_TIRION_BIN', ' custom-tirion ');
+    expect(loadHuntSettings('.env', dir).tirionBin).toBe('custom-tirion');
   });
 
   it('reports missing settings when nothing is configured', () => {

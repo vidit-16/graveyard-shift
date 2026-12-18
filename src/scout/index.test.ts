@@ -91,13 +91,15 @@ describe('Scout', () => {
     for (const file of readdirSync(reports)) expect(readFileSync(join(reports, file), 'utf8')).toBe(fixture);
     const summaryFile = join(stateDir, 'survivors.json');
     const summary = readFileSync(summaryFile, 'utf8');
+    expect(JSON.parse(summary)).toMatchObject({ target: 'date-fns', sha: oldSha });
     expect(summary.indexOf('src/a/index.ts')).toBeLessThan(summary.indexOf('src/z/index.ts'));
 
     calls.length = 0;
     expect(await run()).toBe(6);
     // Reset and the upstream HEAD lookup are startup bookkeeping, not journaled activities.
     expect(commands()).toEqual([
-      ['git', ...checkout], ['git', ...clean], ['git', 'config', '--local', '--null', '--list'],
+      ['git', ...checkout], ['git', ...clean], ['git', 'ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'],
+      ['git', 'config', '--local', '--null', '--list'],
       ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/vidit-16/date-fns.git', 'HEAD'],
     ]);
     expect(calls.slice(0, 2).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir]);
