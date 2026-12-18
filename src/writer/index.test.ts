@@ -27,6 +27,7 @@ describe('Writer', () => {
       'Add ONE test to src/add/test.ts that passes on the current code and fails if that change is made.',
       'Rules:',
       '- Edit only src/add/test.ts. Never change source files.',
+      '- Only add lines. Never change or remove existing lines except to extend an import with more names.',
       "- Match the file's existing style (vitest, describe/it, the same imports).",
       '- Test the intended behaviour that the change breaks, with a short test name that says what it checks.',
       '- Use realistic, documented inputs. Do not rely on NaN, invalid types, extreme dates, or mocked internals unless the documentation describes that behaviour.',
@@ -36,6 +37,15 @@ describe('Writer', () => {
       'If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.',
     ].join('\n'));
     expect(buildPrompt(template, 'date-fns', survivor, command, undefined, 'linux')).toBe(windows.replace('npx.cmd', 'npx'));
+  });
+
+  it('renders a multiline mutation as a range and requires additions only', () => {
+    const prompt = buildPrompt(template, 'date-fns', { ...survivor, endLine: 13,
+      originalLine: '  first\n  second', mutatedLine: '  third\n  fourth' }, command);
+    expect(prompt).toContain('lines 12–13');
+    expect(prompt).toContain('      first\n      second');
+    expect(prompt).toContain('      third\n      fourth');
+    expect(prompt).toContain('Only add');
   });
 
   it('keeps placeholders inside inserted source lines literal', () => {

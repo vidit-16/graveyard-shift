@@ -12,12 +12,21 @@ const survivor: Survivor = {
 };
 const testFile = 'src/add/test.ts';
 const mutation = { mutatorName: survivor.mutatorName, replacement: survivor.replacement,
-  location: { start: { line: survivor.line, column: survivor.column } } };
+  location: { start: { line: survivor.line, column: survivor.column }, end: { line: survivor.endLine, column: survivor.endColumn } } };
+const added = "@@ -1,0 +2 @@\n+it('new case', fn);\n";
+const baseline = ['add existing case'];
+function vitestReport(names: string[], skipped: string[] = []) {
+  return JSON.stringify({ testResults: [{ assertionResults: [
+    ...names.map((fullName) => ({ fullName, status: 'passed' })),
+    ...skipped.map((fullName) => ({ fullName, status: 'skipped' })),
+  ] }] });
+}
 const report = (status: string) => JSON.stringify({ files: { 'src\\add\\index.ts': { mutants: [
   { ...mutation, status: 'Killed', replacement: '*' },
   { ...mutation, status: 'Killed', mutatorName: 'Other' },
-  { ...mutation, status: 'Killed', location: { start: { line: 9, column: 4 } } },
-  { ...mutation, status: 'Killed', location: { start: { line: 8, column: 5 } } },
+  { ...mutation, status: 'Killed', location: { ...mutation.location, start: { line: 9, column: 4 } } },
+  { ...mutation, status: 'Killed', location: { ...mutation.location, start: { line: 8, column: 5 } } },
+  { ...mutation, status: 'Killed', location: { ...mutation.location, end: { line: 9, column: 8 } } },
   { ...mutation, status },
 ] } } });
 
@@ -30,28 +39,33 @@ describe('Verifier', () => {
   });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-  function runWith(failure?: FailedCheck, mutationError = false) {
+  function runWith(failure?: FailedCheck, { mutationError = false, patch = added,
+    survivorUnderTest = survivor, reportJson = report(failure === 'mutant' ? 'Survived' : 'Killed'),
+    results = vitestReport([...baseline, 'add new case']) } = {}) {
     let vitestRuns = 0;
     const run = vi.fn(async ({ command, args, env }: Command) => {
       await Promise.resolve();
       if (command === 'git') {
-        if (args[0] === 'diff') return `${testFile}\0`;
+        if (args.includes('--name-only')) return `${testFile}\0`;
+        if (args[0] === 'diff') return patch;
         return args[0] === 'ls-files' && failure === 'diff' ? 'src/sneaky.ts\0' : '';
       }
       if (args.includes('stryker')) {
         if (mutationError) throw new Error('Stryker stopped');
         if (!env?.GS_STRYKER_REPORT) throw new Error('Missing report path');
-        writeFileSync(env.GS_STRYKER_REPORT, report(failure === 'mutant' ? 'Survived' : 'Killed'));
+        writeFileSync(env.GS_STRYKER_REPORT, reportJson);
       } else {
         const isSuite = args.at(-1) !== testFile;
         vitestRuns++;
         if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 3) || (failure === 'test' && vitestRuns === 1)) {
           throw new Error('Vitest did not pass');
         }
+        const output = args.find((arg) => arg.startsWith('--outputFile='));
+        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), results);
       }
       return '';
     });
-    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivor, reportFile) };
+    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivorUnderTest, reportFile, baseline) };
   }
 
   it('matches the exact mutant and not another kill on that line', () => {
@@ -66,15 +80,15 @@ describe('Verifier', () => {
     expect(verification).toMatchObject({ verdict: 'accepted', failedCheck: null });
     expect(verification.evidence).toContain('Killed');
     const calls = run.mock.calls.map(([request]) => request);
-    expect(calls[3]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
-    expect(calls[4]?.args.slice(-2)).toEqual(['--', survivor.file]);
-    expect(calls.filter(({ args }) => args.at(-1) === testFile)).toHaveLength(21);
+    expect(calls[4]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
+    expect(calls[5]?.args.slice(-2)).toEqual(['--', survivor.file]);
+    expect(calls.filter(({ args }) => args[0] === 'vitest' && args.at(-1) === testFile)).toHaveLength(21);
     expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts']);
   });
 
   it.each([
-    ['diff', 'src/sneaky.ts', 2], ['test', 'Vitest did not pass', 3], ['mutant', 'was Survived', 5],
-    ['repeat', 'Run 2/20 failed', 7], ['suite', 'Vitest did not pass', 26],
+    ['diff', 'src/sneaky.ts', 2], ['test', 'Vitest did not pass', 4], ['mutant', 'was Survived', 6],
+    ['repeat', 'Run 2/20 failed', 8], ['suite', 'Vitest did not pass', 27],
   ] as const)('stops on a failed %s check with short evidence', async (failedCheck, evidence, calls) => {
     const { result, run } = runWith(failedCheck);
     const verification = await result;
@@ -83,9 +97,50 @@ describe('Verifier', () => {
     expect(run).toHaveBeenCalledTimes(calls);
   });
 
+  it('does not mistake a different end position for the target', () => {
+    expect(mutantStatus(report('Killed'), { ...survivor, endColumn: 20 })).toBeUndefined();
+  });
+
+  it('passes the entire mutation range to Stryker', async () => {
+    const { result, run } = runWith(undefined, { survivorUnderTest: { ...survivor, endLine: 11 } });
+    await expect(result).rejects.toThrow('not found');
+    expect(run.mock.calls.some(([request]) => request.args.includes('src/add/index.ts:9-11'))).toBe(true);
+  });
+
+  it('does not accept deletion of a previous test', async () => {
+    const { result } = runWith(undefined, { patch: "@@ -1 +1 @@\n-it('before', fn);\n+it('after', fn);\n" });
+    await expect(result).resolves.toMatchObject({ failedCheck: 'diff' });
+  });
+
+  it('allows an import to gain names but not to change an alias or module', async () => {
+    const patch = "@@ -1 +1 @@\n-import { add as sum } from './index';\n+import { add as sum, sub } from './index';\n" + added;
+    await expect(runWith(undefined, { patch }).result).resolves.toMatchObject({ verdict: 'accepted' });
+    for (const invalid of [patch.replace('as sum,', 'as total,'), patch.replace("sub } from './index'", "sub } from './other'")]) {
+      await expect(runWith(undefined, { patch: invalid }).result).resolves.toMatchObject({ failedCheck: 'diff' });
+    }
+  });
+
+  it.each([
+    'it.only("exclusive", fn)', 'it.skip("skipped", fn)', 'it.todo("todo")', 'it.fails("expected failure", fn)',
+    'vi.mock("./index")', '// eslint-disable-next-line', '// @ts-expect-error', '// c8 ignore next',
+    '/* istanbul ignore next */', '// v8 ignore next', '// Stryker disable all',
+    '/*\n+ eslint-disable\n+*/', '/* node:coverage ignore next */',
+  ])('rejects the added line %s', async (line) => {
+    await expect(runWith(undefined, { patch: added + `+${line}\n` }).result).resolves.toMatchObject({ failedCheck: 'diff' });
+  });
+
+  it.each([
+    vitestReport(baseline), vitestReport(['add new case']), vitestReport(['add new case'], baseline),
+    vitestReport([...baseline, ...baseline]),
+  ])('requires all previous passing names and at least one genuinely new passing name', async (results) => {
+    const { result, run } = runWith(undefined, { results });
+    await expect(result).resolves.toMatchObject({ failedCheck: 'diff' });
+    expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
+  });
+
   it('restores the source even if the mutation command fails', async () => {
-    const { result, run } = runWith(undefined, true);
-    await expect(result).resolves.toEqual({ verdict: 'rejected', failedCheck: 'mutant', evidence: 'Stryker stopped' });
+    const { result, run } = runWith(undefined, { mutationError: true });
+    await expect(result).rejects.toThrow('Stryker stopped');
     expect(run.mock.lastCall?.[0].args.slice(-2)).toEqual(['--', survivor.file]);
   });
 });

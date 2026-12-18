@@ -21,7 +21,6 @@ export interface HuntSettings extends ScoutSettings {
 }
 
 export interface Config extends ScoutSettings {
-  targetDir: string;
   writer: ModelSettings;
   reviewer: ModelSettings;
   effort: Effort;
@@ -66,7 +65,6 @@ export function parseConfig(env: Env, cwd: string = process.cwd()): Config {
   const effort = parseEffort(env);
   return {
     ...parseScoutSettings(env, cwd),
-    targetDir: resolve(cwd, required(env, 'GS_TARGET_DIR')),
     writer: writerSettings(env),
     reviewer: {
       profile: required(env, 'GS_REVIEWER_PROFILE'),

@@ -32,9 +32,13 @@ export async function resetCheckout(git: Git, worktree: string, packageDir: stri
   log('reset', 'finished', Date.now() - start);
 }
 
+export function readTemplate(projectDir: string, name: string): string {
+  return readFileSync(join(projectDir, 'templates', name), 'utf8').replaceAll('\r\n', '\n');
+}
+
 export function checkoutActivities(projectDir: string, worktree: string, packageDir: string, target: Target,
   sha: string, git: Git, runner: Runner, logged: (id: string, handler: OmegaDurableTaskStepHandler) => OmegaDurableTaskStepDefinition) {
-  const templates = configs.map((file) => ({ file, content: readFileSync(join(projectDir, 'templates', `${file}.template`), 'utf8') }));
+  const templates = configs.map((file) => ({ file, content: readTemplate(projectDir, `${file}.template`) }));
   return [
     logged('prepare', async () => {
       if (!existsSync(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {

@@ -122,7 +122,7 @@ describe('Scout', () => {
     writeFileSync(template, current);
     calls.length = 0;
     expect(await run()).toBe(6);
-    expect(readFileSync(config, 'utf8')).toBe(current);
+    expect(readFileSync(config, 'utf8')).toBe(current.replaceAll('\r\n', '\n'));
     expect(calls.map(({ command }) => command)).not.toContain('npx');
   });
 

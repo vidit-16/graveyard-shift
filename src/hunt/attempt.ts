@@ -5,7 +5,8 @@ import type { HuntSettings } from '../config.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { verify } from '../verifier/index.js';
+import type { Role } from '../scout/log.js';
+import { capturePassingTests, verify } from '../verifier/index.js';
 import { testFileFor, writeTest } from '../writer/index.js';
 import type { Attempt, Claim } from './results.js';
 
@@ -35,20 +36,40 @@ function readClaim(answer: string | null): Claim | undefined {
 }
 
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
-  testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: string): Promise<JournaledAttempt> {
+  testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: string,
+  log: (role: Role, event: string, duration: number, error?: string) => void): Promise<JournaledAttempt> {
+  const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string): Promise<T> => {
+    const start = Date.now();
+    log(role, 'started', 0);
+    try {
+      const result = await action();
+      log(role, outcome(result), Date.now() - start);
+      return result;
+    } catch (error) {
+      log(role, 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  };
+  const baseline = await timed('verifier', () => capturePassingTests(runner, packageDir, testCommand, survivor),
+    () => 'baseline captured');
   const before = await snapshot(git, packageDir);
-  const { writer, status, limit, diagnostic } = await writeTest(runner, settings, packageDir, attemptDir, prompt);
-  if (await snapshot(git, packageDir) !== before) {
+  const { result: { writer, status, limit }, changed } = await timed('writer', async () => {
+    const result = await writeTest(runner, settings, packageDir, attemptDir, prompt);
+    const changed = await snapshot(git, packageDir) !== before;
+    if (!changed && result.status !== 'completed' && !result.limit) {
+      throw new Error(`Tirion did not complete and changed no files (${result.diagnostic}); this attempt can be resumed.`);
+    }
+    return { result, changed };
+  }, ({ changed }) => changed ? 'test written' : 'no edit');
+  if (changed) {
     // A valid Tirion result with file changes goes to the Verifier regardless of the reported outcome.
-    const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'));
+    const verification = await timed('verifier', () => verify(runner, packageDir, testCommand, survivor,
+      join(attemptDir, 'mutation.json'), baseline), (result) => result.failedCheck ? `rejected (${result.failedCheck})` : 'accepted');
     const diff = verification.verdict === 'accepted'
       ? await git(['diff', '--no-color', '--no-ext-diff', '--binary', 'HEAD', '--', testFileFor(survivor.file)], packageDir, true) : null;
     return { attempt: { number, writer, verification }, diff };
   }
 
-  if (status !== 'completed' && !limit) {
-    throw new Error(`Tirion did not complete and changed no files (${diagnostic}); this attempt can be resumed.`);
-  }
   const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
   if (claim) return { attempt: { number, writer, verification: null, claim }, diff: null };
 

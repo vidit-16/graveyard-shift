@@ -23,7 +23,7 @@ export async function main(args: readonly string[], cwd = process.cwd()): Promis
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
-    return 1;
+    return error instanceof Error && 'exitCode' in error && error.exitCode === 75 ? 75 : 1;
   }
 }
 

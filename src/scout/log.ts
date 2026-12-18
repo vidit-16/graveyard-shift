@@ -2,6 +2,35 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type Log = (step: string, event: string, duration: number, error?: string) => void;
+export type Role = 'system' | 'writer' | 'verifier';
+
+const twoDigits = (value: number) => String(value).padStart(2, '0');
+
+export function createNightLog(projectDir: string) {
+  const dir = join(projectDir, 'runs');
+  mkdirSync(dir, { recursive: true });
+  const now = new Date(Date.now());
+  const offset = -now.getTimezoneOffset();
+  const utc = `UTC${offset < 0 ? '-' : '+'}${twoDigits(Math.floor(Math.abs(offset) / 60))}:${twoDigits(Math.abs(offset) % 60)}`;
+  // One night's shift can span midnight. Roll over at local noon, not UTC midnight.
+  const night = new Date(now);
+  if (night.getHours() < 12) night.setDate(night.getDate() - 1);
+  const date = `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
+  const file = join(dir, `night-${date}.log`);
+  let resumed = false;
+  try {
+    writeFileSync(file, `Graveyard Shift — night of ${date} (${utc})\n`, { flag: 'wx' });
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    resumed = true;
+  }
+  return { resumed, write(role: Role, message: string, duration?: number) {
+    const time = new Date(Date.now());
+    const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
+    const elapsed = duration === undefined ? '' : ` (${String(Math.round(duration / 1000))}s)`;
+    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${message.replace(/[\r\n]+/g, ' ')}${elapsed}\n`);
+  } };
+}
 
 export function createLog(projectDir: string, kind: 'scout' | 'hunt' = 'scout'): Log {
   const dir = join(projectDir, 'runs');
