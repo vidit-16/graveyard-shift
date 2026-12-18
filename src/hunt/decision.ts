@@ -8,7 +8,11 @@ import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
 import { buildPrompt } from '../writer/index.js';
 import { requireStep, runAttempt, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
-import { attemptDirectory, type Attempt, type Outcome } from './results.js';
+import { attemptDirectory, type Attempt, type Claim, type Outcome } from './results.js';
+
+const claimVerdicts = {
+  'equivalent-claimed': 'equivalent', 'unrealistic-claimed': 'unrealistic', 'possible-bug-claimed': 'possible-bug',
+} as const satisfies Record<Claim['verdict'], Outcome['verdict']>;
 
 type DecisionContext = {
   runner: CaptureRunner; git: Git; settings: HuntSettings; worktree: string; packagePath: string;
@@ -58,7 +62,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         log('reviewer', 'started', 0);
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
         try {
-          const response = await reviewCall(runner, settings, worktree, packagePath, dir, prompt, bug);
+          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug);
           log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
           return response;
         } catch (error) {
@@ -75,6 +79,10 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
   const finish = (verdict: Outcome['verdict'], diff?: string, explanation?: string) => ({
     verdict, attempts, review, diff, ...(explanation === undefined ? {} : { explanation }),
   });
+  function approve({ attempt, diff }: JournaledAttempt) {
+    return attempt.verification === null ? finish(claimVerdicts[attempt.claim.verdict], undefined, attempt.claim.explanation)
+      : finish('approved', diff ?? undefined);
+  }
   let first = await attempt(1);
   if (first.attempt.verification?.verdict === 'rejected') {
     first = await attempt(2, { role: 'verifier', stepId: first.stepId });
@@ -85,12 +93,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
   first.attempt.review = review;
   const claim = first.attempt.verification === null ? first.attempt.claim : undefined;
   if (review.decision === 'unreviewed') return finish('unreviewed', first.diff ?? undefined, claim?.explanation);
-  if (review.decision === 'approve') {
-    if (!claim) return finish('approved', first.diff ?? undefined);
-    const verdict = claim.verdict === 'equivalent-claimed' ? 'equivalent'
-      : claim.verdict === 'unrealistic-claimed' ? 'unrealistic' : 'possible-bug';
-    return finish(verdict, undefined, claim.explanation);
-  }
+  if (review.decision === 'approve') return approve(first);
   const revision = await attempt(3, { role: 'reviewer', stepId: judged.stepId });
   const second = (await judge(revision))?.review;
   if (second) {
@@ -98,8 +101,6 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     review = second;
   }
   if (second?.decision === 'unreviewed') return finish('unreviewed', revision.diff ?? undefined, claim?.explanation);
-  if (second?.decision === 'approve' && revision.attempt.verification?.verdict === 'accepted') {
-    return finish('approved', revision.diff ?? undefined);
-  }
+  if (second?.decision === 'approve') return approve(revision);
   return finish(claim ? 'disputed' : 'rejected-by-reviewer', revision.diff ?? undefined, claim?.explanation);
 }

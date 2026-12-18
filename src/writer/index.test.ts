@@ -33,9 +33,10 @@ describe('Writer', () => {
       '- Use realistic, documented inputs. Do not rely on NaN, invalid types, extreme dates, or mocked internals unless the documentation describes that behaviour.',
       '- Run the file with: npx.cmd vitest run -c vitest.stryker.config.ts src/add/test.ts',
       'When done, reply with the test name and one sentence on the bug it catches.',
-      'If no test can tell the two versions apart, change nothing and start your reply with EQUIVALENT: followed by the reason.',
-      'If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.',
-      'If the CURRENT code, not the mutation, contradicts the documentation, change nothing and start your reply with POSSIBLE BUG: followed by the reason and a quotation from the documentation.',
+      'If no test can tell the two versions apart, change nothing and reply with EQUIVALENT: followed by only the reason.',
+      'If only unrealistic inputs can tell the two versions apart, change nothing and reply with UNREALISTIC: followed by only the reason.',
+      'If the CURRENT code, not the mutation, contradicts the documentation, change nothing and reply with POSSIBLE BUG: followed by the reason, a quotation from the documentation, and a minimal code example fenced with backticks that shows the actual and expected results.',
+      'For claims, omit status updates about files or test runs.',
     ].join('\n'));
     expect(buildPrompt(template, 'date-fns', survivor, command, undefined, 'linux')).toBe(windows.replace('npx.cmd', 'npx'));
   });

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { HuntSettings } from '../config.js';
+import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
 import { callTirion, type TirionReply } from '../tirion.js';
@@ -50,17 +51,46 @@ function snapshot(root: string): string {
   return hash.digest('hex');
 }
 
-export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, settings: HuntSettings, worktree: string,
+async function copyTrackedFiles(git: Git, worktree: string, copy: string): Promise<void> {
+  const tree = await git(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], worktree, true);
+  const root = resolve(worktree);
+  const directories = new Map([[root, true]]);
+  function isDirectory(path: string): boolean {
+    const known = directories.get(path);
+    if (known !== undefined) return known;
+    const exists = isDirectory(dirname(path)) && lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+    directories.set(path, exists);
+    return exists;
+  }
+  for (const entry of tree.split('\0')) {
+    // Only regular blobs: Git may materialize a tracked symlink as a plain file on Windows.
+    if (!/^100(?:644|755) blob [0-9a-f]+\t/.test(entry)) continue;
+    const parts = entry.slice(entry.indexOf('\t') + 1).split('/');
+    if (parts.some((part) => {
+      const name = part.toLowerCase();
+      return !name || ['.', '..', '.git', '.tirion', 'node_modules'].includes(name) || name.startsWith('.env') ||
+        (process.platform === 'win32' && (/[\\:]/.test(part) || /[. ]$/.test(part)));
+    })) continue;
+    const source = join(root, ...parts);
+    // Never follow a link or junction that replaced a directory or file in the live checkout.
+    if (!isDirectory(dirname(source)) || !lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue;
+    const destination = join(copy, ...parts);
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(source, destination);
+  }
+}
+
+export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
   packagePath: string, outputDir: string, prompt: string, bug: boolean): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
-  // Do not copy symlinks pointing out of the snapshot or expose Git metadata and installed dependencies.
   const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
   try {
-    cpSync(worktree, copy, { recursive: true, filter: (source) => !['.git', '.tirion', 'node_modules'].includes(basename(source)) &&
-      !basename(source).startsWith('.env') && !lstatSync(source).isSymbolicLink() });
+    await copyTrackedFiles(git, worktree, copy);
+    const cwd = join(copy, packagePath);
+    mkdirSync(cwd, { recursive: true });
     const before = snapshot(copy);
     const result = await callTirion(runner, settings.tirionBin, 'reviewer', settings.reviewer,
-      bug ? settings.bugEffort : settings.effort, join(copy, packagePath), outputDir, prompt);
+      bug ? settings.bugEffort : settings.effort, cwd, outputDir, prompt);
     const { reply, status, limit, diagnostic } = result;
     if (limit) return { decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
     if (status !== 'completed') throw new Error(`Reviewer did not complete: ${diagnostic}`);

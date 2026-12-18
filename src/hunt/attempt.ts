@@ -43,12 +43,20 @@ async function snapshot(git: Git, packageDir: string): Promise<string> {
   return JSON.stringify([tracked, status, contents]);
 }
 
-function readClaim(answer: string | null): Claim | undefined {
-  const match = /^(EQUIVALENT|UNREALISTIC|POSSIBLE BUG):\s*(\S[\s\S]*)$/.exec(answer?.trim() ?? '');
-  if (!match?.[2]) return undefined;
+function readClaim(answer: string | null): Claim | { problem: string } | undefined {
+  const match = /^(EQUIVALENT|UNREALISTIC|POSSIBLE BUG):\s*([\s\S]*)$/.exec(answer?.trim() ?? '');
+  if (!match) return undefined;
+  const explanation = match[2] ?? '';
+  if (match[1] === 'POSSIBLE BUG') {
+    const examples = explanation.matchAll(/^ {0,3}(`{3,})[^`\r\n]*\r?\n([\s\S]*?)^ {0,3}\1`*[ \t]*\r?$/gm);
+    if (![...examples].some((example) => example[2]?.trim())) {
+      return { problem: 'POSSIBLE BUG claim is missing a code example. Include a minimal fenced example showing the actual and expected results.' };
+    }
+  }
+  if (!explanation) return undefined;
   const verdict = match[1] === 'EQUIVALENT' ? 'equivalent-claimed'
     : match[1] === 'UNREALISTIC' ? 'unrealistic-claimed' : 'possible-bug-claimed';
-  return { verdict, explanation: match[2] };
+  return { verdict, explanation };
 }
 
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
@@ -124,10 +132,10 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       }
 
       const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
-      if (claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
+      if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
 
-      const evidence = limit ? `Tirion reached ${limit} without changing files.`
-        : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`;
+      const evidence = claim?.problem ?? (limit ? `Tirion reached ${limit} without changing files.`
+        : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`);
       return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
     }, ({ attempt: { verification } }) => verification?.failedCheck ? `rejected (${verification.failedCheck})` : verification?.verdict ?? 'claim passed to review',
     ({ attempt: { verification } }) => verification?.verdict === 'rejected' ? verification.evidence : undefined);

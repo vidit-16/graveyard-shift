@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { parseOmegaProofReceipt } from '@future-agi/omega-core';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HuntSettings } from '../config.js';
 import { shortHash } from '../scout/batches.js';
-import { verifyLedger } from '../ledger.js';
+import { openProofLedger, verifyLedger } from '../ledger.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
@@ -18,6 +19,7 @@ const mutation: Survivor = {
 };
 const survivor = { ...mutation, key: survivorKey(mutation) };
 const diff = 'diff --git a/pkgs/core/src/add/test.ts b/pkgs/core/src/add/test.ts\n@@ -1,0 +2 @@\n+new test\n';
+const bugExplanation = 'The docs say “returns the sum”.\n```ts\nadd(1, 2); // actual: -1; expected: 3\n```';
 
 type Captured = Awaited<ReturnType<CaptureRunner['capture']>>;
 
@@ -34,6 +36,8 @@ describe('Hunt', () => {
   let failUntil: number;
   let crashAfterAttempt: boolean;
   let missingMutant: boolean;
+  let survivedMutant: boolean;
+  let headEntries: string;
   let runner: CaptureRunner;
   let captureOverride: ((call: number) => Captured) | undefined;
   let reviewOverride: ((call: number, request: Command) => Captured) | undefined;
@@ -56,6 +60,8 @@ describe('Hunt', () => {
     failUntil = 0;
     crashAfterAttempt = false;
     missingMutant = false;
+    survivedMutant = false;
+    headEntries = '';
     captureOverride = undefined;
     reviewOverride = undefined;
     mkdirSync(settings.stateDir);
@@ -75,6 +81,7 @@ describe('Hunt', () => {
           if (args[0] === 'clone') mkdirSync(join(args.at(-1) ?? '', 'pkgs', 'core'), { recursive: true });
           if (args[0] === 'ls-remote') return `${sha}\tHEAD\n`;
           if (args[0] === 'rev-parse') return `${sha}\n`;
+          if (args[0] === 'ls-tree') return headEntries;
           if (args[0] === 'config') return 'core.autocrlf\nfalse\0';
           if (args[0] === 'diff' && args.includes('--name-only')) return edited ? 'src/add/test.ts\0' : '';
           if (args[0] === 'diff') return edited ? diff : '';
@@ -87,7 +94,7 @@ describe('Hunt', () => {
         if (args.includes('stryker') && env?.GS_STRYKER_REPORT) {
           writeFileSync(env.GS_STRYKER_REPORT, JSON.stringify({ files: { [survivor.file]: { mutants: missingMutant ? [] : [{
             location: { start: { line: survivor.line, column: survivor.column }, end: { line: survivor.endLine, column: survivor.endColumn } },
-            mutatorName: survivor.mutatorName, replacement: survivor.replacement, status: 'Killed',
+            mutatorName: survivor.mutatorName, replacement: survivor.replacement, status: survivedMutant ? 'Survived' : 'Killed',
           }] } } }));
         }
         const report = args.find((arg) => arg.startsWith('--outputFile='));
@@ -294,6 +301,45 @@ describe('Hunt', () => {
     }
   });
 
+  it('copies only safe regular files tracked at HEAD into the Reviewer checkout', async () => {
+    const packagePath = 'pkgs/core';
+    const tracked = ['README.md', `${packagePath}/file with spaces.ts`, `${packagePath}/deleted`,
+      `${packagePath}/.env-cache/config`, '.tirion/config.json', '.git/config', `${packagePath}/linked/secret`, `${packagePath}/replaced`];
+    const entries = (mode: string, type: string, paths: string[]) => paths.map((file) => `${mode} ${type} ${sha}\t${file}\0`).join('');
+    headEntries = entries('100644', 'blob', tracked) + entries('120000', 'blob', [`${packagePath}/head-link`]) +
+      entries('160000', 'commit', [`${packagePath}/submodule`]);
+    captureOverride = () => {
+      const worktree = join(settings.stateDir, 'work', settings.target, 'writer');
+      for (const file of ['README.md', `${packagePath}/file with spaces.ts`, `${packagePath}/.env-cache/config`,
+        '.tirion/config.json', '.git/config', `${packagePath}/head-link`, `${packagePath}/submodule/file`,
+        `${packagePath}/replaced/file`, `${packagePath}/.pnpm-store/cache`, `${packagePath}/staged-only.ts`]) {
+        const path = join(worktree, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, `worktree content: ${file}`);
+      }
+      // Windows sandboxes can forbid junction creation; the tracked symlink mode is still tested above.
+      if (process.platform !== 'win32') {
+        const outside = join(root, 'outside');
+        mkdirSync(outside);
+        writeFileSync(join(outside, 'secret'), 'do not copy');
+        symlinkSync(outside, join(worktree, packagePath, 'linked'), 'dir');
+      }
+      return response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: Same result.' });
+    };
+    failUntil = 1;
+    reviewOverride = (_call, { cwd }) => {
+      expect(readdirSync(cwd)).toEqual(['file with spaces.ts']);
+      expect(readFileSync(join(cwd, 'file with spaces.ts'), 'utf8')).toBe(`worktree content: ${packagePath}/file with spaces.ts`);
+      expect(readdirSync(join(cwd, '..', '..')).sort()).toEqual(['README.md', 'pkgs']);
+      return reviewReply('approve');
+    };
+    const unfinished = vi.fn<(items: Unfinished[]) => void>();
+    const outcomes = await runHunt(root, settings, 1, runner, unfinished);
+    expect(unfinished).not.toHaveBeenCalled();
+    expect(outcomes).toMatchObject([{ verdict: 'equivalent' }]);
+    expect(calls).toContainEqual(expect.objectContaining({ command: 'git', args: ['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], fullStdout: true }));
+  });
+
   it('discards a review checkout that the Reviewer modifies, even if the reply approves', async () => {
     const checkouts: string[] = [];
     reviewOverride = (_call, { cwd }) => {
@@ -321,21 +367,44 @@ describe('Hunt', () => {
 
   it.each([
     ['test', 'approve', 'approved'], ['test', 'reject', 'rejected-by-reviewer'], ['test', 'no-edit', 'rejected-by-reviewer'],
+    ['test', 'fails-verification', 'rejected-by-reviewer'],
     ['test', 'invalid', 'unreviewed'], ['claim', 'approve', 'approved'], ['claim', 'reject', 'disputed'],
-    ['test', 'claim', 'rejected-by-reviewer'], ['claim', 'claim', 'disputed'], ['claim', 'no-edit', 'disputed'],
+    ['test', 'claim', 'equivalent'], ['claim', 'claim', 'equivalent'], ['claim', 'no-edit', 'disputed'],
     ['claim', 'invalid', 'unreviewed'],
   ])('gives a rejected %s one revision (%s → %s)', async (initial, revision, verdict) => {
     captureOverride = (call) => {
       const next = call === 1 ? initial : revision;
       edited = next !== 'claim' && next !== 'no-edit';
+      survivedMutant = next === 'fails-verification';
       return response({ outcome: { status: 'completed' }, final_text: next === 'claim' ? 'EQUIVALENT: Same documented value.' : 'Test added.' });
     };
     reviewOverride = (call) => reviewReply(call === 1 ? 'reject' : revision === 'invalid' ? 'maybe' : revision === 'reject' ? 'reject' : 'approve', 'Try documented negative inputs.');
     expect(await hunt()).toMatchObject([{ verdict, attempts: [{ number: 1 }, { number: 3 }] }]);
     expect(prompts()).toHaveLength(2);
     expect(prompts()[1]).toContain('Try documented negative inputs.');
-    expect(reviews()).toHaveLength(revision === 'no-edit' ? 1 : revision === 'invalid' ? 3 : 2);
+    expect(reviews()).toHaveLength(revision === 'no-edit' || revision === 'fails-verification' ? 1 : revision === 'invalid' ? 3 : 2);
     expect(existsSync(join(settings.stateDir, 'approved'))).toBe(verdict === 'approved');
+  });
+
+  it.each([
+    ['EQUIVALENT', 'equivalent', 'Same result.'], ['UNREALISTIC', 'unrealistic', 'Requires undocumented inputs.'],
+    ['POSSIBLE BUG', 'possible-bug', bugExplanation],
+  ])('records an approved %s revision as %s in the outcome and ledger', async (marker, verdict, explanation) => {
+    captureOverride = (call) => {
+      edited = call === 1;
+      return response({ outcome: { status: 'completed' }, final_text: call === 1 ? 'Test added.' : `${marker}: ${explanation}` });
+    };
+    reviewOverride = (call) => reviewReply(call === 1 ? 'reject' : 'approve');
+    expect(await hunt()).toMatchObject([{ verdict, explanation, review: { decision: 'approve' }, attempts: [
+      { number: 1, review: { decision: 'reject' } }, { number: 3, verification: null, review: { decision: 'approve' } },
+    ] }]);
+    expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
+    const ledger = openProofLedger(settings.stateDir);
+    try {
+      const [entry] = ledger.list();
+      expect(entry?.decision).toMatchObject({ decision: 'reject', groundTruthReceipts: [] });
+      expect(parseOmegaProofReceipt(entry?.decision.metadata?.evidenceProofReceipt).metadata).toMatchObject({ verdict, patchSha256: null });
+    } finally { ledger.close?.(); }
   });
 
   it('adds the previous check and evidence to one retry, then persists stubborn', async () => {
@@ -447,7 +516,7 @@ describe('Hunt', () => {
     ['EQUIVALENT', 'equivalent', 'medium'], ['UNREALISTIC', 'unrealistic', 'medium'], ['POSSIBLE BUG', 'possible-bug', 'high'],
   ] as const)('records %s plus the reason without retries or verification', async (marker, verdict, effort) => {
     failUntil = 2;
-    const explanation = 'The two branches produce the same documented value.\nHere is why.';
+    const explanation = marker === 'POSSIBLE BUG' ? bugExplanation : 'The two branches produce the same documented value.\nHere is why.';
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `${marker}: ${explanation}` });
     expect(await hunt()).toMatchObject([{ verdict, explanation, attempts: [{ number: 1, verification: null }] }]);
     await hunt();
@@ -458,10 +527,23 @@ describe('Hunt', () => {
     expect(outcomeLines()[0]).toContain(JSON.stringify(explanation));
     expect(reviews()).toHaveLength(1);
     expect(reviews()[0]?.args).toEqual(expect.arrayContaining(['--reasoning-effort', effort, '--mode', 'ask', '--access', 'manual']));
-    expect(reviews()[0]?.args[1]).toContain(explanation.replace('\n', '\n    '));
+    expect(reviews()[0]?.args[1]).toContain(explanation.replaceAll('\n', '\n    '));
     const writerArgs = calls.find(({ tirionRole }) => tirionRole === 'writer')?.args ?? [];
     expect(writerArgs[writerArgs.indexOf('--reasoning-effort') + 1]).toBe('medium');
     expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
+  });
+
+  it.each(['', '\n```ts\n  \n```', '\n```ts\nadd(1, 2);'])('rejects a bug claim without a complete code example (%j)', async (example) => {
+    failUntil = 2;
+    captureOverride = (call) => response({ outcome: { status: 'completed' },
+      final_text: `POSSIBLE BUG: ${call === 1 ? `The docs say “returns the sum”.${example}` : bugExplanation}` });
+    const [outcome] = await hunt();
+    expect(outcome).toMatchObject({ verdict: 'possible-bug', attempts: [
+      { number: 1, verification: { verdict: 'rejected', failedCheck: 'writer' } }, { number: 2, verification: null },
+    ] });
+    expect(outcome?.attempts[0]?.verification?.evidence).toContain('missing a code example');
+    expect(prompts()[1]).toContain('missing a code example');
+    expect(reviews()).toHaveLength(1);
   });
 
   it('lets the Verifier decide when an edit accompanies a claim', async () => {
