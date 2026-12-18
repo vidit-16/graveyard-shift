@@ -10,6 +10,7 @@ import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { Role } from '../scout/log.js';
 import { capturePassingTests, changedTestProblem, verify } from '../verifier/index.js';
 import { testFileFor, writeTest, type Failure, type WriterRun } from '../writer/index.js';
+import { hasCodeExample } from './code-example.js';
 import type { Attempt, Claim } from './results.js';
 
 export type JournaledAttempt = { attempt: Attempt; diff: string | null };
@@ -44,18 +45,16 @@ async function snapshot(git: Git, packageDir: string): Promise<string> {
 }
 
 function readClaim(answer: string | null): Claim | { problem: string } | undefined {
-  const match = /^(EQUIVALENT|UNREALISTIC|POSSIBLE BUG):\s*([\s\S]*)$/.exec(answer?.trim() ?? '');
-  if (!match) return undefined;
-  const explanation = match[2] ?? '';
-  if (match[1] === 'POSSIBLE BUG') {
-    const examples = explanation.matchAll(/^ {0,3}(`{3,})[^`\r\n]*\r?\n([\s\S]*?)^ {0,3}\1`*[ \t]*\r?$/gm);
-    if (![...examples].some((example) => example[2]?.trim())) {
-      return { problem: 'POSSIBLE BUG claim is missing a code example. Include a minimal fenced example showing the actual and expected results.' };
-    }
+  const text = answer?.trim() ?? '';
+  const marker = (['EQUIVALENT:', 'UNREALISTIC:', 'POSSIBLE BUG:'] as const).find((prefix) => text.startsWith(prefix));
+  if (!marker) return undefined;
+  const explanation = text.slice(marker.length).trimStart();
+  if (marker === 'POSSIBLE BUG:' && !hasCodeExample(explanation)) {
+    return { problem: 'POSSIBLE BUG claim is missing a code example. Include a minimal fenced example showing the actual and expected results.' };
   }
   if (!explanation) return undefined;
-  const verdict = match[1] === 'EQUIVALENT' ? 'equivalent-claimed'
-    : match[1] === 'UNREALISTIC' ? 'unrealistic-claimed' : 'possible-bug-claimed';
+  const verdict = marker === 'EQUIVALENT:' ? 'equivalent-claimed'
+    : marker === 'UNREALISTIC:' ? 'unrealistic-claimed' : 'possible-bug-claimed';
   return { verdict, explanation };
 }
 

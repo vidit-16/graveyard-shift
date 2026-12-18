@@ -38,7 +38,7 @@ export function parseDecision(answer: string | null): Decision {
 function snapshot(root: string): string {
   const hash = createHash('sha256');
   function walk(dir: string) {
-    for (const name of readdirSync(dir).sort()) {
+    for (const name of readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       const file = join(dir, name);
       const stat = lstatSync(file);
       const content = stat.isFile() ? createHash('sha256').update(readFileSync(file)).digest('hex')

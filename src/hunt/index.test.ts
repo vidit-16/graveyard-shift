@@ -190,7 +190,8 @@ describe('Hunt', () => {
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
     expect(log).toMatch(/reviewer +add line 10 -> failed call: Reviewer did not end with valid decision JSON\./);
-    expect(log).toMatch(/reviewer +add line 10 -> infrastructure failure; left unfinished: .*quota exhausted Try tomorrow\./);
+    const failure = log.split('\n').find((line) => line.includes('reviewer  add line 10 -> infrastructure failure; left unfinished:'));
+    expect(failure).toContain('quota exhausted Try tomorrow.');
     reviewOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
     expect(reviews()).toHaveLength(3);
@@ -330,7 +331,7 @@ describe('Hunt', () => {
     reviewOverride = (_call, { cwd }) => {
       expect(readdirSync(cwd)).toEqual(['file with spaces.ts']);
       expect(readFileSync(join(cwd, 'file with spaces.ts'), 'utf8')).toBe(`worktree content: ${packagePath}/file with spaces.ts`);
-      expect(readdirSync(join(cwd, '..', '..')).sort()).toEqual(['README.md', 'pkgs']);
+      expect(new Set(readdirSync(join(cwd, '..', '..')))).toEqual(new Set(['README.md', 'pkgs']));
       return reviewReply('approve');
     };
     const unfinished = vi.fn<(items: Unfinished[]) => void>();
@@ -543,6 +544,17 @@ describe('Hunt', () => {
     ] });
     expect(outcome?.attempts[0]?.verification?.evidence).toContain('missing a code example');
     expect(prompts()[1]).toContain('missing a code example');
+    expect(reviews()).toHaveLength(1);
+  });
+
+  it('reviews a fenced example after a long explanation without changing the explanation', async () => {
+    failUntil = 2;
+    const explanation = `${'````ts\nexample()\n'.repeat(10_000)}${bugExplanation}`;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: ` \nPOSSIBLE BUG:\t\n${explanation}\n ` });
+    const [outcome] = await hunt();
+    expect(outcome?.verdict).toBe('possible-bug');
+    expect(outcome?.explanation).toBe(explanation);
+    expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
   });
 
