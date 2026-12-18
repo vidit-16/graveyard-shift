@@ -61,26 +61,44 @@ describe('runner', () => {
     await expect(pending).resolves.toEqual({ stdout, stderr, code: 143, signal: null });
   });
 
-  it('filters every case variant of the requested prefix only for that child', async () => {
+  it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
-    vi.stubEnv('NPM_LIFECYCLE_EVENT', 'hunt');
-    vi.stubEnv('GS_KEEP', 'unrelated');
+    vi.stubEnv('GH_TOKEN', 'not for Tirion');
+    vi.stubEnv('USERPROFILE', 'profile root');
     try {
-      const runner = createRunner(stateDir);
-      const filtered = runner.capture({ ...request, omitEnvPrefix: 'npm_', env: { NpM_CONFIG_USERCONFIG: 'also omit' } });
+      const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'writer' });
       child.emit('close', 0, null);
       await filtered;
-      const regular = runner.run(request);
+      const [, args, options] = spawn.mock.calls[0] ?? [];
+      expect(args?.[0]).toMatch(/tirion-worker\.js$/);
+      expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), 'writer', 'tirion']);
+      expect(options?.env).toMatchObject({ USERPROFILE: 'profile root' });
+      expect(options?.env).not.toHaveProperty('GH_TOKEN');
+      expect(options?.env).not.toHaveProperty('npm_config_cache');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('passes Unix session variables and only opted-in provider variables to the Tirion worker', async () => {
+    const sessionKeys = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+      'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
+    const session = Object.fromEntries(sessionKeys.map((key) => [key, `test-${key}`]));
+    for (const [key, value] of Object.entries(session)) vi.stubEnv(key, value);
+    vi.stubEnv('GS_TIRION_ENV', ' ANTHROPIC_API_KEY, , UNSET_TEST_KEY, ANTHROPIC_API_KEY ');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'provider test key');
+    vi.stubEnv('UNSET_TEST_KEY', undefined);
+    vi.stubEnv('OTHER_API_KEY', 'not selected');
+    try {
+      const pending = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'reviewer' });
       child.emit('close', 0, null);
-      await regular;
-      const filteredEnv = spawn.mock.calls[0]?.[2].env ?? {};
-      expect(Object.keys(filteredEnv).filter((key) => /^npm_/i.test(key))).toEqual([]);
-      expect(filteredEnv.GS_KEEP).toBe('unrelated');
-      const regularEnv = Object.fromEntries(Object.entries(spawn.mock.calls[1]?.[2].env ?? {})
-        .map(([key, value]) => [key.toLowerCase(), value]));
-      expect(regularEnv.npm_config_cache).toBe('outside the workspace');
-      expect(regularEnv.npm_lifecycle_event).toBe('hunt');
-      expect(process.env.npm_config_cache).toBe('outside the workspace');
+      await pending;
+      const [, args, options] = spawn.mock.calls[0] ?? [];
+      expect(args?.slice(5)).toEqual(['ANTHROPIC_API_KEY,UNSET_TEST_KEY', ...request.args]);
+      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key' });
+      expect(options?.env).not.toHaveProperty('GS_TIRION_ENV');
+      expect(options?.env).not.toHaveProperty('OTHER_API_KEY');
+      expect(options?.env).not.toHaveProperty('UNSET_TEST_KEY');
     } finally {
       vi.unstubAllEnvs();
     }

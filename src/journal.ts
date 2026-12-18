@@ -16,6 +16,7 @@ export interface ScoutJournal {
   run(steps: readonly OmegaDurableTaskStepDefinition[]): ReturnType<typeof runOmegaDurableTaskEpoch>;
   completedResult(stepId: string): Promise<unknown>;
   completedSteps(): Promise<string[]>;
+  failedSteps(): Promise<readonly { stepId: string; error?: string; updatedAt: string }[]>;
   close(): void;
 }
 
@@ -55,6 +56,7 @@ export async function openScoutJournal(stateDir: string, taskId: string, epochId
     async completedSteps() {
       return (await journal.list({ taskId, epochId, status: 'succeeded' })).map(({ stepId }) => stepId);
     },
+    failedSteps: () => journal.list({ taskId, epochId, status: 'failed' }),
     close: () => { journal.close(); },
   };
 }

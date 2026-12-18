@@ -2,13 +2,18 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { Verification } from '../verifier/index.js';
 import type { WriterResult } from '../writer/index.js';
+import type { Review } from '../reviewer/index.js';
 
-export type Claim = { verdict: 'equivalent-claimed' | 'unrealistic-claimed'; explanation: string };
+export type Claim = { verdict: 'equivalent-claimed' | 'unrealistic-claimed' | 'possible-bug-claimed'; explanation: string };
+export const verdicts = ['approved', 'equivalent', 'unrealistic', 'possible-bug', 'stubborn', 'rejected-by-reviewer', 'disputed', 'unreviewed'] as const;
 type WriterRejection = { verdict: 'rejected'; failedCheck: 'writer'; evidence: string };
 
 export type Attempt = {
   number: number;
   writer: WriterResult;
+  writerModel: string;
+  patchSha256?: string;
+  review?: Review;
 } & ({ verification: Verification | WriterRejection } | { verification: null; claim: Claim });
 
 export type Outcome = {
@@ -16,8 +21,11 @@ export type Outcome = {
   target: string;
   sha: string;
   promptHash: string;
+  verdict: (typeof verdicts)[number];
+  explanation?: string;
   attempts: Attempt[];
-} & ({ verdict: 'accepted' | 'stubborn' } | Claim);
+  review: Review | null;
+};
 
 export function huntIdentity(key: string, promptHash: string): string {
   return `${key}:${promptHash}`;
@@ -39,12 +47,16 @@ function atomicWrite(file: string, content: string): void {
   renameSync(tmp, file);
 }
 
+export function approvedPatch(outcome: Outcome, diff: string): string {
+  const accepted = outcome.attempts.at(-1);
+  const metadata = { key: outcome.key, sha: outcome.sha, promptHash: outcome.promptHash, writer: accepted?.writer, verifier: accepted?.verification, review: outcome.review };
+  return `Graveyard Shift: ${JSON.stringify(metadata)}\n\n${diff}`;
+}
+
 export function publishOutcome(stateDir: string, outcome: Outcome, diff: string | undefined): void {
-  if (diff !== undefined) {
-    const accepted = outcome.attempts.at(-1);
-    const metadata = { key: outcome.key, sha: outcome.sha, promptHash: outcome.promptHash, writer: accepted?.writer, verifier: accepted?.verification };
+  if (outcome.verdict === 'approved' && diff !== undefined) {
     const key = artifactKey(huntIdentity(outcome.key, outcome.promptHash));
-    atomicWrite(join(stateDir, 'accepted', `${key}.patch`), `Graveyard Shift: ${JSON.stringify(metadata)}\n\n${diff}`);
+    atomicWrite(join(stateDir, 'approved', outcome.target, outcome.sha, `${key}.patch`), approvedPatch(outcome, diff));
   }
   const file = join(stateDir, 'outcomes.jsonl');
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : '';

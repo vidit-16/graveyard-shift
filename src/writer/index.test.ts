@@ -33,8 +33,10 @@ describe('Writer', () => {
       '- Use realistic, documented inputs. Do not rely on NaN, invalid types, extreme dates, or mocked internals unless the documentation describes that behaviour.',
       '- Run the file with: npx.cmd vitest run -c vitest.stryker.config.ts src/add/test.ts',
       'When done, reply with the test name and one sentence on the bug it catches.',
-      'If no test can tell the two versions apart, change nothing and start your reply with EQUIVALENT: followed by the reason.',
-      'If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.',
+      'If no test can tell the two versions apart, change nothing and reply with EQUIVALENT: followed by only the reason.',
+      'If only unrealistic inputs can tell the two versions apart, change nothing and reply with UNREALISTIC: followed by only the reason.',
+      'If the CURRENT code, not the mutation, contradicts the documentation, change nothing and reply with POSSIBLE BUG: followed by the reason, a quotation from the documentation, and a minimal code example fenced with backticks that shows the actual and expected results.',
+      'For claims, omit status updates about files or test runs.',
     ].join('\n'));
     expect(buildPrompt(template, 'date-fns', survivor, command, undefined, 'linux')).toBe(windows.replace('npx.cmd', 'npx'));
   });
@@ -65,13 +67,13 @@ describe('Writer', () => {
     try {
       const attemptDir = join(dir, 'attempts', 'key', '1');
       const settings: HuntSettings = { stateDir: dir, target: 'date-fns', effort: 'high', tirionBin: 'my-tirion',
-        writer: { profile: 'test-profile', model: 'test-model' } };
+        writer: { profile: 'test-profile', model: 'test-model' }, reviewer: { profile: 'other', model: 'other' }, bugEffort: 'high' };
       const tokens = { input_tokens: 25, output_tokens: 5, subscription_covered_usd_micros: 41 };
       const stdout = 'diagnostic prefix\n' + JSON.stringify({ outcome: { status: 'incomplete', reason: 'other' },
         final_text: 'Adds negative input coverage.', answer: 'Not used', usage: { session: tokens } });
       const capture = vi.fn().mockResolvedValue({ stdout, stderr: 'progress\n', code: 1, signal: null });
       const result = await writeTest({ capture }, settings, dir, attemptDir, 'the prompt');
-      expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, omitEnvPrefix: 'npm_', args: [
+      expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, tirionRole: 'writer', args: [
         '-p', 'the prompt', '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
         '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
         '--access', 'workspace', '--timeout', '180', '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', dir,

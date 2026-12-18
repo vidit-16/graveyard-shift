@@ -10,6 +10,7 @@ const VARS = [
   'GS_REVIEWER_PROFILE',
   'GS_REVIEWER_MODEL',
   'GS_EFFORT',
+  'GS_BUG_EFFORT',
 ] as const;
 const SCOUT_VARS = ['GS_STATE_DIR', 'GS_TARGET'] as const;
 
@@ -53,7 +54,7 @@ describe('parseConfig', () => {
     expect(() => parseConfig({ ...validEnv, GS_EFFORT: 'extreme' }, cwd)).toThrow(/GS_EFFORT/);
   });
 
-  it.each(VARS.filter((name) => name !== 'GS_EFFORT'))('names %s when it is missing', (name) => {
+  it.each(VARS.filter((name) => !name.endsWith('EFFORT')))('names %s when it is missing', (name) => {
     const env = { ...validEnv, [name]: undefined };
     expect(() => parseConfig(env, cwd)).toThrow(ConfigError);
     expect(() => parseConfig(env, cwd)).toThrow(`Missing required setting ${name}.`);
@@ -92,12 +93,12 @@ describe('loadConfig', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'gs-config-'));
-    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) vi.stubEnv(name, undefined);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN', 'GS_TIRION_ENV']) vi.stubEnv(name, undefined);
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) Reflect.deleteProperty(process.env, name);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN', 'GS_TIRION_ENV']) Reflect.deleteProperty(process.env, name);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -121,12 +122,21 @@ describe('loadConfig', () => {
     expect(loadScoutSettings('.env', dir)).toEqual({ stateDir: join(dir, 'state'), target: 'other' });
   });
 
-  it('loads just the Writer and Scout settings for Hunt and defaults the binary', () => {
-    writeFileSync(join(dir, '.env'), 'GS_WRITER_PROFILE=writer\nGS_WRITER_MODEL=model\n');
-    expect(loadHuntSettings('.env', dir)).toEqual({ stateDir: join(dir, '.graveyard'), target: 'date-fns',
-      writer: { profile: 'writer', model: 'model' }, effort: 'medium', tirionBin: 'tirion' });
+  it('loads both models for Hunt and defaults possible bug effort and the binary', () => {
+    for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
+    expect(loadHuntSettings('.env', dir)).toEqual({ ...parseConfig(validEnv, dir), bugEffort: 'high', tirionBin: 'tirion' });
     vi.stubEnv('GS_TIRION_BIN', ' custom-tirion ');
-    expect(loadHuntSettings('.env', dir).tirionBin).toBe('custom-tirion');
+    vi.stubEnv('GS_BUG_EFFORT', 'low');
+    expect(loadHuntSettings('.env', dir)).toMatchObject({ tirionBin: 'custom-tirion', bugEffort: 'low' });
+    vi.stubEnv('GS_BUG_EFFORT', 'extreme');
+    expect(() => loadHuntSettings('.env', dir)).toThrow('GS_BUG_EFFORT');
+  });
+
+  it.each(['GITHUB_TOKEN', 'gh_token', 'Sonar_Token', 'gs_writer_model', 'NpM_config_cache'])('refuses to start with blocked Tirion env name %s', (name) => {
+    for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
+    vi.stubEnv('GS_TIRION_ENV', ` ANTHROPIC_API_KEY, ${name} `);
+    vi.stubEnv(name, 'do not print this');
+    expect(() => loadHuntSettings('.env', dir)).toThrow(`GS_TIRION_ENV must not include ${name}`);
   });
 
   it('reports missing settings when nothing is configured', () => {

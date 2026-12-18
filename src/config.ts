@@ -4,19 +4,18 @@ import { resolve } from 'node:path';
 export const EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 
-export interface ModelSettings {
+export type ModelSettings = {
   profile: string;
   model: string;
-}
+};
 
 export interface ScoutSettings {
   stateDir: string;
   target: string;
 }
 
-export interface HuntSettings extends ScoutSettings {
-  writer: ModelSettings;
-  effort: Effort;
+export interface HuntSettings extends Config {
+  bugEffort: Effort;
   tirionBin: string;
 }
 
@@ -47,10 +46,10 @@ function isEffort(value: string): value is Effort {
   return (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-function parseEffort(env: Env): Effort {
-  const effort = (env.GS_EFFORT?.trim() ?? '') || 'medium';
+function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
+  const effort = env[key]?.trim() || fallback;
   if (!isEffort(effort)) {
-    throw new ConfigError(`Invalid value for GS_EFFORT: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);
+    throw new ConfigError(`Invalid value for ${key}: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);
   }
 
   return effort;
@@ -104,12 +103,23 @@ export function loadScoutSettings(envFile: string = '.env', cwd: string = proces
   return parseScoutSettings(process.env, cwd);
 }
 
+export function parseTirionEnvNames(list: string | undefined): string[] {
+  const names = new Set(list?.split(',').map((name) => name.trim()).filter(Boolean));
+  for (const name of names) {
+    if (/[=\0]/.test(name)) throw new ConfigError('GS_TIRION_ENV must contain variable names, not assignments.');
+    if (/^(?:(?:GITHUB_TOKEN|GH_TOKEN|SONAR_TOKEN)$|GS_|npm_)/i.test(name)) {
+      throw new ConfigError(`GS_TIRION_ENV must not include ${name}.`);
+    }
+  }
+  return [...names];
+}
+
 export function loadHuntSettings(envFile = '.env', cwd = process.cwd()): HuntSettings {
   loadEnv(envFile, cwd);
+  parseTirionEnvNames(process.env.GS_TIRION_ENV);
   return {
-    ...parseScoutSettings(process.env, cwd),
-    writer: writerSettings(process.env),
-    effort: parseEffort(process.env),
+    ...parseConfig(process.env, cwd),
+    bugEffort: parseEffort(process.env, 'GS_BUG_EFFORT', 'high'),
     tirionBin: process.env.GS_TIRION_BIN?.trim() || 'tirion',
   };
 }

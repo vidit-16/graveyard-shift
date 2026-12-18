@@ -1,16 +1,31 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { JsonValue } from '@future-agi/omega-core';
 import type { HuntSettings } from '../config.js';
-import type { Git } from '../scout/git.js';
+import type { Handoff } from '../mailbox.js';
+import { resetPackage, type Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import type { Survivor } from '../scout/survivors.js';
+import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { Role } from '../scout/log.js';
-import { capturePassingTests, verify } from '../verifier/index.js';
-import { testFileFor, writeTest } from '../writer/index.js';
+import { capturePassingTests, changedTestProblem, verify } from '../verifier/index.js';
+import { testFileFor, writeTest, type Failure, type WriterRun } from '../writer/index.js';
+import { hasCodeExample } from './code-example.js';
 import type { Attempt, Claim } from './results.js';
 
 export type JournaledAttempt = { attempt: Attempt; diff: string | null };
+export type Step = <T extends JsonValue>(id: string, action: () => Promise<T> | T) => Promise<{ result: T; replayed: boolean }>;
+export type ReadStep = <T extends JsonValue>(id: string) => Promise<T | undefined>;
+export async function requireStep<T extends JsonValue>(read: ReadStep, id: string): Promise<T> {
+  const result = await read<T>(id);
+  if (result === undefined) throw new Error(`Missing completed journal result for ${id}.`);
+  return result;
+}
+export type RoleLog = (role: Role, event: string, duration: number, error?: string) => void;
+
+const survivorKeyRef = (survivor: Survivor) => `survivors.json#${survivorKey(survivor)}`;
+
+type Written = { writerModel: string; baseline: string[]; changed: boolean; result: WriterRun; problem: string | null; patch: string | null };
 
 async function snapshot(git: Git, packageDir: string): Promise<string> {
   const tracked = await git(['diff', '--no-ext-diff', '--binary', 'HEAD', '--'], packageDir, true);
@@ -29,51 +44,100 @@ async function snapshot(git: Git, packageDir: string): Promise<string> {
   return JSON.stringify([tracked, status, contents]);
 }
 
-function readClaim(answer: string | null): Claim | undefined {
-  const match = /^(EQUIVALENT|UNREALISTIC):\s*(\S[\s\S]*)$/.exec(answer?.trim() ?? '');
-  if (!match?.[2]) return undefined;
-  return { verdict: match[1] === 'EQUIVALENT' ? 'equivalent-claimed' : 'unrealistic-claimed', explanation: match[2] };
+function readClaim(answer: string | null): Claim | { problem: string } | undefined {
+  const text = answer?.trim() ?? '';
+  const marker = (['EQUIVALENT:', 'UNREALISTIC:', 'POSSIBLE BUG:'] as const).find((prefix) => text.startsWith(prefix));
+  if (!marker) return undefined;
+  const explanation = text.slice(marker.length).trimStart();
+  if (marker === 'POSSIBLE BUG:' && !hasCodeExample(explanation)) {
+    return { problem: 'POSSIBLE BUG claim is missing a code example. Include a minimal fenced example showing the actual and expected results.' };
+  }
+  if (!explanation) return undefined;
+  const verdict = marker === 'EQUIVALENT:' ? 'equivalent-claimed'
+    : marker === 'UNREALISTIC:' ? 'unrealistic-claimed' : 'possible-bug-claimed';
+  return { verdict, explanation };
 }
 
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
-  testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: string,
-  log: (role: Role, event: string, duration: number, error?: string) => void): Promise<JournaledAttempt> {
-  const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string): Promise<T> => {
+  worktree: string, testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
+  log: RoleLog, step: Step, read: ReadStep, handoff: Handoff, identity: string,
+  source?: { role: 'verifier' | 'reviewer'; stepId: string }): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
+  const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
+    failureReason?: (result: T) => string | undefined): Promise<T> => {
     const start = Date.now();
     log(role, 'started', 0);
     try {
       const result = await action();
-      log(role, outcome(result), Date.now() - start);
+      log(role, outcome(result), Date.now() - start, failureReason?.(result));
       return result;
     } catch (error) {
       log(role, 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
       throw error;
     }
   };
-  const baseline = await timed('verifier', () => capturePassingTests(runner, packageDir, testCommand, survivor),
-    () => 'baseline captured');
-  const before = await snapshot(git, packageDir);
-  const { result: { writer, status, limit }, changed } = await timed('writer', async () => {
-    const result = await writeTest(runner, settings, packageDir, attemptDir, prompt);
-    const changed = await snapshot(git, packageDir) !== before;
-    if (!changed && result.status !== 'completed' && !result.limit) {
-      throw new Error(`Tirion did not complete and changed no files (${result.diagnostic}); this attempt can be resumed.`);
-    }
-    return { result, changed };
-  }, ({ changed }) => changed ? 'test written' : 'no edit');
-  if (changed) {
-    // A valid Tirion result with file changes goes to the Verifier regardless of the reported outcome.
-    const verification = await timed('verifier', () => verify(runner, packageDir, testCommand, survivor,
-      join(attemptDir, 'mutation.json'), baseline), (result) => result.failedCheck ? `rejected (${result.failedCheck})` : 'accepted');
-    const diff = verification.verdict === 'accepted'
-      ? await git(['diff', '--no-color', '--no-ext-diff', '--binary', 'HEAD', '--', testFileFor(survivor.file)], packageDir, true) : null;
-    return { attempt: { number, writer, verification }, diff };
+  const testFile = testFileFor(survivor.file);
+  const baselineId = `baseline:${String(number)}:${identity}`;
+  const writeId = `write:${String(number)}:${identity}`;
+  const stepId = `attempt:${String(number)}:${identity}`;
+  // Older journaled writes already include their baseline; don't run it again on upgrade.
+  if (await read<Written>(writeId) === undefined) {
+    await step(baselineId, async () => {
+      await handoff('scout', 'verifier', survivorKeyRef(survivor), baselineId);
+      return timed('verifier', () => capturePassingTests(runner, packageDir, testCommand, survivor), () => 'baseline captured');
+    });
   }
+  const written = await step<Written>(writeId, async () => {
+    const baseline = await requireStep<string[]>(read, await handoff('verifier', 'writer', baselineId, writeId));
+    let retry: Failure | undefined;
+    if (source) {
+      const ref = await handoff(source.role, 'writer', source.stepId, writeId);
+      if (source.role === 'reviewer') {
+        const { decision } = await requireStep<{ decision: { reason: string } | null }>(read, ref);
+        if (decision) retry = { failedCheck: 'reviewer', evidence: decision.reason };
+      } else {
+        const { attempt } = await requireStep<JournaledAttempt>(read, ref);
+        if (attempt.verification?.verdict === 'rejected') retry = attempt.verification;
+      }
+      if (!retry) throw new Error(`Missing retry feedback in ${ref}.`);
+    } else await handoff('scout', 'writer', survivorKeyRef(survivor), writeId);
+    const before = await snapshot(git, packageDir);
+    return timed('writer', async () => {
+      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry));
+      const changed = await snapshot(git, packageDir) !== before;
+      if (!changed && result.status !== 'completed' && !result.limit) {
+        throw new Error(`Tirion did not complete and changed no files (${result.diagnostic}); this attempt can be resumed.`);
+      }
+      const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
+      const patch = changed && !problem
+        ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;
+      return { writerModel: settings.writer.model, baseline, changed, result, problem, patch };
+    }, ({ changed }) => changed ? 'test written' : 'no edit');
+  });
+  const verified = await step<JournaledAttempt>(stepId, async () => {
+    const { result: { writer, status, limit }, writerModel, changed, problem, patch, baseline } =
+      await requireStep<Written>(read, await handoff('writer', 'verifier', writeId, stepId));
+    return timed<JournaledAttempt>('verifier', async () => {
+      const attempt = { number, writer, writerModel };
+      if (problem) return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
+      if (changed && patch !== null) {
+        if (written.replayed) {
+          await resetPackage(git, packageDir, true);
+          const patchFile = join(attemptDir, 'writer.patch');
+          writeFileSync(patchFile, patch);
+          await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);
+        }
+        const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'), baseline);
+        return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
+      }
 
-  const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
-  if (claim) return { attempt: { number, writer, verification: null, claim }, diff: null };
+      const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
+      if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
 
-  const evidence = limit ? `Tirion reached ${limit} without changing files.`
-    : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`;
-  return { attempt: { number, writer, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
+      const evidence = claim?.problem ?? (limit ? `Tirion reached ${limit} without changing files.`
+        : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`);
+      return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
+    }, ({ attempt: { verification } }) => verification?.failedCheck ? `rejected (${verification.failedCheck})` : verification?.verdict ?? 'claim passed to review',
+    ({ attempt: { verification } }) => verification?.verdict === 'rejected' ? verification.evidence : undefined);
+  });
+  return { ...verified, stepId };
 }

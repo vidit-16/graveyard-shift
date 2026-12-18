@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { createOmegaEvidenceProofReceipt, type JsonObject, type OmegaVisualProofReceiptCheck } from '@future-agi/omega-core';
+import { createGroundTruthReceipt, createPromotionDecision, type PromotionDecisionKind } from '@future-agi/omega-core/harness-os-contracts';
+import { createPromotionLedger, createPromotionLedgerSqliteStore, verifyPromotionChain,
+  type PromotionChainVerification, type PromotionLedger } from '@future-agi/omega-core/harness-os-runtime';
+import type { ModelSettings } from './config.js';
+import { crew } from './crew.js';
+import { approvedPatch, type Attempt, type Outcome } from './hunt/results.js';
+import { verifierChecks } from './verifier/index.js';
+
+const ledgerPath = (stateDir: string) => join(stateDir, 'proof-ledger.sqlite');
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+const actions: Record<Outcome['verdict'], PromotionDecisionKind> = {
+  approved: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
+  'rejected-by-reviewer': 'reject', disputed: 'needs_human', unreviewed: 'oracle_insufficient',
+};
+
+function checksFor(attempt: Attempt): OmegaVisualProofReceiptCheck[] {
+  const { verification } = attempt;
+  const failure = verification?.verdict === 'rejected' && verification.failedCheck !== 'writer'
+    ? ('stoppedAt' in verification ? verification.stoppedAt : undefined) ?? verification.failedCheck : null;
+  let stopped = false;
+  return (Object.entries(verifierChecks)).map(([id, assertion]) => {
+    const status = id === 'baseline' ? 'passed'
+      : stopped || (!failure && verification?.verdict !== 'accepted') ? 'skipped'
+        : id === failure ? 'failed' : 'passed';
+    if (status === 'failed') stopped = true;
+    return { id: `${String(attempt.number)}:${id}`, assertions: [assertion], status,
+      ...(status === 'skipped' ? { summary: 'Not run.' } : status === 'failed' && verification ? { summary: verification.evidence } : {}) };
+  });
+}
+
+function assertIntact(check: PromotionChainVerification): void {
+  if (!check.valid) throw new Error(`Invalid proof ledger at entry ${String(check.brokenAtSeq)}: ${check.reason ?? 'unknown reason'}.`);
+  if (check.legacyPrefix) throw new Error('Invalid proof ledger: contains unsealed entries.');
+}
+
+function requireIntact(ledger: PromotionLedger) {
+  assertIntact(ledger.verifyChain());
+  const entries = ledger.list();
+  return { entries, count: entries.length, latestHash: entries.at(-1)?.hash ?? null };
+}
+
+export function openProofLedger(stateDir: string) {
+  const store = createPromotionLedgerSqliteStore({ databasePath: ledgerPath(stateDir) });
+  try { return createPromotionLedger(() => new Date().toISOString(), { entryStore: store }); }
+  catch (error) { store.close?.(); throw error; }
+}
+
+export function verifyLedger(stateDir: string): { count: number; latestHash: string | null } {
+  if (!existsSync(ledgerPath(stateDir))) throw new Error(`No proof ledger at ${ledgerPath(stateDir)}.`);
+  const store = createPromotionLedgerSqliteStore({ databasePath: ledgerPath(stateDir) });
+  try {
+    const entries = store.load();
+    assertIntact(verifyPromotionChain(entries));
+    return { count: entries.length, latestHash: entries.at(-1)?.hash ?? null };
+  } finally { store.close?.(); }
+}
+
+/** Hunt holds its state-owner lock across the idempotency check and append. */
+export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: string | null,
+  writer: ModelSettings, reviewer: ModelSettings): { count: number; latestHash: string | null } {
+  const id = digest(JSON.stringify([outcome.target, outcome.sha, outcome.key, outcome.promptHash]));
+  const prior = requireIntact(ledger);
+  if (prior.entries.some(({ decision }) => decision.id === id)) return { count: prior.count, latestHash: prior.latestHash };
+  const subject = { kind: 'graveyard-shift-survivor', id: outcome.key, ref: outcome.sha };
+  const checks = outcome.attempts.flatMap(checksFor);
+  const finalAttempt = outcome.attempts.at(-1);
+  const patchSha256 = diff === null ? null : digest(outcome.verdict === 'approved' ? approvedPatch(outcome, diff) : diff);
+  const reason = outcome.review?.reason ?? outcome.explanation ?? 'No reviewable test or claim.';
+  const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-hunt', subject, checks,
+    metadata: { target: outcome.target, verdict: outcome.verdict, writerModel: finalAttempt?.writerModel ?? writer.model, reviewerModel: outcome.review?.model ?? reviewer.model,
+      promptHash: outcome.promptHash, patchSha256, reviewerReason: outcome.review?.reason ?? null,
+      patches: outcome.attempts.map(({ number, patchSha256 }) => ({ number, sha256: patchSha256 ?? null })) },
+    metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
+      number, writerModel, writer: writer.tokens, reviewerModel: review?.model ?? null,
+      reviewer: review?.calls.map(({ reply }) => reply?.tokens ?? null) ?? [],
+    })) },
+  });
+  const action = actions[outcome.verdict];
+  const groundTruthReceipts = action === 'promote' && finalAttempt && finalAttempt.verification?.verdict === 'accepted' &&
+    finalAttempt.review?.decision === 'approve' && diff !== null ? [createGroundTruthReceipt({ subject,
+      verifier: { id: crew.verifier.id, kind: 'execution', trustTier: 'medium', independent: true },
+      checks: checksFor(finalAttempt).map(({ id, status, assertions }) => ({ id, status, assertions })),
+    })] : [];
+  // Omega's metadata is explicitly open JSON. Embed the SDK receipt in the sealed payload,
+  // rather than recording an unprotected filename or inventing a new promotion decision kind.
+  const evidenceProofReceipt = JSON.parse(JSON.stringify(receipt)) as JsonObject;
+  ledger.record(createPromotionDecision({ id, subject, decision: action, decidedBy: 'graveyard-shift', reason,
+    groundTruthReceipts, metadata: { evidenceProofReceipt } }));
+  const { count, latestHash } = requireIntact(ledger);
+  return { count, latestHash };
+}

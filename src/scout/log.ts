@@ -2,9 +2,13 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type Log = (step: string, event: string, duration: number, error?: string) => void;
-export type Role = 'system' | 'writer' | 'verifier';
+import type { CrewRole } from '../crew.js';
+
+export type Role = 'system' | CrewRole;
 
 const twoDigits = (value: number) => String(value).padStart(2, '0');
+
+export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 export function createNightLog(projectDir: string) {
   const dir = join(projectDir, 'runs');
@@ -27,8 +31,9 @@ export function createNightLog(projectDir: string) {
   return { resumed, write(role: Role, message: string, duration?: number) {
     const time = new Date(Date.now());
     const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
-    const elapsed = duration === undefined ? '' : ` (${String(Math.round(duration / 1000))}s)`;
-    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${message.replace(/[\r\n]+/g, ' ')}${elapsed}\n`);
+    const seconds = Math.round((duration ?? 0) / 1000);
+    const elapsed = seconds > 0 ? ` (${String(seconds)}s)` : '';
+    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${oneLine(message)}${elapsed}\n`);
   } };
 }
 
