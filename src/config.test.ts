@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError, loadConfig, loadHuntSettings, loadScoutSettings, parseConfig, parseScoutSettings, type Env } from './config.js';
 
 const VARS = [
-  'GS_TARGET_DIR',
   'GS_WRITER_PROFILE',
   'GS_WRITER_MODEL',
   'GS_REVIEWER_PROFILE',
@@ -15,7 +14,6 @@ const VARS = [
 const SCOUT_VARS = ['GS_STATE_DIR', 'GS_TARGET'] as const;
 
 const validEnv: Env = {
-  GS_TARGET_DIR: './target',
   GS_WRITER_PROFILE: 'writer-profile',
   GS_WRITER_MODEL: 'writer-model',
   GS_REVIEWER_PROFILE: 'reviewer-profile',
@@ -28,13 +26,16 @@ describe('parseConfig', () => {
 
   it('returns a typed config from valid settings', () => {
     expect(parseConfig(validEnv, cwd)).toEqual({
-      targetDir: resolve(cwd, 'target'),
       stateDir: resolve(cwd, '.graveyard'),
       target: 'date-fns',
       writer: { profile: 'writer-profile', model: 'writer-model' },
       reviewer: { profile: 'reviewer-profile', model: 'reviewer-model' },
       effort: 'high',
     });
+  });
+
+  it('does not require a local target directory', () => {
+    expect(parseConfig({ ...validEnv, GS_TARGET_DIR: 'obsolete' }, cwd)).not.toHaveProperty('targetDir');
   });
 
   it('trims whitespace from values', () => {
@@ -105,7 +106,7 @@ describe('loadConfig', () => {
     writeFileSync(join(dir, '.env'), lines.join('\n'));
 
     const config = loadConfig('.env', dir);
-    expect(config.targetDir).toBe(resolve(dir, 'target'));
+    expect(config.writer.profile).toBe('writer-profile');
     expect(config.effort).toBe('high');
   });
 
@@ -129,6 +130,6 @@ describe('loadConfig', () => {
   });
 
   it('reports missing settings when nothing is configured', () => {
-    expect(() => loadConfig('.env', dir)).toThrow('Missing required setting GS_TARGET_DIR.');
+    expect(() => loadConfig('.env', dir)).toThrow('Missing required setting GS_WRITER_PROFILE.');
   });
 });
