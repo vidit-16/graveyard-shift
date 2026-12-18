@@ -19,6 +19,13 @@ let pushed: string[];
 let prs: number;
 let losePush: boolean;
 let losePR: boolean;
+let statuses: string[];
+let labels: string[];
+let stale: boolean;
+let elapsed: number;
+let writerCalls: number;
+let reviewerCalls: number;
+let issuesRead: number;
 const secret = 'shipping-secret-for-tests';
 const model = { profile: 'fixture', model: 'writer' };
 const reviewer = { profile: 'fixture', model: 'reviewer' };
@@ -52,6 +59,13 @@ beforeEach(async () => {
   prs = 0;
   losePush = false;
   losePR = false;
+  statuses = ['OK'];
+  labels = [];
+  stale = false;
+  elapsed = 0;
+  writerCalls = 0;
+  reviewerCalls = 0;
+  issuesRead = 0;
 }, 60_000);
 afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
 
@@ -89,9 +103,44 @@ function ship(afterStep?: (id: string) => void) {
       if (losePR) { losePR = false; throw new Error(secret); }
       return Response.json({ number: 1 });
     }
+    if (url.pathname.endsWith('/labels')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { labels: string[] };
+        labels.push(...body.labels);
+      }
+      return Response.json(labels.map((name) => ({ name })));
+    }
+    if (url.pathname === '/api/qualitygates/project_status') return Response.json({ projectStatus: { status: statuses[pushed.length - 1] ?? 'NONE' } });
+    if (url.pathname === '/api/ce/component') return Response.json({ current: { id: 'task', status: 'SUCCESS' } });
+    if (url.pathname === '/api/ce/task') return Response.json({ task: { id: 'task', status: 'SUCCESS', analysisId: 'analysis',
+      componentKey: settings.sonarProject, pullRequest: '1', scannerContext: `sonar.scm.revision=${stale ? scanned : ref ?? ''}` } });
+    if (url.pathname === '/api/issues/search') {
+      expect(url.searchParams.get('pullRequest')).toBe('1');
+      issuesRead++;
+      return Response.json({ issues: [{ key: 'issue', component: testPath, rule: 'test:rule', line: 2, message: 'Clean up this test.' }] });
+    }
     throw new Error('Unexpected request.');
   });
-  return runShip(root, settings, { runner: { ...runner, run }, fetcher, ...(afterStep ? { afterStep } : {}) });
+  const capture: typeof runner.capture = async ({ cwd, tirionRole, args }) => {
+    await Promise.resolve();
+    if (tirionRole === 'writer') {
+      writerCalls++;
+      expect(args.join(' ')).toContain('Clean up this test.');
+      expect(args.join(' ')).not.toContain(secret);
+      const path = join(cwd, testPath);
+      writeFileSync(path, readFileSync(path, 'utf8').replace('test 1\n', 'test 1\nquality repair\n'));
+    } else if (tirionRole === 'reviewer') {
+      reviewerCalls++;
+      expect(args.join(' ')).toContain('quality repair');
+      expect(args.join(' ')).not.toContain(secret);
+    } else throw new Error('Unexpected agent.');
+    return { code: 0, signal: null, stderr: '', stdout: JSON.stringify({ outcome: { status: 'completed' },
+      final_text: tirionRole === 'reviewer' ? '{"decision":"approve","reason":"Valid repair."}' : 'Fixed.' }) };
+  };
+  const clock = { now: () => elapsed, wait: (ms: number) => { elapsed += ms; return Promise.resolve(); } };
+  const agentSettings = () => ({ stateDir: settings.stateDir, target: settings.target, writer: model, reviewer,
+    effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion' } as const);
+  return runShip(root, settings, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
 }
 
 it('resumes after every delivery checkpoint and reconciles both lost remote responses', async () => {
@@ -110,13 +159,42 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   const results = await ship();
-  expect(results).toMatchObject([{ file: source, sha: ref, pr: { number: 1 }, gate: 'pending' }]);
+  expect(results).toMatchObject([{ file: source, sha: ref, pr: { number: 1 }, gate: 'passed' }]);
   expect(pushed).toHaveLength(1);
   expect(prs).toBe(1);
+  expect(labels).toEqual(['sonarqube-passed']);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect((await git(['diff', '--name-only', scanned, ref ?? 'invalid'], worktree)).trim()).toBe(testPath);
   expect((await git(['log', '-1', '--format=%s', ref ?? 'invalid'], worktree)).trim()).toBe(`Add regression tests for ${source}.`);
   expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
+}, 60_000);
+
+it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis (%s)', async (status) => {
+  statuses = ['ERROR', status];
+  for (const stage of ['gate-issues', 'repair-written', 'repair-verified', 'repair-pushed', 'repair-gate-result']) {
+    await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
+  }
+  const [result] = await ship();
+  expect(result?.gate).toBe(status === 'OK' ? 'passed' : 'failed');
+  expect(result?.sha).toBe(pushed[1]);
+  expect(labels).toEqual([status === 'OK' ? 'sonarqube-passed' : 'needs-you']);
+  expect(issuesRead).toBe(1);
+  expect(writerCalls).toBe(1);
+  expect(reviewerCalls).toBe(1);
+  expect(pushed).toHaveLength(2);
+  expect(prs).toBe(1);
+  const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
+  expect((await git(['rev-parse', `${pushed[1] ?? 'invalid'}^`], worktree)).trim()).toBe(pushed[0]);
+}, 60_000);
+
+it.each(['NONE', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {
+  stale = status === 'stale';
+  statuses = [stale ? 'OK' : 'NONE'];
+  const [result] = await ship();
+  expect(result?.gate).toBe('no-verdict');
+  expect(labels).toEqual(['needs-you']);
+  expect(writerCalls).toBe(0);
+  expect(elapsed).toBe(stale ? 600_000 : 0);
 }, 60_000);
 
 it('stops a file rather than overwriting another commit on its branch', async () => {

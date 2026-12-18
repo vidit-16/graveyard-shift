@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
+import { parseHuntSettings, type HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { verifyLedger } from '../ledger.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
@@ -12,14 +13,18 @@ import { verify } from '../verifier/index.js';
 import { testFileFor } from '../writer/index.js';
 import { combine, restoreCombined } from './combine.js';
 import { headFor, prBody, prTitle, publishBranch, reproducibleCommit } from './delivery.js';
+import { shortHash } from '../scout/batches.js';
 import { prepareShipper, shipInputs } from './prepare.js';
 import { githubAccess, localRemote, type Fetch, type PullRequest } from './remote.js';
+import { reviewRepair, revise } from './repair.js';
 import type { ShipSettings } from './settings.js';
+import { gateClock, gateTimeout, sonarCloud, type GateClock } from './sonar.js';
 
-export type Gate = 'not-run' | 'pending' | 'passed' | 'failed' | 'no-verdict';
+export type Gate = 'not-run' | 'passed' | 'failed' | 'no-verdict';
 export type ShipResult = { file: string; head: string; sha: string | null; pr: PullRequest | null; gate: Gate;
   survivors: string[]; dropped: { key: string; reason: string }[]; error?: string };
-export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void };
+export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
+  clock?: GateClock; agentSettings?: () => HuntSettings };
 
 type Plan = ReturnType<typeof shipInputs> & { date: string; ledgerHash: string; destination: string };
 const nightPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -38,6 +43,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
   const runner = options.runner ?? createRunner(stateDir);
   const target = loadTarget(projectDir, name);
   const fetcher = options.fetcher ?? fetch;
+  const clock = options.clock ?? gateClock;
+  const sonar = settings.mode === 'github' ? sonarCloud(settings, fetcher, clock) : null;
   const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
   const destination = settings.mode === 'github' ? `github:${settings.repo.toLowerCase()}` : 'local';
   mkdirSync(stateDir, { recursive: true });
@@ -104,9 +111,60 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         });
         if (!opened.pr) { result.error = opened.error; continue; }
         result.pr = opened.pr;
-        result.gate = await step(at('gate-result'), () => settings.mode === 'local' ? 'not-run' : 'pending');
-        await step(at('labelled'), () => null);
-        log.write('shipper', `${file} -> ${result.pr.number === null ? 'local PR' : `PR #${String(result.pr.number)}`} opened, ${result.gate === 'not-run' ? 'SonarQube not run' : 'SonarQube pending'}`);
+        const number = opened.pr.number;
+        if (sonar && number !== null) {
+          const poll = async (prefix: string, commit: string) => {
+            const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + gateTimeout);
+            return step(at(`${prefix}gate-result`), async () => {
+              if (await remote.branch(head) !== commit) return { verdict: 'no-verdict' as const, changed: true };
+              return { verdict: await sonar.gate(number, commit, deadline), changed: false };
+            });
+          };
+          const initial = await poll('', sha);
+          result.gate = initial.verdict;
+          if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; continue; }
+          if (result.gate === 'failed') {
+            const feedback = await step(at('gate-issues'), async () => {
+              try { return { issues: await sonar.issues(number), error: null }; }
+              catch { return { issues: [], error: 'Could not read the SonarQube issues.' }; }
+            });
+            if (feedback.error) result.error = feedback.error;
+            else {
+              let agent: HuntSettings | undefined;
+              try { agent = options.agentSettings?.() ?? parseHuntSettings(process.env, projectDir); }
+              catch { result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.'; }
+              if (agent) {
+                const ctx = { runner, git, projectDir, worktree, target, combined, settings: agent,
+                  artifactDir: join(stateDir, 'repairs', name, night, shortHash(file)) };
+                const repair = await step(at('repair-written'), () => revise(ctx, feedback.issues));
+                if (repair.patch) {
+                  const patch = repair.patch;
+                  const revised = await step(at('repair-verified'), () => reviewRepair(ctx, patch, sha, date));
+                  if (revised.sha) {
+                    const revision = revised.sha;
+                    const error = await step(at('repair-pushed'), () => publishBranch(remote, head, revision, sha));
+                    if (error) { result.error = error; continue; }
+                    result.sha = revision;
+                    const final = await poll('repair-', revision);
+                    result.gate = final.verdict;
+                    if (final.changed) { result.error = `The remote branch ${head} changed before analysis.`; continue; }
+                  } else if (revised.error) result.error = revised.error;
+                } else if (repair.error) result.error = repair.error;
+              }
+            }
+          }
+          const labelError = await step(at('labelled'), async () => {
+            if (await remote.branch(head) !== result.sha) return `The remote branch ${head} changed before labelling.`;
+            await remote.label(opened.pr, result.gate === 'passed' ? 'sonarqube-passed' : 'needs-you');
+            return null;
+          });
+          if (labelError) result.error = labelError;
+        } else {
+          await step(at('gate-result'), () => 'not-run');
+          await step(at('labelled'), () => null);
+        }
+        const gate = result.gate === 'not-run' ? 'not run' : result.gate === 'no-verdict' ? 'has no verdict' : result.gate;
+        log.write('shipper', `${file} -> ${number === null ? 'local PR' : `PR #${String(number)}`} opened, SonarQube ${gate}`);
       }
       const finished = await step('finished', () => results);
       rmSync(pointer, { force: true });

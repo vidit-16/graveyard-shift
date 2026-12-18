@@ -35,11 +35,12 @@ export function parseDecision(answer: string | null): Decision {
   return { decision: value.decision, reason: value.reason };
 }
 
-function snapshot(root: string): string {
+export function snapshot(root: string, omit?: string): string {
   const hash = createHash('sha256');
   function walk(dir: string) {
     for (const name of readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       const file = join(dir, name);
+      if (file === omit) continue;
       const stat = lstatSync(file);
       const content = stat.isFile() ? createHash('sha256').update(readFileSync(file)).digest('hex')
         : stat.isSymbolicLink() ? readlinkSync(file) : null;
@@ -51,7 +52,7 @@ function snapshot(root: string): string {
   return hash.digest('hex');
 }
 
-async function copyTrackedFiles(git: Git, worktree: string, copy: string): Promise<void> {
+export async function copyTrackedFiles(git: Git, worktree: string, copy: string): Promise<void> {
   const tree = await git(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], worktree, true);
   const root = resolve(worktree);
   const directories = new Map([[root, true]]);
