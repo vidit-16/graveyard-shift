@@ -1,4 +1,4 @@
-function namedImportParts(line: string) {
+export function namedImportParts(line: string) {
   const open = line.indexOf('{');
   if (open === -1) return undefined;
   const close = line.indexOf('}', open + 1);
@@ -14,13 +14,14 @@ function namedImportParts(line: string) {
 
 // Only single-line named imports qualify. Existing specifiers, the module, and
 // any default import must be preserved; reordering or renaming is not an addition.
-function importsMore(before: string, after: string): boolean {
+export const importNames = (list: string) => list.split(',').map((name) => name.trim().replace(/\s+/g, ' ')).filter(Boolean);
+
+export function importsMore(before: string, after: string): boolean {
   const oldImport = namedImportParts(before);
   const newImport = namedImportParts(after);
   if (!oldImport || !newImport || oldImport.prefix !== newImport.prefix || oldImport.suffix !== newImport.suffix) return false;
-  const names = (list: string) => list.split(',').map((name) => name.trim().replace(/\s+/g, ' ')).filter(Boolean);
-  const oldNames = names(oldImport.list);
-  const newNames = names(newImport.list);
+  const oldNames = importNames(oldImport.list);
+  const newNames = importNames(newImport.list);
   if (newNames.length <= oldNames.length || newNames.some((name) =>
     !/^(?:type )?[\w$]+(?: as [\w$]+)?$/.test(name))) return false;
   let matched = 0;

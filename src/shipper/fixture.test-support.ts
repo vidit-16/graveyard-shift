@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
+import { testFileFor } from '../writer/index.js';
 
 const exec = promisify(execFile);
 export async function git(args: readonly string[], cwd: string, env?: NodeJS.ProcessEnv) {
@@ -23,11 +24,14 @@ export function fixtureRunner(): CaptureRunner {
     async run({ command, args, cwd, env }: Command) {
       if (command === 'git') return git(args, cwd, env);
       if (command === 'setup') return '';
-      const names = readFileSync(join(cwd, testPath), 'utf8').trimEnd().split(/\r?\n/);
-      if (names.includes('broken')) throw new Error('Test failed.');
+      const range = args.includes('stryker') ? args[args.indexOf('--mutate') + 1] : undefined;
+      const file = range?.split(':')[0] ?? source;
+      const test = args.find((arg) => arg.startsWith('src/') && arg.endsWith('/test.ts')) ?? testFileFor(file);
+      const names = readFileSync(join(cwd, test), 'utf8').trimEnd().split(/\r?\n/);
+      const broken = names.includes('broken');
       if (args.includes('stryker')) {
         if (!env?.GS_STRYKER_REPORT) throw new Error('Mutation report path required.');
-        writeFileSync(env.GS_STRYKER_REPORT, JSON.stringify({ files: { [source]: { mutants: candidates.map((item) => ({
+        writeFileSync(env.GS_STRYKER_REPORT, JSON.stringify({ files: { [file]: { mutants: candidates.map((item) => ({
           mutatorName: item.mutatorName, replacement: item.replacement,
           status: names.includes(`test ${String(item.line)}`) ? 'Killed' : 'Survived',
           location: { start: { line: item.line, column: 1 }, end: { line: item.line, column: 2 } },
@@ -35,8 +39,10 @@ export function fixtureRunner(): CaptureRunner {
       }
       const report = args.find((arg) => arg.startsWith('--outputFile='));
       if (report) writeFileSync(join(cwd, report.slice('--outputFile='.length)), JSON.stringify({ testResults: [{
-        assertionResults: names.map((fullName) => ({ fullName, status: 'passed' })),
+        assertionResults: names.map((fullName) => fullName === 'broken'
+          ? { fullName, status: 'failed', failureMessages: ['Test failed: expected true.'] } : { fullName, status: 'passed' }),
       }] }));
+      if (broken) throw new Error('JSON report written to disk.');
       return '';
     },
   };
@@ -54,7 +60,8 @@ export async function fixtureRepo(repo: string) {
 }
 
 export async function proposal(repo: string, item: Survivor, text: string) {
-  writeFileSync(join(repo, testPath), `old\n${text}\nend\n`);
-  try { return { key: survivorKey(item), claims: [item], patch: await git(['diff', '--', testPath], repo) }; }
-  finally { writeFileSync(join(repo, testPath), base); }
+  const path = testFileFor(item.file);
+  writeFileSync(join(repo, path), `old\n${text}\nend\n`);
+  try { return { key: survivorKey(item), claims: [item], patch: await git(['diff', '--', path], repo) }; }
+  finally { writeFileSync(join(repo, path), base); }
 }

@@ -58,7 +58,10 @@ describe('Verifier', () => {
         const isSuite = args.at(-1) !== testFile;
         vitestRuns++;
         if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 3) || (failure === 'test' && vitestRuns === 1)) {
-          throw new Error('Vitest did not pass');
+          writeFileSync(join(dir, 'node_modules/.graveyard-vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [
+            { fullName: 'add new case', status: 'failed', failureMessages: ['Expected 1, received 2'] },
+          ] }] }));
+          throw new Error('JSON report written to disk');
         }
         const output = args.find((arg) => arg.startsWith('--outputFile='));
         if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), results);
@@ -83,12 +86,12 @@ describe('Verifier', () => {
     expect(calls[4]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
     expect(calls[5]?.args.slice(-2)).toEqual(['--', survivor.file]);
     expect(calls.filter(({ args }) => args[0] === 'vitest' && args.at(-1) === testFile)).toHaveLength(21);
-    expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts']);
+    expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts', '--reporter=json', '--outputFile=node_modules/.graveyard-vitest.json']);
   });
 
   it.each([
-    ['diff', 'src/sneaky.ts', 2], ['test', 'Vitest did not pass', 4], ['mutant', 'was Survived', 6],
-    ['repeat', 'Run 2/20 failed', 8], ['suite', 'Vitest did not pass', 27],
+    ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 6],
+    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 8], ['suite', 'add new case: Expected 1, received 2', 27],
   ] as const)('stops on a failed %s check with short evidence', async (failedCheck, evidence, calls) => {
     const { result, run } = runWith(failedCheck);
     const verification = await result;
