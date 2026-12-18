@@ -31,6 +31,14 @@ describe('runner', () => {
     expect(options?.env.GS_STRYKER_REPORT).toBe('path to report');
   });
 
+  it('does not clip Git path listings when full stdout is requested', async () => {
+    const pending = createRunner(stateDir).run({ ...request, fullStdout: true });
+    const listing = 'src/path with spaces.ts\0'.repeat(3000);
+    child.stdout.write(listing);
+    child.emit('close', 0, null);
+    await expect(pending).resolves.toBe(listing);
+  });
+
   it('reports signal exits with stderr and failing status exits with stdout if necessary', async () => {
     const interrupted = createRunner(stateDir).run(request);
     child.stderr.write('child interrupted\n');

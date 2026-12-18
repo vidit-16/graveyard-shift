@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type Log = (step: string, event: string, duration: number) => void;
+export type Log = (step: string, event: string, duration: number, error?: string) => void;
 
 export function createLog(projectDir: string): Log {
   const dir = join(projectDir, 'runs');
@@ -11,8 +11,8 @@ export function createLog(projectDir: string): Log {
     const file = join(dir, `${new Date(timestamp).toISOString().replaceAll(':', '-')}-scout.log`);
     try {
       writeFileSync(file, '', { flag: 'wx' });
-      return (step, event, duration) => {
-        appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), step, event, duration }) + '\n');
+      return (step, event, duration, error) => {
+        appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), step, event, duration, error }) + '\n');
       };
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;

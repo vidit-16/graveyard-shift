@@ -3,6 +3,6 @@
   "packageDir": "pkgs/core",
   "install": "npx --yes pnpm@10 install --frozen-lockfile",
   "addStryker": "npx --yes pnpm@10 add -D -w @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1",
-  "mutate": ["src/**/index.ts", "!src/locale/**", "!src/fp/**", "!src/_lib/**"],
+  "mutate": ["src/**/index.ts", "!src/locale/**", "!src/fp/**", "!src/_lib/**", "!src/tp/**"],
   "testCommand": "npx vitest run -c vitest.stryker.config.ts"
 }

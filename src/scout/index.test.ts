@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { SqliteOmegaDurableTaskJournalStore } from '@future-agi/omega-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runScout } from './index.js';
 import type { Command } from './runner.js';
@@ -10,7 +11,7 @@ import { acquireLock } from './lock.js';
 const fixture = readFileSync(new URL('./fixtures/mutation.json', import.meta.url), 'utf8');
 const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
-const checkout = ['checkout', '--', 'src'];
+const checkout = ['-c', 'core.autocrlf=false', 'checkout', '--', 'src'];
 const clean = ['clean', '-fd', '--', 'src'];
 const isMutation = ({ command, args }: Command) => command === 'npx' && args[1] === 'stryker';
 
@@ -40,13 +41,16 @@ describe('Scout', () => {
     }
     runner = { run: vi.fn((request: Command) => {
       calls.push(request);
-      const [verb, , , , cloneDir] = request.args;
+      const [verb] = request.args;
+      if (request.command === 'git' && verb === 'config') return Promise.resolve('core.autocrlf\nfalse\0');
       if (request.command === 'git' && verb === 'ls-remote') return Promise.resolve(`${sha}\tHEAD\n${oldSha}\trefs/remotes/origin/HEAD\n`);
       if (request.command === 'git' && verb === 'rev-parse') return Promise.resolve(`${checkedOut}\n`);
       if (request.command === 'git' && verb === 'clone') {
+        const cloneDir = request.args.at(-1);
         if (!cloneDir) throw new Error('Missing fake clone destination');
-        for (let i = 0; i < 16; i++) {
-          const source = join(cloneDir, 'pkgs', 'core', 'src', String(i).padStart(2, '0'), 'index.ts');
+        const dirs = Array.from({ length: 16 }, (_, i) => [String(i).padStart(2, '0')]);
+        for (const dir of [...dirs, ['tp', 'experimental']]) {
+          const source = join(cloneDir, 'pkgs', 'core', 'src', ...dir, 'index.ts');
           mkdirSync(dirname(source), { recursive: true });
           writeFileSync(source, 'const ok = true;\n');
         }
@@ -55,9 +59,9 @@ describe('Scout', () => {
       if (isMutation(request)) {
         const report = request.env?.GS_STRYKER_REPORT;
         if (!report) throw new Error('Missing reporter filename');
-        if (request.args.at(-1) === failedBatch) {
+        if (failedBatch && request.args.at(-1)?.split(',').includes(failedBatch)) {
           writeFileSync(report, '{');
-          return Promise.reject(new Error('crash during batch'));
+          return Promise.reject(new Error('No tests were executed'));
         }
         writeFileSync(report, fixture);
       }
@@ -74,6 +78,7 @@ describe('Scout', () => {
     expect(commands().slice(0, 3).map((command) => command.slice(0, 2))).toEqual([
       ['git', 'ls-remote'], ['git', 'clone'], ['git', 'checkout'],
     ]);
+    expect(commands()[1]?.slice(0, 5)).toEqual(['git', 'clone', '-c', 'core.autocrlf=false', '--no-checkout']);
     expect(commands()).toContainEqual(['npx', '--yes', 'pnpm@10', 'install', '--frozen-lockfile']);
     expect(commands()).toContainEqual(['npx', '--yes', 'pnpm@10', 'add', '-D', '-w', '@stryker-mutator/core@10.1.1', '@stryker-mutator/vitest-runner@10.1.1']);
     const mutations = calls.filter(isMutation);
@@ -92,7 +97,7 @@ describe('Scout', () => {
     expect(await run()).toBe(6);
     // Reset and the upstream HEAD lookup are startup bookkeeping, not journaled activities.
     expect(commands()).toEqual([
-      ['git', ...checkout], ['git', ...clean],
+      ['git', ...checkout], ['git', ...clean], ['git', 'config', '--local', '--null', '--list'],
       ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/vidit-16/date-fns.git', 'HEAD'],
     ]);
     expect(calls.slice(0, 2).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir]);
@@ -100,19 +105,68 @@ describe('Scout', () => {
     const logs = readdirSync(join(root, 'runs'));
     expect(logs).toHaveLength(2);
     const replayLog = readFileSync(join(root, 'runs', logs[1] ?? ''), 'utf8');
-    expect(replayLog).toContain('"step":"summary","event":"replayed","duration":0');
+    expect(replayLog).toMatch(/"step":"summary:[0-9a-f]+","event":"replayed","duration":0/);
   });
 
-  it('reruns only the interrupted batch and starts fresh when upstream advances', async () => {
-    failedBatch = 'src/15/index.ts';
-    await expect(run()).rejects.toThrow(/batch:2:.*crash during batch/);
-    expect(existsSync(join(stateDir, 'survivors.json'))).toBe(false);
+  it('journals a failed batch, runs later batches, and retries only the failure once per restart', async () => {
+    failedBatch = 'src/00/index.ts';
+    expect(await run()).toBe(3);
+    const mutations = calls.filter(isMutation);
+    expect(mutations).toHaveLength(2);
+    const cleanupAt = commands().findIndex((command) => command.join(' ') === ['git', ...checkout].join(' '));
+    expect(cleanupAt).toBeGreaterThan(calls.indexOf(mutations[0] as Command));
+    expect(cleanupAt).toBeLessThan(calls.indexOf(mutations[1] as Command));
+    const reportDir = join(stateDir, 'reports', 'date-fns', oldSha);
+    expect(readdirSync(reportDir)).toHaveLength(1);
+    const summaryPath = join(stateDir, 'survivors.json');
+    const readSummary = () => JSON.parse(readFileSync(summaryPath, 'utf8')) as { survivors: unknown[]; failedBatches: unknown[] };
+    expect(readSummary().survivors).toHaveLength(3);
+    expect(readSummary().failedBatches).toEqual([expect.objectContaining({ error: 'No tests were executed' })]);
+    const log = readdirSync(join(root, 'runs'))[0] ?? '';
+    expect(readFileSync(join(root, 'runs', log), 'utf8')).toMatch(/"step":"batch:1:[0-9a-f]+","event":"failed","duration":\d+,"error":"No tests were executed"/);
+
+    calls.length = 0;
+    expect(await run()).toBe(3);
+    expect(calls.filter(isMutation)).toHaveLength(1);
+    expect(readSummary().failedBatches).toHaveLength(1);
+    const journal = await SqliteOmegaDurableTaskJournalStore.open(join(stateDir, 'journal.sqlite'));
+    try {
+      const failures = await journal.list({ epochId: oldSha, status: 'failed' });
+      expect(failures).toHaveLength(2);
+      expect(failures.every(({ stepId, error }) => stepId.startsWith('batch:1:') && error === 'No tests were executed')).toBe(true);
+      expect(readSummary().failedBatches).toEqual([{ id: failures[0]?.stepId, files: mutations[0]?.args.at(-1)?.split(','), error: 'No tests were executed' }]);
+    } finally {
+      journal.close();
+    }
+
     failedBatch = undefined;
     calls.length = 0;
     expect(await run()).toBe(6);
-    expect(calls.filter(isMutation).map(({ args }) => args.at(-1))).toEqual(['src/15/index.ts']);
-    expect(readdirSync(join(stateDir, 'reports', 'date-fns', oldSha))).toHaveLength(2);
+    expect(calls.filter(isMutation)).toHaveLength(1);
+    expect(readSummary().failedBatches).toEqual([]);
+    expect(readSummary().survivors).toHaveLength(6);
+    expect(readdirSync(reportDir)).toHaveLength(2);
+    calls.length = 0;
+    expect(await run()).toBe(6);
+    expect(calls.filter(isMutation)).toHaveLength(0);
+  });
 
+  it('applies the experimental folder exclusion even with a journal from before the exclusion', async () => {
+    const current = loadTarget(root, 'date-fns');
+    const manifest = join(root, 'targets', 'date-fns.json');
+    writeFileSync(manifest, JSON.stringify({ ...current, mutate: current.mutate.filter((pattern) => pattern !== '!src/tp/**') }));
+    failedBatch = 'src/tp/experimental/index.ts';
+    expect(await run()).toBe(3);
+    expect(calls.filter(isMutation).at(-1)?.args.at(-1)).toContain(failedBatch);
+    writeFileSync(manifest, JSON.stringify(current));
+    calls.length = 0;
+    expect(await run()).toBe(6);
+    expect(calls.filter(isMutation).map(({ args }) => args.at(-1))).toEqual(['src/15/index.ts']);
+    expect(readFileSync(join(stateDir, 'survivors.json'), 'utf8')).toContain('"failedBatches": []');
+  });
+
+  it('starts fresh when upstream advances', async () => {
+    expect(await run()).toBe(6);
     sha = newSha;
     calls.length = 0;
     expect(await run()).toBe(6);

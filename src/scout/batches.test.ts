@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeBatches, matchingFiles } from './batches.js';
+import { loadTarget } from './target.js';
 
 const files = Array.from({ length: 32 }, (_, index) => `src/${String(index).padStart(2, '0')}/index.ts`);
 
@@ -27,14 +28,14 @@ describe('mutation batches', () => {
   it('matches the include and excludes throughout the requested package tree', () => {
     const root = mkdtempSync(join(tmpdir(), 'gs-glob-'));
     try {
-      const paths = ['src/a/index.ts', 'src/index.ts', 'src/a/helper.ts', 'src/locale/a/index.ts', 'src/fp/index.ts', 'src/_lib/a/index.ts'];
+      const paths = ['src/a/index.ts', 'src/index.ts', 'src/a/helper.ts', 'src/locale/a/index.ts', 'src/fp/index.ts', 'src/_lib/a/index.ts', 'src/tp/a/index.ts'];
       for (const path of paths) {
         const file = join(root, path);
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, '');
       }
       mkdirSync(join(root, 'src', 'not-a-file', 'index.ts'), { recursive: true });
-      expect(matchingFiles(root, ['src/**/index.ts', '!src/locale/**', '!src/fp/**', '!src/_lib/**']).sort())
+      expect(matchingFiles(root, loadTarget(process.cwd(), 'date-fns').mutate).sort())
         .toEqual(['src/a/index.ts', 'src/index.ts']);
     } finally {
       rmSync(root, { recursive: true, force: true });

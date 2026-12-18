@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path';
 import type { OmegaDurableTaskEpochReceipt, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import type { ScoutSettings } from '../config.js';
 import { activity, openScoutJournal } from '../journal.js';
-import { makeBatches, matchingFiles } from './batches.js';
+import { makeBatches, matchingFiles, shortHash } from './batches.js';
+import { normalizeCheckout, resetSource, type Git } from './git.js';
 import { acquireLock, waitForLock } from './lock.js';
 import { createLog } from './log.js';
 import { commandLockPath, createRunner, type Runner } from './runner.js';
@@ -31,12 +32,12 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
       const target = loadTarget(projectDir, name);
       const worktree = join(stateDir, 'work', name, 'scout');
       const packageDir = join(worktree, target.packageDir);
-      const git = (args: string[], cwd: string) => runner.run({ command: 'git', args, cwd });
+      const git: Git = (args, cwd, fullStdout = false) => runner.run({ command: 'git', args, cwd, fullStdout });
       if (existsSync(worktree)) {
         const resetStart = Date.now();
         log('reset', 'started', 0);
-        await git(['checkout', '--', 'src'], packageDir);
-        await git(['clean', '-fd', '--', 'src'], packageDir);
+        await resetSource(git, packageDir);
+        await normalizeCheckout(git, worktree);
         log('reset', 'finished', Date.now() - resetStart);
       }
 
@@ -53,7 +54,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
           log(id, 'finished', Date.now() - started);
           return result;
         } catch (error) {
-          log(id, 'failed', Date.now() - started);
+          log(id, 'failed', Date.now() - started, error instanceof Error ? error.message : undefined);
           throw error;
         }
       });
@@ -66,12 +67,12 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
               const staging = join(parent, 'scout-cloning');
               mkdirSync(parent, { recursive: true });
               rmSync(staging, { recursive: true, force: true });
-              await git(['clone', '--no-checkout', '--', target.repo, staging], parent);
+              await git(['clone', '-c', 'core.autocrlf=false', '--no-checkout', '--', target.repo, staging], parent);
               await git(['checkout', '--detach', sha], staging);
               rmSync(worktree, { recursive: true, force: true });
               renameSync(staging, worktree);
             }
-            return { result: matchingFiles(packageDir, target.mutate) };
+            return { result: null };
           }),
           logged('install', async () => {
             // A killed addStryker can leave a manifest/lockfile pair half-written. Start this activity from HEAD.
@@ -90,38 +91,60 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             return { result: null };
           }),
         ];
-        // Prepare discovers the deterministic file list once; Omega requires the step array up front.
         const prefix = await journal.run(setup);
         assertSucceeded(prefix);
         for (const step of prefix.steps) if (step.replayed) log(step.stepId, 'replayed', 0);
-        const batches = makeBatches(prefix.steps[0]?.result as string[]);
-        const steps = batches.map(({ id, files }) => logged(id, async () => {
-          mkdirSync(reportDir, { recursive: true });
-          const filename = id.replaceAll(':', '-');
-          const partial = join(reportDir, `${filename}.partial.json`);
-          rmSync(partial, { force: true });
-          rmSync(join(packageDir, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
-          await runner.run({
-            command: 'npx',
-            args: ['--no-install', 'stryker', 'run', configs[0], '--mutate', files.join(',')],
-            cwd: packageDir,
-            env: { GS_STRYKER_REPORT: partial },
+        // The manifest can change independently of the upstream SHA and replayed setup steps.
+        const batches = makeBatches(matchingFiles(packageDir, target.mutate));
+        const failedBatches: { id: string; files: string[]; error: string }[] = [];
+        const collected: Survivor[] = [];
+        const outcomes: string[] = [];
+        for (const { id, files } of batches) {
+          // Omega stops at the first failed activity. Run each batch once per Scout invocation.
+          const step = logged(id, async () => {
+            mkdirSync(reportDir, { recursive: true });
+            const filename = id.replaceAll(':', '-');
+            const partial = join(reportDir, `${filename}.partial.json`);
+            rmSync(partial, { force: true });
+            rmSync(join(packageDir, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
+            try {
+              await runner.run({
+                command: 'npx',
+                args: ['--no-install', 'stryker', 'run', configs[0], '--mutate', files.join(',')],
+                cwd: packageDir,
+                env: { GS_STRYKER_REPORT: partial },
+              });
+              const result = parseSurvivors(readFileSync(partial, 'utf8'));
+              renameSync(partial, join(reportDir, `${filename}.json`));
+              return { result };
+            } finally {
+              rmSync(partial, { force: true });
+            }
           });
-          const result = parseSurvivors(readFileSync(partial, 'utf8'));
-          renameSync(partial, join(reportDir, `${filename}.json`));
-          return { result };
-        }));
-        const summary = logged('summary', ({ priorResults }) => {
-          const survivors = summarizeSurvivors(batches.flatMap(({ id }) => priorResults[id] as Survivor[]));
+          const [outcome] = (await journal.run([step])).steps;
+          if (!outcome) throw new Error(`No journal result for ${id}.`);
+          outcomes.push(outcome.idempotencyKey);
+          if (outcome.status === 'failed') {
+            failedBatches.push({ id, files, error: outcome.error ?? 'activity failed' });
+            // A failed in-place Stryker run can leave mutations that would contaminate the next batch.
+            await resetSource(git, packageDir);
+          } else {
+            if (outcome.replayed) log(id, 'replayed', 0);
+            for (const survivor of outcome.result as Survivor[]) collected.push(survivor);
+          }
+        }
+        const summaryId = `summary:${shortHash(JSON.stringify(outcomes))}`;
+        const summary = logged(summaryId, () => {
+          const survivors = summarizeSurvivors(collected);
           const partial = join(stateDir, 'survivors.json.tmp');
-          writeFileSync(partial, JSON.stringify(survivors, null, 2) + '\n');
+          writeFileSync(partial, JSON.stringify({ survivors, failedBatches }, null, 2) + '\n');
           renameSync(partial, join(stateDir, 'survivors.json'));
           return { result: survivors.length };
         });
-        const receipt = await journal.run([...setup, ...steps, summary]);
+        const receipt = await journal.run([summary]);
         assertSucceeded(receipt);
-        for (const step of receipt.steps.slice(setup.length)) if (step.replayed) log(step.stepId, 'replayed', 0);
-        log('scout', 'finished', Date.now() - start);
+        if (receipt.steps[0]?.replayed) log(summaryId, 'replayed', 0);
+        log('scout', failedBatches.length ? 'finished-with-failures' : 'finished', Date.now() - start);
         return receipt.steps.at(-1)?.result as number;
       } finally {
         journal.close();

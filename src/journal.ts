@@ -2,7 +2,6 @@ import {
   omegaDurableTaskStepIdempotencyKey,
   runOmegaDurableTaskEpoch,
   SqliteOmegaDurableTaskJournalStore,
-  type OmegaDurableTaskJournalRecord,
   type OmegaDurableTaskStepDefinition,
   type OmegaDurableTaskStepHandler,
 } from '@future-agi/omega-core';
@@ -18,12 +17,15 @@ export interface ScoutJournal {
   close(): void;
 }
 
-function attemptKey(taskId: string, epochId: string, stepId: string, attempts: OmegaDurableTaskJournalRecord[]): string {
-  const current = attempts.find(({ status }) => status === 'succeeded' || status === 'started');
-  if (current) return current.idempotencyKey;
+async function currentAttempt(journal: SqliteOmegaDurableTaskJournalStore, base: string) {
   // Omega does not transition a failed record back to started. Keep failed attempts for diagnostics.
-  const base = omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId });
-  return attempts.length ? `${base}:retry:${String(attempts.length)}` : base;
+  for (let retry = 0; ; retry++) {
+    const key = retry ? `${base}:retry:${String(retry)}` : base;
+    const record = await journal.get(key);
+    if (!record || record.status === 'succeeded' || record.status === 'started') {
+      return { key, started: record?.status === 'started' };
+    }
+  }
 }
 
 /** The caller must hold the Scout state lock before taking over any orphaned activity claims. */
@@ -32,18 +34,14 @@ export async function openScoutJournal(stateDir: string, taskId: string, epochId
   const journal = await SqliteOmegaDurableTaskJournalStore.open(join(stateDir, 'journal.sqlite'));
   return {
     async run(steps) {
-      const byStep = new Map<string, OmegaDurableTaskJournalRecord[]>();
-      for (const record of await journal.list({ taskId, epochId })) {
-        const attempts = byStep.get(record.stepId) ?? [];
-        attempts.push(record);
-        byStep.set(record.stepId, attempts);
-      }
       const takeOverStepIds: string[] = [];
-      const definitions = steps.map((step) => {
-        const attempts = byStep.get(step.stepId) ?? [];
-        if (attempts.some(({ status }) => status === 'started')) takeOverStepIds.push(step.stepId);
-        return { ...step, idempotencyKey: attemptKey(taskId, epochId, step.stepId, attempts) };
-      });
+      const definitions: OmegaDurableTaskStepDefinition[] = [];
+      for (const step of steps) {
+        const base = omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId: step.stepId });
+        const attempt = await currentAttempt(journal, base);
+        if (attempt.started) takeOverStepIds.push(step.stepId);
+        definitions.push({ ...step, idempotencyKey: attempt.key });
+      }
       return runOmegaDurableTaskEpoch({ taskId, epochId, steps: definitions, journal, takeOverStepIds });
     },
     close: () => { journal.close(); },
