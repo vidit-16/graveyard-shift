@@ -4,6 +4,7 @@ import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHan
 import type { HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordVerdict } from '../ledger.js';
+import { huntMailbox } from '../mailbox.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage } from '../scout/git.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
@@ -12,7 +13,7 @@ import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runn
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
 import { mutationExcerpt, survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
-import type { RoleLog, Step } from './attempt.js';
+import { requireStep, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
@@ -176,6 +177,11 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               if (!record) throw new Error(`Missing journal result for ${id}.`);
               return { result: record.result as T, replayed: record.replayed };
             };
+            const read: ReadStep = async <T extends JsonValue>(id: string) => await journal.completedResult(id) as T | undefined;
+            const handoff = huntMailbox(stateDir, name, sha, identity, (id, event) => {
+              jsonLog(id, event, 0);
+              night.write('system', `${label}: ${event}`);
+            });
             const roleLog: RoleLog = (role, event, duration, error) => {
               jsonLog(`${role}:${identity}`, event, duration, error);
               night.write(role, `${label} -> ${event}`, event === 'started' ? undefined : duration);
@@ -185,13 +191,14 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             let pending = await journal.completedResult(decisionId) as Pending | undefined;
             if (!pending) {
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
-                testCommand: target.testCommand, survivor, identity, writerTemplate, reviewerTemplate, step, log: roleLog });
+                testCommand: target.testCommand, survivor, identity, writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog });
               const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
               pending = (await step(decisionId, () => ({ outcome, diff: diff ?? null,
                 writer: { ...settings.writer }, reviewer: { ...settings.reviewer } }))).result;
             }
-            const { outcome, diff, writer, reviewer } = pending;
-            await step(identity, () => {
+            const { result: outcome } = await step(identity, async () => {
+              const from = pending.outcome.attempts.at(-1)?.review ? 'reviewer' : 'verifier';
+              const { outcome, diff, writer, reviewer } = await requireStep<Pending>(read, await handoff(from, 'reporter', decisionId, identity));
               const ledger = openProofLedger(stateDir);
               try {
                 const { count, latestHash } = recordVerdict(ledger, outcome, diff, writer, reviewer);

@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 export const EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 
-export interface ModelSettings {
+export type ModelSettings = {
   profile: string;
   model: string;
-}
+};
 
 export interface ScoutSettings {
   stateDir: string;

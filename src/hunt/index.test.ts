@@ -122,6 +122,14 @@ describe('Hunt', () => {
     expect(patch).toContain('"output_tokens":12');
     expect(patch).toContain('"subscription_covered_usd_micros":42');
     expect(patch).toMatch(/diff --git/);
+    const path = join(settings.stateDir, 'mailbox', settings.target, sha);
+    const mailbox = JSON.parse(readFileSync(join(path, readdirSync(path)[0] ?? 'missing'), 'utf8')) as {
+      deliveries: { status: string; message: { from: { id: string }; to: { id: string } } }[];
+    };
+    expect(mailbox.deliveries.map(({ status, message }) => `${message.from.id} -> ${message.to.id}: ${status}`)).toEqual([
+      'scout -> verifier: acknowledged', 'verifier -> writer: acknowledged', 'scout -> writer: acknowledged',
+      'writer -> verifier: acknowledged', 'verifier -> reviewer: acknowledged', 'reviewer -> reporter: acknowledged',
+    ]);
     expect(edited).toBe(false);
     expect(calls.find(({ args }) => args[0] === 'clone')?.args.at(-1)).toBe(join(settings.stateDir, 'work', 'date-fns', 'writer-cloning'));
     expect(await hunt()).toEqual([outcome]);
