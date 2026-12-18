@@ -17,6 +17,7 @@ const claimVerdicts = {
 type DecisionContext = {
   runner: CaptureRunner; git: Git; settings: HuntSettings; worktree: string; packagePath: string;
   testCommand: string; survivor: Survivor; identity: string; writerTemplate: string; reviewerTemplate: string;
+  others: readonly Survivor[];
   step: Step; read: ReadStep; handoff: Handoff; log: RoleLog;
 };
 
@@ -32,7 +33,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     const { result, replayed, stepId } = await runAttempt(runner, git,
       settings, packageDir, worktree, testCommand, survivor, number, dir,
       (retry) => buildPrompt(ctx.writerTemplate, settings.target, survivor, testCommand, retry),
-      log, step, read, handoff, reviewedIdentity, source);
+      log, step, read, handoff, reviewedIdentity, source, ctx.others);
     attempts.push(result.attempt);
     if (!replayed) await resetPackage(git, packageDir, true);
     return { ...result, stepId };

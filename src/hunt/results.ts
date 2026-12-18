@@ -5,7 +5,7 @@ import type { WriterResult } from '../writer/index.js';
 import type { Review } from '../reviewer/index.js';
 
 export type Claim = { verdict: 'equivalent-claimed' | 'unrealistic-claimed' | 'possible-bug-claimed'; explanation: string };
-export const verdicts = ['approved', 'equivalent', 'unrealistic', 'possible-bug', 'stubborn', 'rejected-by-reviewer', 'disputed', 'unreviewed'] as const;
+export const verdicts = ['approved', 'covered', 'equivalent', 'unrealistic', 'possible-bug', 'stubborn', 'rejected-by-reviewer', 'disputed', 'unreviewed'] as const;
 type WriterRejection = { verdict: 'rejected'; failedCheck: 'writer'; evidence: string };
 
 export type Attempt = {
@@ -23,6 +23,7 @@ export type Outcome = {
   promptHash: string;
   verdict: (typeof verdicts)[number];
   explanation?: string;
+  coveredBy?: string;
   attempts: Attempt[];
   review: Review | null;
 };

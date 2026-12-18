@@ -14,7 +14,7 @@ const ledgerPath = (stateDir: string) => join(stateDir, 'proof-ledger.sqlite');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 const actions: Record<Outcome['verdict'], PromotionDecisionKind> = {
-  approved: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
+  approved: 'promote', covered: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
   'rejected-by-reviewer': 'reject', disputed: 'needs_human', unreviewed: 'oracle_insufficient',
 };
 
@@ -67,13 +67,15 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
   const prior = requireIntact(ledger);
   if (prior.entries.some(({ decision }) => decision.id === id)) return { count: prior.count, latestHash: prior.latestHash };
   const subject = { kind: 'graveyard-shift-survivor', id: outcome.key, ref: outcome.sha };
-  const checks = outcome.attempts.flatMap(checksFor);
+  const checks: OmegaVisualProofReceiptCheck[] = outcome.coveredBy
+    ? [{ id: 'covered', assertions: [`The approved test for ${outcome.coveredBy} killed this survivor.`], status: 'passed' }]
+    : outcome.attempts.flatMap(checksFor);
   const finalAttempt = outcome.attempts.at(-1);
   const patchSha256 = diff === null ? null : digest(outcome.verdict === 'approved' ? approvedPatch(outcome, diff) : diff);
   const reason = outcome.review?.reason ?? outcome.explanation ?? 'No reviewable test or claim.';
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-hunt', subject, checks,
     metadata: { target: outcome.target, verdict: outcome.verdict, writerModel: finalAttempt?.writerModel ?? writer.model, reviewerModel: outcome.review?.model ?? reviewer.model,
-      promptHash: outcome.promptHash, patchSha256, reviewerReason: outcome.review?.reason ?? null,
+      promptHash: outcome.promptHash, coveredBy: outcome.coveredBy ?? null, patchSha256, reviewerReason: outcome.review?.reason ?? null,
       patches: outcome.attempts.map(({ number, patchSha256 }) => ({ number, sha256: patchSha256 ?? null })) },
     metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
       number, writerModel, writer: writer.tokens, reviewerModel: review?.model ?? null,
@@ -81,10 +83,10 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
     })) },
   });
   const action = actions[outcome.verdict];
-  const groundTruthReceipts = action === 'promote' && finalAttempt && finalAttempt.verification?.verdict === 'accepted' &&
-    finalAttempt.review?.decision === 'approve' && diff !== null ? [createGroundTruthReceipt({ subject,
+  const groundTruthReceipts = action === 'promote' && (outcome.coveredBy || (finalAttempt?.verification?.verdict === 'accepted' &&
+    finalAttempt.review?.decision === 'approve' && diff !== null)) ? [createGroundTruthReceipt({ subject,
       verifier: { id: crew.verifier.id, kind: 'execution', trustTier: 'medium', independent: true },
-      checks: checksFor(finalAttempt).map(({ id, status, assertions }) => ({ id, status, assertions })),
+      checks: (finalAttempt ? checksFor(finalAttempt) : checks).map(({ id, status, assertions }) => ({ id, status, assertions })),
     })] : [];
   // Omega's metadata is explicitly open JSON. Embed the SDK receipt in the sealed payload,
   // rather than recording an unprotected filename or inventing a new promotion decision kind.

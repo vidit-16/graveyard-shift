@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Runner } from '../scout/runner.js';
 import { gitRunner, strykerConfig } from '../scout/setup.js';
-import type { MutationReport, Survivor } from '../scout/survivors.js';
+import { survivorKey, type MutationReport, type Survivor } from '../scout/survivors.js';
 import { testFileFor } from '../writer/index.js';
 import { diffProblem } from './diff.js';
 
@@ -17,7 +17,7 @@ export const verifierChecks = {
   suite: 'The full test suite passes.',
 } as const;
 export type Verification =
-  | { verdict: 'accepted'; failedCheck: null; evidence: string }
+  | { verdict: 'accepted'; failedCheck: null; evidence: string; killed?: string[] }
   | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string; stoppedAt?: 'regression' };
 
 export function mutantStatus(json: string, survivor: Survivor): string | undefined {
@@ -84,7 +84,7 @@ export async function changedTestProblem(git: ReturnType<typeof gitRunner>, cwd:
 }
 
 export async function verify(runner: Runner, packageDir: string, testCommand: string, survivor: Survivor,
-  reportFile: string, baseline: readonly string[]): Promise<Verification> {
+  reportFile: string, baseline: readonly string[], others: readonly Survivor[] = [], requireAll = false): Promise<Verification> {
   const git = gitRunner(runner);
   const cwd = packageDir;
   const testFile = testFileFor(survivor.file);
@@ -116,17 +116,23 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
 
   rmSync(reportFile, { force: true });
   rmSync(join(cwd, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
+  const siblings = others.filter(({ file }) => file === survivor.file);
+  const ranges = [...new Set([survivor, ...siblings].map(({ file, line, endLine }) => `${file}:${String(line)}-${String(endLine)}`))];
   const line = String(survivor.line);
   const range = `${survivor.file}:${line}:${String(survivor.column)}-${String(survivor.endLine)}:${String(survivor.endColumn)}`;
   try {
     await runner.run({ command: 'npx', args: ['--no-install', 'stryker', 'run', strykerConfig,
-      '--mutate', `${survivor.file}:${line}-${String(survivor.endLine)}`], cwd, env: { GS_STRYKER_REPORT: reportFile } });
+      '--mutate', ranges.join(',')], cwd, env: { GS_STRYKER_REPORT: reportFile } });
   } finally {
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', survivor.file], cwd);
   }
-  const status = mutantStatus(readFileSync(reportFile, 'utf8'), survivor);
+  const json = readFileSync(reportFile, 'utf8');
+  const status = mutantStatus(json, survivor);
   if (status === undefined) throw new Error(`Exact mutant at ${range} was not found.`);
   if (status !== 'Killed') return reject('mutant', `Exact mutant at ${range} was ${status}.`);
+
+  const killed = siblings.filter((item) => mutantStatus(json, item) === 'Killed').map(survivorKey);
+  if (requireAll && killed.length !== others.length) return reject('mutant', 'Not all claimed survivors were Killed.');
 
   for (let run = 1; run <= 20; run++) {
     try { await test([testFile]); } catch (error) {
@@ -134,5 +140,5 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
     }
   }
   try { await test([]); } catch (error) { return reject('suite', error); }
-  return { verdict: 'accepted', failedCheck: null, evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
+  return { verdict: 'accepted', failedCheck: null, ...(killed.length ? { killed } : {}), evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
 }

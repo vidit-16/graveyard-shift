@@ -31,7 +31,7 @@ function legacyKey({ file, line, column, mutatorName, replacement }: Survivor): 
   return `${file}:${String(line)}:${String(column)}:${mutatorName}:${shortHash(replacement)}`;
 }
 
-function loadCandidates(stateDir: string, target: string): Summary {
+export function loadCandidates(stateDir: string, target: string): Summary {
   const summary = JSON.parse(readFileSync(join(stateDir, 'survivors.json'), 'utf8')) as Summary;
   if (summary.target !== undefined && summary.target !== target) throw new Error(`survivors.json is for ${summary.target}, not ${target}. Run Scout for ${target}.`);
   if (summary.sha !== undefined && !commitPattern.test(summary.sha)) throw new Error('Invalid Scout commit in survivors.json.');
@@ -141,7 +141,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0 };
-        })).filter(({ identity }) => completedSteps.has(identity) || remaining-- > 0);
+        }));
         if (night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
@@ -152,7 +152,35 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         const outcomes: Outcome[] = [];
         let failures = 0;
         let needsReset = false;
+        const byKey = new Map(candidates.map((candidate) => [candidate.key, candidate]));
+        async function cover(approved: Outcome) {
+          const verification = approved.attempts.at(-1)?.verification;
+          if (approved.verdict !== 'approved' || verification?.verdict !== 'accepted') return;
+          for (const key of verification.killed ?? []) {
+            const candidate = byKey.get(key);
+            if (!candidate || completedSteps.has(candidate.identity)) continue;
+            const outcome: Outcome = { key, target: name, sha, promptHash, verdict: 'covered', coveredBy: approved.key,
+              explanation: `Covered by the approved test for ${approved.key}.`, attempts: [], review: null };
+            await runSteps(journal, log, [logged(candidate.identity, () => {
+              const ledger = openProofLedger(stateDir);
+              try { recordVerdict(ledger, outcome, null, settings.writer, settings.reviewer); }
+              finally { ledger.close?.(); }
+              publishOutcome(stateDir, outcome, undefined);
+              return { result: outcome };
+            })]);
+            completedSteps.add(candidate.identity);
+            unfinished.delete(key);
+            night.write('system', `${key} -> covered by ${approved.key}`);
+          }
+        }
+        // Recover an approval that was finalized just before its covered outcomes.
+        for (const { identity } of candidates) {
+          if (!completedSteps.has(identity)) continue;
+          const approved = await journal.completedResult(identity) as Outcome | undefined;
+          if (approved) await cover(approved);
+        }
         for (const { item, key, identity } of candidates) {
+          if (!completedSteps.has(identity) && remaining-- <= 0) continue;
           const started = Date.now();
           const folder = posix.basename(posix.dirname(item.file));
           const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
@@ -189,7 +217,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             let pending = await journal.completedResult(decisionId) as Pending | undefined;
             if (!pending) {
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
-                testCommand: target.testCommand, survivor, identity, writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog });
+                testCommand: target.testCommand, survivor, identity, others: candidates.filter((candidate) =>
+                  candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item), writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog });
               const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
               pending = (await step(decisionId, () => ({ outcome, diff: diff ?? null,
                 writer: { ...settings.writer }, reviewer: { ...settings.reviewer } }))).result;
@@ -214,6 +243,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               night.write('system', anchor);
             }
             outcomes.push(outcome);
+            completedSteps.add(identity);
+            await cover(outcome);
             unfinished.delete(key);
             failures = 0;
             needsReset = false;
@@ -235,6 +266,11 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           }
         }
         log('hunt', 'finished', Date.now() - start);
+        for (const { identity, key } of candidates) {
+          if (!completedSteps.has(identity) || outcomes.some((outcome) => outcome.key === key)) continue;
+          const outcome = await journal.completedResult(identity) as Outcome | undefined;
+          if (outcome) outcomes.push(outcome);
+        }
         return outcomes;
       } finally {
         journal.close();
