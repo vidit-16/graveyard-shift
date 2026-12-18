@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadHuntSettings } from '../config.js';
 import { runHunt } from './index.js';
+import { verdicts } from './results.js';
 
 export function parseLimit(args: readonly string[]): number {
   if (args.length === 0) return 3;
@@ -18,9 +19,7 @@ export async function main(args: readonly string[], cwd = process.cwd()): Promis
     const outcomes = await runHunt(cwd, settings, limit, undefined, (items) => {
       for (const { key, error } of items) console.error(`Unfinished: ${key} — ${error ?? 'not attempted'}`);
     });
-    const counts = { accepted: 0, stubborn: 0, 'equivalent-claimed': 0, 'unrealistic-claimed': 0 };
-    for (const { verdict } of outcomes) counts[verdict]++;
-    const summary = Object.entries(counts).map(([verdict, count]) => `${String(count)} ${verdict}`).join(', ');
+    const summary = verdicts.map((verdict) => `${String(outcomes.filter((item) => item.verdict === verdict).length)} ${verdict}`).join(', ');
     console.log(`Hunt: ${summary}. Results: ${join(settings.stateDir, 'outcomes.jsonl')}`);
     return 0;
   } catch (error) {

@@ -65,18 +65,23 @@ export async function capturePassingTests(runner: Runner, packageDir: string, te
 const reject = (failedCheck: FailedCheck, error: unknown): Verification =>
   ({ verdict: 'rejected', failedCheck, evidence: shortEvidence(error) });
 
+export async function changedTestProblem(git: ReturnType<typeof gitRunner>, cwd: string, testFile: string): Promise<string | undefined> {
+  const modified = await git(['diff', '--name-only', '--no-renames', '--relative', '-z', 'HEAD', '--', 'src'], cwd, true);
+  const untracked = await git(['ls-files', '--others', '-z', '--', 'src'], cwd, true);
+  const paths = (modified + untracked).split('\0').filter(Boolean);
+  if (paths.length !== 1 || paths[0] !== testFile || modified === '') {
+    return `Expected only the tracked test ${testFile}; changed paths: ${JSON.stringify(paths)}.`;
+  }
+}
+
 export async function verify(runner: Runner, packageDir: string, testCommand: string, survivor: Survivor,
   reportFile: string, baseline: readonly string[]): Promise<Verification> {
   const git = gitRunner(runner);
   const cwd = packageDir;
   const testFile = testFileFor(survivor.file);
   const test = testRunner(runner, cwd, testCommand);
-  const modified = await git(['diff', '--name-only', '--no-renames', '--relative', '-z', 'HEAD', '--', 'src'], cwd, true);
-  const untracked = await git(['ls-files', '--others', '-z', '--', 'src'], cwd, true);
-  const paths = (modified + untracked).split('\0').filter(Boolean);
-  if (paths.length !== 1 || paths[0] !== testFile || modified === '') {
-    return reject('diff', `Expected only the tracked test ${testFile}; changed paths: ${JSON.stringify(paths)}.`);
-  }
+  const unexpected = await changedTestProblem(git, cwd, testFile);
+  if (unexpected) return reject('diff', unexpected);
   const patch = await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', 'HEAD', '--', testFile], cwd, true);
   const problem = diffProblem(patch);
   if (problem) return reject('diff', problem);

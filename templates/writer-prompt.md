@@ -15,3 +15,4 @@ Rules:
 When done, reply with the test name and one sentence on the bug it catches.
 If no test can tell the two versions apart, change nothing and start your reply with EQUIVALENT: followed by the reason.
 If only unrealistic inputs can tell the two versions apart, change nothing and start your reply with UNREALISTIC: followed by the reason.
+If the CURRENT code, not the mutation, contradicts the documentation, change nothing and start your reply with POSSIBLE BUG: followed by the reason and a quotation from the documentation.

@@ -35,29 +35,34 @@ describe('Hunt', () => {
   let missingMutant: boolean;
   let runner: CaptureRunner;
   let captureOverride: ((call: number) => Captured) | undefined;
+  let reviewOverride: ((call: number, request: Command) => Captured) | undefined;
   const templatePath = () => join(root, 'templates', 'writer-prompt.md');
   const promptHash = () => shortHash(readFileSync(templatePath(), 'utf8'));
   const identity = () => huntIdentity(survivor.key, promptHash());
   const hunt = () => runHunt(root, settings, 1, runner);
-  const prompts = () => calls.filter(({ command }) => command === 'fake-tirion').map(({ args }) => args[1]);
+  const prompts = () => calls.filter(({ tirionRole }) => tirionRole === 'writer').map(({ args }) => args[1]);
+  const reviews = () => calls.filter(({ tirionRole }) => tirionRole === 'reviewer');
+  const reviewReply = (decision: string, reason = 'Documented behavior.') =>
+    response({ outcome: { status: 'completed' }, final_text: `Reviewed.\n${JSON.stringify({ decision, reason })}` });
   const outcomeLines = () => readFileSync(join(settings.stateDir, 'outcomes.jsonl'), 'utf8').trimEnd().split('\n');
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'gs-hunt-'));
     settings = { stateDir: join(root, 'state'), target: 'date-fns', writer: { profile: 'fake', model: 'fake' },
-      effort: 'medium', tirionBin: 'fake-tirion' };
+      effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion', reviewer: { profile: 'other', model: 'other' } };
     calls = [];
     edited = false;
     failUntil = 0;
     crashAfterAttempt = false;
     missingMutant = false;
     captureOverride = undefined;
+    reviewOverride = undefined;
     mkdirSync(settings.stateDir);
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ target: 'date-fns', sha, survivors: [survivor] }));
     mkdirSync(join(root, 'targets'));
     mkdirSync(join(root, 'templates'));
     writeFileSync(join(root, 'targets', 'date-fns.json'), JSON.stringify(loadTarget(process.cwd(), 'date-fns')));
-    for (const file of ['writer-prompt.md', 'stryker.gs.mjs.template', 'vitest.stryker.config.ts.template']) {
+    for (const file of ['writer-prompt.md', 'reviewer-prompt.md', 'stryker.gs.mjs.template', 'vitest.stryker.config.ts.template']) {
       writeFileSync(join(root, 'templates', file), readFileSync(join('templates', file), 'utf8').replaceAll('\r\n', '\n'));
     }
     runner = {
@@ -72,6 +77,7 @@ describe('Hunt', () => {
           if (args[0] === 'config') return 'core.autocrlf\nfalse\0';
           if (args[0] === 'diff' && args.includes('--name-only')) return edited ? 'src/add/test.ts\0' : '';
           if (args[0] === 'diff') return edited ? diff : '';
+          if (args[0] === 'apply') edited = true;
           if (args[0] === 'clean') {
             if (crashAfterAttempt) throw new Error('interrupted between attempt 1 and retry');
             edited = false;
@@ -95,6 +101,7 @@ describe('Hunt', () => {
       capture: vi.fn(async (request: Command) => {
         await Promise.resolve();
         calls.push(request);
+        if (request.tirionRole === 'reviewer') return reviewOverride?.(reviews().length, request) ?? reviewReply('approve');
         const call = prompts().length;
         edited = call > failUntil;
         return captureOverride?.(call) ?? response({ final_text: 'Checks negative inputs.',
@@ -105,10 +112,10 @@ describe('Hunt', () => {
   });
   afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-  it('publishes an accepted patch with metadata, resets src, and replays an outcome without more agent calls', async () => {
+  it('publishes an approved patch with metadata, resets src, and replays an outcome without more agent calls', async () => {
     const [outcome] = await hunt();
-    expect(outcome).toMatchObject({ verdict: 'accepted', key: survivor.key, sha, attempts: [{ number: 1 }] });
-    const patch = readFileSync(join(settings.stateDir, 'accepted', `${encodeURIComponent(identity())}.patch`), 'utf8');
+    expect(outcome).toMatchObject({ verdict: 'approved', key: survivor.key, sha, attempts: [{ number: 1 }] });
+    const patch = readFileSync(join(settings.stateDir, 'approved', `${encodeURIComponent(identity())}.patch`), 'utf8');
     expect(patch).toContain('Checks negative inputs.');
     expect(patch).toContain('was Killed');
     expect(patch).toContain('"output_tokens":12');
@@ -122,13 +129,75 @@ describe('Hunt', () => {
     expect(readdirSync(join(root, 'runs')).filter((file) => file.endsWith('-hunt.log'))).toHaveLength(2);
   });
 
+  it('refuses to start with the same reviewer model, even under a different profile', async () => {
+    settings.reviewer.model = settings.writer.model;
+    await expect(hunt()).rejects.toThrow('GS_REVIEWER_MODEL must differ');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('resumes at review after verification finishes, without writing or verifying again', async () => {
+    crashAfterAttempt = true;
+    expect(await hunt()).toEqual([]);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(0);
+    const verifications = calls.filter(({ args }) => args.includes('stryker')).length;
+    crashAfterAttempt = false;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(reviews()).toHaveLength(1);
+    expect(prompts()).toHaveLength(1);
+    expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(verifications);
+  });
+
+  it('discards a review checkout that the Reviewer modifies, even if the reply approves', async () => {
+    const checkouts: string[] = [];
+    reviewOverride = (_call, { cwd }) => {
+      checkouts.push(cwd);
+      expect(existsSync(join(cwd, 'reviewer-edit'))).toBe(false);
+      writeFileSync(join(cwd, 'reviewer-edit'), 'surprise');
+      return reviewReply('approve');
+    };
+    const [result] = await hunt();
+    expect(result).toMatchObject({ verdict: 'unreviewed', review: { decision: 'unreviewed' } });
+    expect(result?.review?.reason).toContain('Reviewer changed files');
+    expect(checkouts).toHaveLength(2);
+    expect(checkouts.every((path) => !existsSync(path))).toBe(true);
+    expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
+  });
+
+  it.each([true, false])('retries malformed last-line JSON; second call valid: %s', async (valid) => {
+    reviewOverride = (call) => call === 2 && valid ? reviewReply('approve') : response({ outcome: { status: 'completed' },
+      final_text: '{"decision":"approve","reason":"Not the last line"}\nnot JSON' });
+    expect(await hunt()).toMatchObject([{ verdict: valid ? 'approved' : 'unreviewed' }]);
+    expect(reviews()).toHaveLength(2);
+    await hunt();
+    expect(reviews()).toHaveLength(2);
+  });
+
+  it.each([
+    ['test', 'approve', 'approved'], ['test', 'reject', 'rejected-by-reviewer'], ['test', 'no-edit', 'rejected-by-reviewer'],
+    ['test', 'invalid', 'unreviewed'], ['claim', 'approve', 'approved'], ['claim', 'reject', 'disputed'],
+    ['claim', 'claim', 'disputed'], ['claim', 'no-edit', 'disputed'],
+  ])('gives a rejected %s one revision (%s → %s)', async (initial, revision, verdict) => {
+    captureOverride = (call) => {
+      const next = call === 1 ? initial : revision;
+      edited = next !== 'claim' && next !== 'no-edit';
+      return response({ outcome: { status: 'completed' }, final_text: next === 'claim' ? 'EQUIVALENT: Same documented value.' : 'Test added.' });
+    };
+    reviewOverride = (call) => reviewReply(call === 1 ? 'reject' : revision === 'invalid' ? 'maybe' : revision === 'reject' ? 'reject' : 'approve', 'Try documented negative inputs.');
+    expect(await hunt()).toMatchObject([{ verdict, attempts: [{ number: 1 }, { number: 3 }] }]);
+    expect(prompts()).toHaveLength(2);
+    expect(prompts()[1]).toContain('Try documented negative inputs.');
+    expect(reviews()).toHaveLength(revision === 'no-edit' ? 1 : revision === 'invalid' ? 3 : 2);
+    expect(existsSync(join(settings.stateDir, 'approved'))).toBe(verdict === 'approved');
+  });
+
   it('adds the previous check and evidence to one retry, then persists stubborn', async () => {
     failUntil = 2;
     expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
     expect(prompts()[1]).toContain('failed the writer check');
     expect(prompts()[1]).toContain('without changing files or providing a claim');
     expect(readFileSync(join(attemptDirectory(settings.stateDir, identity(), 2), 'stderr.log'), 'utf8')).toBe('progress\n');
-    expect(existsSync(join(settings.stateDir, 'accepted'))).toBe(false);
+    expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
     await hunt();
     expect(prompts()).toHaveLength(2);
     expect(outcomeLines()).toHaveLength(1);
@@ -141,7 +210,7 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(1);
     expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
     crashAfterAttempt = false;
-    expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }, { number: 2 }] }]);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }, { number: 2 }] }]);
     expect(prompts()).toHaveLength(2);
     expect(prompts()[1]).toContain('without changing files or providing a claim');
     expect(outcomeLines()).toHaveLength(1);
@@ -162,7 +231,7 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(1);
     expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
     captureOverride = undefined;
-    expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }] }]);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
     expect(prompts()).toHaveLength(2);
     expect(prompts()[1]).toBe(prompts()[0]);
   });
@@ -173,7 +242,7 @@ describe('Hunt', () => {
       : response({ outcome: { status: 'cancelled' } }, 75);
     expect(await hunt()).toEqual([]);
     captureOverride = undefined;
-    expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }, { number: 2 }] }]);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }, { number: 2 }] }]);
     expect(prompts()).toHaveLength(3);
     expect(prompts()[2]).toBe(prompts()[1]);
     expect(prompts()[2]).toContain('failed the writer check');
@@ -212,7 +281,7 @@ describe('Hunt', () => {
       expect(prompts()).toHaveLength(1);
       expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
       captureOverride = undefined;
-      expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }] }]);
+      expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
       expect(prompts()[1]).toBe(prompts()[0]);
     } finally {
       vi.useRealTimers();
@@ -228,8 +297,8 @@ describe('Hunt', () => {
   });
 
   it.each([
-    ['EQUIVALENT', 'equivalent-claimed'], ['UNREALISTIC', 'unrealistic-claimed'],
-  ] as const)('records %s plus the reason without retries or verification', async (marker, verdict) => {
+    ['EQUIVALENT', 'equivalent', 'medium'], ['UNREALISTIC', 'unrealistic', 'medium'], ['POSSIBLE BUG', 'possible-bug', 'high'],
+  ] as const)('records %s plus the reason without retries or verification', async (marker, verdict, effort) => {
     failUntil = 2;
     const explanation = 'The two branches produce the same documented value.\nHere is why.';
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `${marker}: ${explanation}` });
@@ -240,12 +309,17 @@ describe('Hunt', () => {
       .toEqual([expect.stringMatching(/^--outputFile=/)]);
     expect(outcomeLines()).toHaveLength(1);
     expect(outcomeLines()[0]).toContain(JSON.stringify(explanation));
-    expect(existsSync(join(settings.stateDir, 'accepted'))).toBe(false);
+    expect(reviews()).toHaveLength(1);
+    expect(reviews()[0]?.args).toEqual(expect.arrayContaining(['--reasoning-effort', effort, '--mode', 'ask', '--access', 'manual']));
+    expect(reviews()[0]?.args[1]).toContain(explanation.replace('\n', '\n    '));
+    const writerArgs = calls.find(({ tirionRole }) => tirionRole === 'writer')?.args ?? [];
+    expect(writerArgs[writerArgs.indexOf('--reasoning-effort') + 1]).toBe('medium');
+    expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
   });
 
   it('lets the Verifier decide when an edit accompanies a claim', async () => {
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: Not a real claim.' });
-    expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ verification: { verdict: 'accepted' } }] }]);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ verification: { verdict: 'accepted' } }] }]);
     expect(prompts()).toHaveLength(1);
   });
 
@@ -259,8 +333,8 @@ describe('Hunt', () => {
       return response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: unchanged.' });
     };
     const run = () => runHunt(root, settings, 2, runner);
-    expect(await run()).toMatchObject([{ key: next.key, verdict: 'equivalent-claimed' }]);
-    expect(await run()).toMatchObject([{ key: next.key }, { key: survivor.key, verdict: 'equivalent-claimed' }]);
+    expect(await run()).toMatchObject([{ key: next.key, verdict: 'equivalent' }]);
+    expect(await run()).toMatchObject([{ key: next.key }, { key: survivor.key, verdict: 'equivalent' }]);
     expect(prompts()).toHaveLength(3);
     const nights = readdirSync(join(root, 'runs')).filter((file) => file.startsWith('night-'));
     expect(nights).toHaveLength(1);
@@ -313,9 +387,9 @@ describe('Hunt', () => {
     expect(await hunt()).toEqual([]);
     expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
     missingMutant = false;
-    expect(await hunt()).toMatchObject([{ verdict: 'accepted', attempts: [{ number: 1 }] }]);
-    expect(prompts()).toHaveLength(2);
-    expect(prompts()[1]).toBe(prompts()[0]);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
+    expect(prompts()).toHaveLength(1);
+    expect(calls.filter(({ args }) => args[0] === 'apply')).toHaveLength(1);
   });
 
   it('does not re-hunt completed work if the prompt is checked out with CRLF', async () => {
@@ -328,16 +402,16 @@ describe('Hunt', () => {
   it('uses a fresh attempt and outcome identity when the template changes, and replays an unchanged template', async () => {
     const oldHash = promptHash();
     const oldIdentity = identity();
-    expect(await hunt()).toMatchObject([{ promptHash: oldHash, verdict: 'accepted' }]);
+    expect(await hunt()).toMatchObject([{ promptHash: oldHash, verdict: 'approved' }]);
     writeFileSync(templatePath(), readFileSync(templatePath(), 'utf8') + '\nTry another strategy.\n');
     expect(promptHash()).not.toBe(oldHash);
-    expect(await hunt()).toMatchObject([{ promptHash: promptHash(), verdict: 'accepted', attempts: [{ number: 1 }] }]);
+    expect(await hunt()).toMatchObject([{ promptHash: promptHash(), verdict: 'approved', attempts: [{ number: 1 }] }]);
     await hunt();
     expect(prompts()).toHaveLength(2);
     expect(prompts()[1]).toContain('Try another strategy.');
     for (const key of [oldIdentity, identity()]) {
       expect(existsSync(join(attemptDirectory(settings.stateDir, key, 1), 'stdout.json'))).toBe(true);
-      expect(existsSync(join(settings.stateDir, 'accepted', `${encodeURIComponent(key)}.patch`))).toBe(true);
+      expect(existsSync(join(settings.stateDir, 'approved', `${encodeURIComponent(key)}.patch`))).toBe(true);
     }
     expect(outcomeLines()).toHaveLength(2);
     expect(calls.filter(({ args }) => args[0] === 'clone')).toHaveLength(1);
@@ -354,14 +428,14 @@ describe('Hunt', () => {
       edited = false;
       return response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: unchanged.' });
     };
-    expect(await hunt()).toMatchObject([{ key: survivorKey(legacy), verdict: 'equivalent-claimed' }]);
+    expect(await hunt()).toMatchObject([{ key: survivorKey(legacy), verdict: 'equivalent' }]);
     expect(prompts()[0]).toContain('    abc def\n     x;');
     expect(prompts()[0]).toContain('    abc-x;');
     expect(prompts()[0]).not.toContain('truncated');
   });
 
   it('publishes a replayed finalization without appending a duplicate line', () => {
-    const outcome: Outcome = { key: survivor.key, sha, target: 'date-fns', promptHash: promptHash(), verdict: 'stubborn', attempts: [] };
+    const outcome: Outcome = { key: survivor.key, sha, target: 'date-fns', promptHash: promptHash(), verdict: 'stubborn', attempts: [], review: null };
     const oldLines = ['null', 'unreadable legacy record'];
     writeFileSync(join(settings.stateDir, 'outcomes.jsonl'), oldLines.join('\n'));
     publishOutcome(settings.stateDir, outcome, undefined);

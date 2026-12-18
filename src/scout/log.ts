@@ -2,7 +2,9 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type Log = (step: string, event: string, duration: number, error?: string) => void;
-export type Role = 'system' | 'writer' | 'verifier';
+import type { CrewRole } from '../crew.js';
+
+export type Role = 'system' | CrewRole;
 
 const twoDigits = (value: number) => String(value).padStart(2, '0');
 

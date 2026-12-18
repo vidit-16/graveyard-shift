@@ -14,9 +14,8 @@ export interface ScoutSettings {
   target: string;
 }
 
-export interface HuntSettings extends ScoutSettings {
-  writer: ModelSettings;
-  effort: Effort;
+export interface HuntSettings extends Config {
+  bugEffort: Effort;
   tirionBin: string;
 }
 
@@ -47,10 +46,10 @@ function isEffort(value: string): value is Effort {
   return (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-function parseEffort(env: Env): Effort {
-  const effort = (env.GS_EFFORT?.trim() ?? '') || 'medium';
+function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
+  const effort = env[key]?.trim() || fallback;
   if (!isEffort(effort)) {
-    throw new ConfigError(`Invalid value for GS_EFFORT: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);
+    throw new ConfigError(`Invalid value for ${key}: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);
   }
 
   return effort;
@@ -107,9 +106,8 @@ export function loadScoutSettings(envFile: string = '.env', cwd: string = proces
 export function loadHuntSettings(envFile = '.env', cwd = process.cwd()): HuntSettings {
   loadEnv(envFile, cwd);
   return {
-    ...parseScoutSettings(process.env, cwd),
-    writer: writerSettings(process.env),
-    effort: parseEffort(process.env),
+    ...parseConfig(process.env, cwd),
+    bugEffort: parseEffort(process.env, 'GS_BUG_EFFORT', 'high'),
     tirionBin: process.env.GS_TIRION_BIN?.trim() || 'tirion',
   };
 }
