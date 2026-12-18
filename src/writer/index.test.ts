@@ -38,6 +38,18 @@ describe('Writer', () => {
     expect(buildPrompt(template, 'date-fns', survivor, command, undefined, 'linux')).toBe(windows.replace('npx.cmd', 'npx'));
   });
 
+  it('keeps placeholders inside inserted source lines literal', () => {
+    const source = { ...survivor, originalLine: '  return "{{file}}";' };
+    expect(buildPrompt('{{original line}}\n{{file}}', 'date-fns', source, command))
+      .toBe('  return "{{file}}";\nsrc/add/index.ts');
+  });
+
+  it('leaves unknown, malformed, and nested placeholders unchanged', () => {
+    const text = '{{unknown}} {{constructor}} {{}} {{broken} {{{{file}} {{file}} {{unfinished';
+    expect(buildPrompt(text, 'date-fns', survivor, command))
+      .toBe('{{unknown}} {{constructor}} {{}} {{broken} {{{{file}} src/add/index.ts {{unfinished');
+  });
+
   it('uses the exact headless invocation and keeps raw streams and usage even for an incomplete result', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'gs-writer-'));
     try {

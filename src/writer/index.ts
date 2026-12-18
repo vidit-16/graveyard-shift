@@ -24,7 +24,27 @@ export function buildPrompt(template: string, project: string, survivor: Survivo
     'test file': testFileFor(survivor.file),
     'test command': platform === 'win32' ? testCommand.replace(/^npx(?=\s|$)/, 'npx.cmd') : testCommand,
   };
-  const prompt = template.trimEnd().replace(/\{\{([^}]+)\}\}/g, (match, key: string) => values[key] ?? match);
+  const text = template.trimEnd();
+  const parts: string[] = [];
+  let copied = 0;
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf('{{', cursor);
+    if (start === -1) break;
+    const end = text.indexOf('}', start + 2);
+    if (end === -1) break;
+    // An opener before this first brace cannot match unless it closes here.
+    cursor = end + 1;
+    if (end === start + 2 || text[cursor] !== '}') continue;
+    cursor++;
+    const key = text.slice(start + 2, end);
+    const value = Object.hasOwn(values, key) ? values[key] : undefined;
+    if (value === undefined) continue;
+    parts.push(text.slice(copied, start), value);
+    copied = cursor;
+  }
+  parts.push(text.slice(copied));
+  const prompt = parts.join('');
   return retry ? `${prompt}\n\nThe previous attempt failed the ${retry.failedCheck} check.\nEvidence:\n${retry.evidence}` : prompt;
 }
 
