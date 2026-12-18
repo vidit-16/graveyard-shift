@@ -93,12 +93,12 @@ describe('loadConfig', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'gs-config-'));
-    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) vi.stubEnv(name, undefined);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN', 'GS_TIRION_ENV']) vi.stubEnv(name, undefined);
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN']) Reflect.deleteProperty(process.env, name);
+    for (const name of [...VARS, ...SCOUT_VARS, 'GS_TIRION_BIN', 'GS_TIRION_ENV']) Reflect.deleteProperty(process.env, name);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -130,6 +130,13 @@ describe('loadConfig', () => {
     expect(loadHuntSettings('.env', dir)).toMatchObject({ tirionBin: 'custom-tirion', bugEffort: 'low' });
     vi.stubEnv('GS_BUG_EFFORT', 'extreme');
     expect(() => loadHuntSettings('.env', dir)).toThrow('GS_BUG_EFFORT');
+  });
+
+  it.each(['GITHUB_TOKEN', 'gh_token', 'Sonar_Token', 'gs_writer_model', 'NpM_config_cache'])('refuses to start with blocked Tirion env name %s', (name) => {
+    for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
+    vi.stubEnv('GS_TIRION_ENV', ` ANTHROPIC_API_KEY, ${name} `);
+    vi.stubEnv(name, 'do not print this');
+    expect(() => loadHuntSettings('.env', dir)).toThrow(`GS_TIRION_ENV must not include ${name}`);
   });
 
   it('reports missing settings when nothing is configured', () => {

@@ -13,15 +13,14 @@ export type CrewRole = keyof typeof crew;
 export const TIRION_TIMEOUT_SECONDS = 180;
 
 const tirionEnvKeys = ['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'USERNAME',
-  'HOMEDRIVE', 'HOMEPATH', 'ProgramData', 'ProgramFiles', 'PATHEXT'] as const;
+  'HOMEDRIVE', 'HOMEPATH', 'ProgramData', 'ProgramFiles', 'PATHEXT', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL',
+  'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
 
-export function tirionEnvironment(source: NodeJS.ProcessEnv): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const key of tirionEnvKeys) {
+export function tirionEnvironment(source: NodeJS.ProcessEnv, extra: readonly string[]): Record<string, string> {
+  return Object.fromEntries([...tirionEnvKeys, ...extra].flatMap((key) => {
     const value = source[key];
-    if (value !== undefined) env[key] = value;
-  }
-  return env;
+    return typeof value === 'string' ? [[key, value]] : [];
+  }));
 }
 
 export type TirionRole = 'writer' | 'reviewer';

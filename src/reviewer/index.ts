@@ -55,22 +55,23 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, setting
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   // Do not copy symlinks pointing out of the snapshot or expose Git metadata and installed dependencies.
   const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
-  let reply: TirionReply | null = null;
   try {
     cpSync(worktree, copy, { recursive: true, filter: (source) => !['.git', '.tirion', 'node_modules'].includes(basename(source)) &&
       !basename(source).startsWith('.env') && !lstatSync(source).isSymbolicLink() });
     const before = snapshot(copy);
     const result = await callTirion(runner, settings.tirionBin, 'reviewer', settings.reviewer,
-      bug ? settings.bugEffort : settings.effort, join(copy, packagePath), outputDir, prompt).then((result) => {
-      reply = result.reply;
-      return result;
-    }).finally(() => {
-      if (snapshot(copy) !== before) throw new Error('Reviewer changed files; discarded the review checkout.');
-    });
-    if (result.status !== 'completed') throw new Error(`Reviewer did not complete: ${result.diagnostic}`);
-    return { decision: parseDecision(result.reply.answer), reply: result.reply, error: null };
-  } catch (error) {
-    return { decision: null, reply, error: error instanceof Error ? error.message : String(error) };
+      bug ? settings.bugEffort : settings.effort, join(copy, packagePath), outputDir, prompt);
+    const { reply, status, limit, diagnostic } = result;
+    if (limit) return { decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
+    if (status !== 'completed') throw new Error(`Reviewer did not complete: ${diagnostic}`);
+    if (snapshot(copy) !== before) {
+      return { decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
+    }
+    try {
+      return { decision: parseDecision(reply.answer), reply, error: null };
+    } catch (error) {
+      return { decision: null, reply, error: error instanceof Error ? error.message : String(error) };
+    }
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }

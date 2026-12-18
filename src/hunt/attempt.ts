@@ -55,12 +55,13 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
   worktree: string, testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
   log: RoleLog, step: Step, read: ReadStep, handoff: Handoff, identity: string,
   source?: { role: 'verifier' | 'reviewer'; stepId: string }): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
-  const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string): Promise<T> => {
+  const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
+    failureReason?: (result: T) => string | undefined): Promise<T> => {
     const start = Date.now();
     log(role, 'started', 0);
     try {
       const result = await action();
-      log(role, outcome(result), Date.now() - start);
+      log(role, outcome(result), Date.now() - start, failureReason?.(result));
       return result;
     } catch (error) {
       log(role, 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
@@ -108,26 +109,28 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
   const verified = await step<JournaledAttempt>(stepId, async () => {
     const { result: { writer, status, limit }, writerModel, changed, problem, patch, baseline } =
       await requireStep<Written>(read, await handoff('writer', 'verifier', writeId, stepId));
-    const attempt = { number, writer, writerModel };
-    if (problem) return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
-    if (changed && patch !== null) {
-      if (written.replayed) {
-        await resetPackage(git, packageDir, true);
-        const patchFile = join(attemptDir, 'writer.patch');
-        writeFileSync(patchFile, patch);
-        await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);
+    return timed<JournaledAttempt>('verifier', async () => {
+      const attempt = { number, writer, writerModel };
+      if (problem) return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
+      if (changed && patch !== null) {
+        if (written.replayed) {
+          await resetPackage(git, packageDir, true);
+          const patchFile = join(attemptDir, 'writer.patch');
+          writeFileSync(patchFile, patch);
+          await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);
+        }
+        const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'), baseline);
+        return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
       }
-      const verification = await timed('verifier', () => verify(runner, packageDir, testCommand, survivor,
-        join(attemptDir, 'mutation.json'), baseline), (result) => result.failedCheck ? `rejected (${result.failedCheck})` : 'accepted');
-      return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
-    }
 
-    const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
-    if (claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
+      const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
+      if (claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
 
-    const evidence = limit ? `Tirion reached ${limit} without changing files.`
-      : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`;
-    return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
+      const evidence = limit ? `Tirion reached ${limit} without changing files.`
+        : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`;
+      return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
+    }, ({ attempt: { verification } }) => verification?.failedCheck ? `rejected (${verification.failedCheck})` : verification?.verdict ?? 'claim passed to review',
+    ({ attempt: { verification } }) => verification?.verdict === 'rejected' ? verification.evidence : undefined);
   });
   return { ...verified, stepId };
 }

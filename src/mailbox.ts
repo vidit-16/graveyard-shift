@@ -10,7 +10,7 @@ const endpoint = (role: CrewRole) => ({ id: crew[role].id, kind: 'agent' } as co
 
 /** A mailbox transports immutable journal references; its acknowledgements are receipts, not completion. */
 export function huntMailbox(stateDir: string, target: string, epochId: string, identity: string,
-  log: (id: string, event: string) => void): Handoff {
+  log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole) => void): Handoff {
   const taskId = `hunt:${target}`;
   const sessionKey = hash(omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId: identity }));
   // Omega atomically replaces the snapshot for each transition. Only Hunt's SQLite state
@@ -65,6 +65,7 @@ export function huntMailbox(stateDir: string, target: string, epochId: string, i
     if (delivery.status !== 'claimed' || delivery.claimedBy?.id !== to) throw new Error(`Unexpected handoff state for ${id}.`);
     await store.acknowledgeDelivery(id, { by: endpoint(to), status: 'received', summary: 'Journal reference received.' });
     event('acknowledged');
+    onAcknowledged?.(from, to);
     return source;
   };
 }

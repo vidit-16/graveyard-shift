@@ -103,8 +103,20 @@ export function loadScoutSettings(envFile: string = '.env', cwd: string = proces
   return parseScoutSettings(process.env, cwd);
 }
 
+export function parseTirionEnvNames(list: string | undefined): string[] {
+  const names = new Set(list?.split(',').map((name) => name.trim()).filter(Boolean));
+  for (const name of names) {
+    if (/[=\0]/.test(name)) throw new ConfigError('GS_TIRION_ENV must contain variable names, not assignments.');
+    if (/^(?:(?:GITHUB_TOKEN|GH_TOKEN|SONAR_TOKEN)$|GS_|npm_)/i.test(name)) {
+      throw new ConfigError(`GS_TIRION_ENV must not include ${name}.`);
+    }
+  }
+  return [...names];
+}
+
 export function loadHuntSettings(envFile = '.env', cwd = process.cwd()): HuntSettings {
   loadEnv(envFile, cwd);
+  parseTirionEnvNames(process.env.GS_TIRION_ENV);
   return {
     ...parseConfig(process.env, cwd),
     bugEffort: parseEffort(process.env, 'GS_BUG_EFFORT', 'high'),

@@ -8,6 +8,8 @@ export type Role = 'system' | CrewRole;
 
 const twoDigits = (value: number) => String(value).padStart(2, '0');
 
+export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
 export function createNightLog(projectDir: string) {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });
@@ -29,8 +31,9 @@ export function createNightLog(projectDir: string) {
   return { resumed, write(role: Role, message: string, duration?: number) {
     const time = new Date(Date.now());
     const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
-    const elapsed = duration === undefined ? '' : ` (${String(Math.round(duration / 1000))}s)`;
-    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${message.replace(/[\r\n]+/g, ' ')}${elapsed}\n`);
+    const seconds = Math.round((duration ?? 0) / 1000);
+    const elapsed = seconds > 0 ? ` (${String(seconds)}s)` : '';
+    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${oneLine(message)}${elapsed}\n`);
   } };
 }
 

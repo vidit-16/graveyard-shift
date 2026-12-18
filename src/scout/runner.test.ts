@@ -80,6 +80,30 @@ describe('runner', () => {
     }
   });
 
+  it('passes Unix session variables and only opted-in provider variables to the Tirion worker', async () => {
+    const sessionKeys = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+      'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
+    const session = Object.fromEntries(sessionKeys.map((key) => [key, `test-${key}`]));
+    for (const [key, value] of Object.entries(session)) vi.stubEnv(key, value);
+    vi.stubEnv('GS_TIRION_ENV', ' ANTHROPIC_API_KEY, , UNSET_TEST_KEY, ANTHROPIC_API_KEY ');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'provider test key');
+    vi.stubEnv('UNSET_TEST_KEY', undefined);
+    vi.stubEnv('OTHER_API_KEY', 'not selected');
+    try {
+      const pending = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'reviewer' });
+      child.emit('close', 0, null);
+      await pending;
+      const [, args, options] = spawn.mock.calls[0] ?? [];
+      expect(args?.slice(5)).toEqual(['ANTHROPIC_API_KEY,UNSET_TEST_KEY', ...request.args]);
+      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key' });
+      expect(options?.env).not.toHaveProperty('GS_TIRION_ENV');
+      expect(options?.env).not.toHaveProperty('OTHER_API_KEY');
+      expect(options?.env).not.toHaveProperty('UNSET_TEST_KEY');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('propagates launch failures', async () => {
     const pending = createRunner(stateDir).run(request);
     child.emit('error', new Error('ENOENT'));

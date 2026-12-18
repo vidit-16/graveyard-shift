@@ -138,6 +138,69 @@ describe('Hunt', () => {
     expect(readdirSync(join(root, 'runs')).filter((file) => file.endsWith('-hunt.log'))).toHaveLength(2);
   });
 
+  it('logs only the shift milestones in order and keeps full details in JSON', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15, 2, 14, 7).getTime());
+    const reason = `First line.\n${'Extra context. '.repeat(15)}`;
+    reviewOverride = () => reviewReply('approve', reason);
+    try {
+      await hunt();
+      await hunt();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const runs = join(root, 'runs');
+    const files = readdirSync(runs);
+    const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n').slice(1);
+    expect(lines).toEqual([
+      '02:14:07  scout     add line 10 -> handed to verifier',
+      '02:14:07  verifier  add line 10 -> baseline captured',
+      '02:14:07  verifier  add line 10 -> handed to writer',
+      '02:14:07  scout     add line 10 -> handed to writer',
+      '02:14:07  writer    add line 10 -> started',
+      '02:14:07  writer    add line 10 -> test written',
+      '02:14:07  writer    add line 10 -> handed to verifier',
+      '02:14:07  verifier  add line 10 -> accepted',
+      '02:14:07  verifier  add line 10 -> handed to reviewer',
+      '02:14:07  reviewer  add line 10 -> started',
+      '02:14:07  reviewer  add line 10 -> approve',
+      '02:14:07  reviewer  add line 10 -> handed to reporter',
+      expect.stringMatching(/^02:14:07 {2}system {4}add line 10 -> approved: First line\. Extra context.{1,105}…$/),
+      expect.stringContaining('proof ledger: 1 entries;'),
+      expect.stringMatching(/system +picked up again, \d+ finished steps kept$/),
+    ]);
+    const json = files.filter((file) => file.endsWith('-hunt.log')).map((file) => readFileSync(join(runs, file), 'utf8')).join('');
+    for (const event of ['writer -> verifier: sent', 'writer -> verifier: claimed', 'writer -> verifier: acknowledged', 'replayed']) {
+      expect(json).toContain(JSON.stringify(event));
+    }
+    expect(outcomeLines()[0]).toContain(JSON.stringify(reason));
+  });
+
+  it('includes readable one-line reasons for failed calls and infrastructure failures', async () => {
+    reviewOverride = (call) => call === 1 ? response({ outcome: { status: 'completed' }, final_text: 'not a decision' })
+      : response({ outcome: { status: 'failed' }, error: 'quota exhausted\r\nTry tomorrow.' }, 1);
+    expect(await hunt()).toEqual([]);
+    const runs = join(root, 'runs');
+    const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
+    const log = readFileSync(join(runs, file), 'utf8');
+    expect(log).toMatch(/reviewer +add line 10 -> failed call: Reviewer did not end with valid decision JSON\./);
+    expect(log).toMatch(/reviewer +add line 10 -> infrastructure failure; left unfinished: .*quota exhausted Try tomorrow\./);
+    reviewOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(reviews()).toHaveLength(3);
+    expect(prompts()).toHaveLength(1);
+    expect(readFileSync(join(runs, file), 'utf8').match(/handed to reviewer/g)).toHaveLength(2);
+  });
+
+  it('logs the Verifier result with its failure reason', async () => {
+    failUntil = 2;
+    expect(await hunt()).toMatchObject([{ verdict: 'stubborn' }]);
+    const runs = join(root, 'runs');
+    const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
+    const log = readFileSync(join(runs, file), 'utf8');
+    expect(log.match(/verifier +add line 10 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
+    expect(log).toMatch(/system +add line 10 -> stubborn\n.*proof ledger:/);
+  });
+
   it('does not append again if interrupted after the ledger write but before publishing the outcome', async () => {
     const output = join(settings.stateDir, 'outcomes.jsonl');
     mkdirSync(output);
@@ -171,6 +234,64 @@ describe('Hunt', () => {
     expect(reviews()).toHaveLength(1);
     expect(prompts()).toHaveLength(1);
     expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(verifications);
+  });
+
+  it.each([
+    { name: 'launch failure', message: 'Could not start Tirion', result: () => { throw new Error('ENOENT'); } },
+    { name: 'provider connection loss', message: 'exit 75', result: () => response({ outcome: { status: 'cancelled' } }, 75) },
+    { name: 'malformed output', message: 'no parseable result JSON', result: () => ({ ...response({}, 1), stdout: '{truncated' }) },
+    { name: 'quota exhaustion', message: 'out of quota', result: () => response({ outcome: { status: 'failed' }, error: 'out of quota' }, 1) },
+  ])('leaves a review unfinished on $name, then resumes without the Writer', async ({ message, result }) => {
+    reviewOverride = result;
+    const report = vi.fn<(items: Unfinished[]) => void>();
+    expect(await runHunt(root, settings, 1, runner, report)).toEqual([]);
+    const [unfinished] = report.mock.lastCall?.[0] ?? [];
+    expect(unfinished?.key).toBe(survivor.key);
+    expect(unfinished?.error).toContain(message);
+    expect(reviews()).toHaveLength(1);
+    expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+    reviewOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(2);
+    expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
+  });
+
+  it('stops after three consecutive Reviewer outages and resumes at review', async () => {
+    const survivors = Array.from({ length: 3 }, (_, index) => {
+      const item = { ...survivor, endColumn: 5 + index };
+      return { ...item, key: survivorKey(item) };
+    });
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors }));
+    failUntil = survivors.length;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: unchanged.' });
+    reviewOverride = () => response({}, 75);
+    const run = () => runHunt(root, settings, 3, runner);
+    await expect(run()).rejects.toMatchObject({ exitCode: 75, outcomes: [] });
+    expect(reviews()).toHaveLength(3);
+    expect(prompts()).toHaveLength(3);
+    reviewOverride = undefined;
+    expect(await run()).toMatchObject(survivors.map(({ key }) => ({ key, verdict: 'equivalent' })));
+    expect(reviews()).toHaveLength(6);
+    expect(prompts()).toHaveLength(3);
+  });
+
+  it.each(['--timeout', '--max-model-requests'])('retries Reviewer calls that hit %s, then records unreviewed', async (limit) => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      reviewOverride = () => {
+        if (limit === '--max-model-requests') return response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
+        vi.advanceTimersByTime(180_000);
+        return response({ outcome: { status: 'cancelled' } }, 143);
+      };
+      const [outcome] = await hunt();
+      expect(outcome?.verdict).toBe('unreviewed');
+      expect(outcome?.review?.reason).toContain(limit);
+      expect(reviews()).toHaveLength(2);
+      expect(prompts()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('discards a review checkout that the Reviewer modifies, even if the reply approves', async () => {

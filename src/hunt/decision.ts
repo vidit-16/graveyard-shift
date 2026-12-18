@@ -57,9 +57,14 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         const start = Date.now();
         log('reviewer', 'started', 0);
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
-        const response = await reviewCall(runner, settings, worktree, packagePath, dir, prompt, bug);
-        log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
-        return response;
+        try {
+          const response = await reviewCall(runner, settings, worktree, packagePath, dir, prompt, bug);
+          log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
+          return response;
+        } catch (error) {
+          log('reviewer', 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
+          throw error;
+        }
       });
       const { decision, ...details } = result.result;
       calls.push(details);

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTirionEnvNames } from '../config.js';
 import { tirionEnvironment, type TirionRole } from '../crew.js';
 
 export interface Command {
@@ -52,10 +53,11 @@ function collect(child: ChildProcessByStdio<null, Readable, Readable>, fullStdou
 export function createRunner(stateDir: string): CaptureRunner {
   function launch({ command, args, cwd, env, tirionRole, fullStdout = false }: Command, fullOutput: boolean) {
     const worker = fileURLToPath(new URL(tirionRole ? '../tirion-worker.js' : './command-worker.js', import.meta.url));
-    const workerArgs = tirionRole ? [tirionRole, command, ...args] : [command, ...args];
+    const extraEnv = tirionRole ? parseTirionEnvNames(process.env.GS_TIRION_ENV) : [];
+    const workerArgs = tirionRole ? [tirionRole, command, extraEnv.join(','), ...args] : [command, ...args];
     const child = spawn(process.execPath, [worker, commandLockPath(stateDir), String(process.pid), ...workerArgs], {
       cwd,
-      env: tirionRole ? { PATH: process.env.PATH, HOME: process.env.HOME, ...tirionEnvironment(process.env) } : { ...process.env, ...env },
+      env: tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
       // Let the worker finish a command if the owner alone is killed. Recovery waits for its lock.
       detached: process.platform !== 'win32',
