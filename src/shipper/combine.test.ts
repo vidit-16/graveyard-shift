@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { survivorKey } from '../scout/survivors.js';
 import { combine, restoreCombined } from './combine.js';
-import { candidates, fixtureRepo, fixtureRunner, git, mutant, proposal, testPath } from './fixture.test-support.js';
+import { reproducibleCommit, shipAuthor } from './delivery.js';
+import { candidates, fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 
 let repo: string;
 beforeEach(async () => {
@@ -35,4 +36,17 @@ it('drops a patch that does not kill every survivor it claims', async () => {
   expect(result.dropped.map(({ key }) => key)).toEqual([patch.key]);
   expect(result.dropped[0]?.reason).toContain('Not all claimed survivors');
   expect(result.patch).toBe('');
+}, 60_000);
+
+it('rebuilds the same test-only commit even when the ordinary index holds unrelated edits', async () => {
+  const runner = fixtureRunner();
+  const parent = (await git(['rev-parse', 'HEAD'], repo)).trim();
+  writeFileSync(join(repo, source), 'Unrelated index change.\n');
+  await git(['add', '--', source], repo);
+  writeFileSync(join(repo, testPath), 'old\ntest 1\nend\n');
+  const metadata = { author: shipAuthor, date: '2026-01-01T01:00:00Z', message: 'Add regression tests.' };
+  const first = await reproducibleCommit(runner, repo, testPath, parent, metadata);
+  expect(await reproducibleCommit(runner, repo, testPath, parent, metadata)).toBe(first);
+  expect((await git(['diff', '--name-only', parent, first], repo)).trim()).toBe(testPath);
+  expect((await git(['diff', '--cached', '--name-only'], repo)).trim()).toBe(source);
 }, 60_000);

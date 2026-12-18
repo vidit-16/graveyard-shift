@@ -22,9 +22,12 @@ let losePush: boolean;
 let losePR: boolean;
 let statuses: string[];
 let labels: string[];
+let repoLabels: string[];
+let loseLabel: boolean;
 let stale: boolean;
 let elapsed: number;
 let writerCalls: number;
+let outOfScope: boolean;
 let reviewerCalls: number;
 let issuesRead: number;
 const secret = 'shipping-secret-for-tests';
@@ -62,9 +65,12 @@ beforeEach(async () => {
   losePR = false;
   statuses = ['OK'];
   labels = [];
+  repoLabels = [];
+  loseLabel = false;
   stale = false;
   elapsed = 0;
   writerCalls = 0;
+  outOfScope = false;
   reviewerCalls = 0;
   issuesRead = 0;
 }, 60_000);
@@ -104,16 +110,29 @@ function ship(afterStep?: (id: string) => void, local = false) {
     if (url.pathname === '/user') return Response.json({ login: 'alice' });
     if (url.pathname === '/repos/alice/project') return Response.json({ full_name: 'alice/project', fork: true,
       parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } });
-    if (url.pathname.endsWith('/pulls') && init?.method === 'GET') return Response.json(prs ? [{ number: 1 }] : []);
+    if (url.pathname.endsWith('/pulls') && init?.method === 'GET') {
+      const refName = url.searchParams.get('head')?.split(':')[1];
+      return Response.json(prs ? [{ number: 1, head: { ref: refName, repo: { full_name: settings.repo } } }] : []);
+    }
     if (url.pathname.endsWith('/pulls')) {
       prs++;
       if (losePR) { losePR = false; throw new Error(secret); }
       return Response.json({ number: 1 });
     }
+    if (url.pathname.startsWith('/repos/alice/project/labels/')) {
+      const name = url.pathname.split('/').at(-1) ?? '';
+      return repoLabels.includes(name) ? Response.json({ name }) : new Response(null, { status: 404 });
+    }
+    if (url.pathname === '/repos/alice/project/labels') {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { name: string };
+      repoLabels.push(body.name);
+      return Response.json(body);
+    }
     if (url.pathname.endsWith('/labels')) {
       if (init?.method === 'POST') {
         const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { labels: string[] };
         labels.push(...body.labels);
+        if (loseLabel) { loseLabel = false; throw new Error(secret); }
       }
       return Response.json(labels.map((name) => ({ name })));
     }
@@ -136,6 +155,7 @@ function ship(afterStep?: (id: string) => void, local = false) {
       expect(args.join(' ')).not.toContain(secret);
       const path = join(cwd, testPath);
       writeFileSync(path, readFileSync(path, 'utf8').replace('test 1\n', 'test 1\nquality repair\n'));
+      if (outOfScope) writeFileSync(join(cwd, source), 'Out of scope.\n');
     } else if (tirionRole === 'reviewer') {
       reviewerCalls++;
       expect(args.join(' ')).toContain('quality repair');
@@ -152,7 +172,7 @@ function ship(afterStep?: (id: string) => void, local = false) {
 }
 
 it('resumes after every delivery checkpoint and reconciles both lost remote responses', async () => {
-  for (const stage of ['plan', 'combined', 'verified']) {
+  for (const stage of ['plan', 'prepare', 'install', 'write-configs', 'combined', 'verified']) {
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   losePush = true;
@@ -163,7 +183,11 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   losePR = true;
   await expect(ship()).rejects.toThrow(/^pr-opened:.*GitHub request failed/);
   expect(prs).toBe(1);
-  for (const stage of ['pr-opened', 'gate-result', 'labelled', 'shipment', 'reported', 'finished']) {
+  for (const stage of ['pr-opened', 'gate-deadline', 'gate-result', 'labelled', 'shipment', 'reported', 'finished']) {
+    if (stage === 'labelled') {
+      loseLabel = true;
+      await expect(ship()).rejects.toThrow(/^labelled:.*GitHub request failed/);
+    }
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   const results = await ship();
@@ -171,6 +195,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   expect(pushed).toHaveLength(1);
   expect(prs).toBe(1);
   expect(labels).toEqual(['sonarqube-passed']);
+  expect(repoLabels).toEqual(labels);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect((await git(['diff', '--name-only', scanned, ref ?? 'invalid'], worktree)).trim()).toBe(testPath);
   expect((await git(['log', '-1', '--format=%s', ref ?? 'invalid'], worktree)).trim()).toBe(`Add regression tests for ${source}.`);
@@ -193,7 +218,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
 
 it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis (%s)', async (status) => {
   statuses = ['ERROR', status];
-  for (const stage of ['gate-issues', 'repair-written', 'repair-verified', 'repair-pushed', 'repair-gate-result']) {
+  for (const stage of ['gate-issues', 'repair-settings', 'repair-written', 'repair-verified', 'repair-pushed', 'repair-gate-deadline', 'repair-gate-result']) {
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   const [result] = await ship();
@@ -209,6 +234,17 @@ it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis 
   expect(prs).toBe(1);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect((await git(['rev-parse', `${pushed[1] ?? 'invalid'}^`], worktree)).trim()).toBe(pushed[0]);
+}, 60_000);
+
+it('discards an out-of-scope repair without a second commit or review', async () => {
+  statuses = ['ERROR'];
+  outOfScope = true;
+  const [result] = await ship();
+  expect(result?.error).toContain('edit only the existing test file');
+  expect(result?.gate).toBe('failed');
+  expect(labels).toEqual(['needs-you']);
+  expect(reviewerCalls).toBe(0);
+  expect(pushed).toHaveLength(1);
 }, 60_000);
 
 it.each(['NONE', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {

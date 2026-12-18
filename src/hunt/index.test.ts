@@ -163,6 +163,9 @@ describe('Hunt', () => {
       expect(reviews()).toHaveLength(1);
       expect(await hunt()).toEqual(outcomes);
       expect(verifyLedger(settings.stateDir).count).toBe(2);
+      writeFileSync(templatePath(), `${readFileSync(templatePath(), 'utf8')}\nNew prompt wording.\n`);
+      expect(await runHunt(root, settings, 2, runner)).toMatchObject([{ verdict: 'approved' }, { verdict: 'covered', key: sibling.key }]);
+      expect(prompts()).toHaveLength(2);
     } else {
       expect(outcomes).toMatchObject([{ verdict: 'rejected-by-reviewer' }]);
       expect(verifyLedger(settings.stateDir).count).toBe(1);

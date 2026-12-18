@@ -17,18 +17,21 @@ export function headFor(night: string, file: string): string {
 
 export const prTitle = (file: string) => `Add regression tests for ${file}.`;
 
-export async function reproducibleCommit(runner: Runner, worktree: string, path: string, parent: string, date: string, title: string) {
+export const shipAuthor = { name: 'Regression Tests', email: 'regression-tests@example.invalid' };
+export type CommitMetadata = { author: typeof shipAuthor; date: string; message: string };
+
+export async function reproducibleCommit(runner: Runner, worktree: string, path: string, parent: string, metadata: CommitMetadata) {
   const dir = mkdtempSync(join(tmpdir(), 'gs-index-'));
-  const env = { GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: 'Graveyard Shift', GIT_COMMITTER_NAME: 'Graveyard Shift',
-    GIT_AUTHOR_EMAIL: 'graveyard-shift@example.invalid', GIT_COMMITTER_EMAIL: 'graveyard-shift@example.invalid',
-    GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+  const { author, date, message } = metadata;
+  const env = { GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: author.name, GIT_COMMITTER_NAME: author.name,
+    GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_EMAIL: author.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   const git = (args: string[]) => runner.run({ command: 'git', args, cwd: worktree, env });
   try {
     await git(['read-tree', parent]);
     await git(['add', '--', path]);
     const tree = (await git(['write-tree'])).trim();
     if (!commitPattern.test(tree)) throw new Error('Git did not return a tree ID.');
-    const sha = (await git(['-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', parent, '-m', title])).trim();
+    const sha = (await git(['-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', parent, '-m', message])).trim();
     if (!commitPattern.test(sha)) throw new Error('Git did not return a commit ID.');
     return sha;
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -43,9 +46,13 @@ export async function publishBranch(remote: Remote, head: string, sha: string, p
 }
 
 export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github') {
+  const code = (text: string) => {
+    const fence = '`'.repeat(1 + Math.max(0, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length)));
+    return `${fence} ${JSON.stringify(text)} ${fence}`;
+  };
   const survivors = combined.claims.map(({ file, line, endLine, originalLine, mutatedLine }) =>
-    `- ${file}, ${line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`}\n` +
-    `  - Original: ${JSON.stringify(originalLine)}\n  - Mutated: ${JSON.stringify(mutatedLine)}`);
+    `- ${code(file)}, ${line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`}\n` +
+    `  - Original: ${code(originalLine)}\n  - Mutated: ${code(mutatedLine)}`);
   const checks = Object.values(verifierChecks).map((check) => `- Passed: ${check}`);
   const dropped = combined.dropped.map(({ key, reason }) => `- ${key}: ${reason.replace(/\s+/g, ' ')}`);
   return [`These regression tests catch the following mutations.`, ...survivors, '', 'Verification results:', ...checks, '',

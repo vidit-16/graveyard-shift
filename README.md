@@ -35,13 +35,13 @@ Each verdict also gets an Omega proof receipt in `<GS_STATE_DIR>/proof-ledger.sq
 
 ## Ship
 
-`npm run ship` ships approved tests in one test-only PR per source file per night. It never merges. Ship reads process environment variables; it does not load a dotenv file. It uses the same `GS_STATE_DIR` and `GS_TARGET` as Scout and Hunt, and takes the same state lock as Hunt. Finish Hunt before starting Ship: the first nonempty Ship run freezes the night's candidate list and scanned commit. Restart with the same state directory and destination to resume an unfinished night, even after local noon.
+`npm run ship` ships approved tests in one test-only PR per source file per night. It never merges. Ship reads process environment variables; it does not load a dotenv file. It uses the same `GS_STATE_DIR` and `GS_TARGET` as Scout and Hunt, and takes the same state lock as Hunt. Finish Hunt before starting Ship: the first nonempty Ship run freezes the night's candidate list and scanned commit. Restart with the same state directory, target configuration, destination and SonarCloud project to resume an unfinished night, even after local noon.
 
 | Setting | Purpose |
 | --- | --- |
 | `GS_SHIP` | `local` (default) or `github`. |
 | `GS_SHIP_REPO` | GitHub fork as `owner/name`; must match the HTTPS repository in the target file. Ship checks that it is a fork and that the token belongs to its owner. |
-| `GS_GITHUB_TOKEN` | Required in GitHub mode. Needs repository access to push contents and read/write pull requests and labels. Ship checks the remote before writing and never force-pushes. |
+| `GS_GITHUB_TOKEN` | Required in GitHub mode. Needs repository access to push contents and read/write PRs and labels. Ship creates the gate labels if they are missing. Ship checks the remote before writing and never force-pushes. |
 | `GS_SONAR_PROJECT` | Required SonarCloud project key in GitHub mode. |
 | `GS_SONAR_TOKEN` | Optional SonarCloud token for reading nonpublic analysis data, scanner context and issues. |
 

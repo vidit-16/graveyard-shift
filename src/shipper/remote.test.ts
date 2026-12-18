@@ -51,7 +51,7 @@ it('uses REST and one-command Git authentication without credentials in URLs, ar
   const run = vi.fn(async (cmd: Command) => {
     await Promise.resolve();
     expect(cmd.args.join(' ')).not.toContain(token);
-    expect(cmd.env?.GIT_CONFIG_COUNT).toBe('3');
+    expect(cmd.env?.GIT_CONFIG_COUNT).toBe('5');
     expect(cmd.env?.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`);
     if (cmd.args[0] === 'ls-remote') return `${sha}\trefs/heads/${head}\n`;
     throw new Error(`Unsafe underlying error: ${token}`);

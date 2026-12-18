@@ -65,16 +65,21 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
       const claims = [...new Map([...result.claims, ...proposal.claims].map((item) => [survivorKey(item), item])).values()];
       const [first, ...others] = claims;
       if (!first) throw new Error('A proposal must claim at least one survivor.');
-      const verification = await verify(runner, packageDir, testCommand, first, join(dir, 'mutation.json'), passing, others, true);
-      if (verification.verdict === 'rejected') {
-        result.dropped.push({ key: proposal.key, reason: `${verification.failedCheck}: ${verification.evidence}` });
-        continue;
+      try {
+        const verification = await verify(runner, packageDir, testCommand, first, join(dir, 'mutation.json'), passing, others, true);
+        if (verification.verdict === 'rejected') {
+          result.dropped.push({ key: proposal.key, reason: `${verification.failedCheck}: ${verification.evidence}` });
+          continue;
+        }
+        const nextPassing = await capturePassingTests(runner, packageDir, testCommand, survivor);
+        prior = readFileSync(testFile, 'utf8');
+        passing = nextPassing;
+        result.claims = claims;
+        result.accepted.push(proposal.key);
+        result.evidence = verification.evidence;
+      } catch (error) {
+        result.dropped.push({ key: proposal.key, reason: `Verifier could not complete: ${error instanceof Error ? error.message : String(error)}` });
       }
-      passing = await capturePassingTests(runner, packageDir, testCommand, survivor);
-      prior = readFileSync(testFile, 'utf8');
-      result.claims = claims;
-      result.accepted.push(proposal.key);
-      result.evidence = verification.evidence;
     }
     await resetPackage(git, packageDir, true);
     if (result.accepted.length) {

@@ -18,6 +18,10 @@ export type Remote = {
 
 export type Fetch = typeof fetch;
 
+class HttpError extends Error {
+  constructor(readonly status: number, name: string) { super(`${name} returned HTTP ${String(status)}.`); }
+}
+
 export function jsonClient(name: string, base: string, fetcher: Fetch, headers: Record<string, string>, secrets: string[]) {
   return async <T>(path: string, method = 'GET', payload?: unknown): Promise<T> => {
     let response: Response;
@@ -25,7 +29,7 @@ export function jsonClient(name: string, base: string, fetcher: Fetch, headers: 
       response = await fetcher(new URL(path, base), { method, redirect: 'error', headers,
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }), signal: AbortSignal.timeout(15_000) });
     } catch { throw new Error(`${name} request failed.`); }
-    if (!response.ok) throw new Error(`${name} returned HTTP ${String(response.status)}.`);
+    if (!response.ok) throw new HttpError(response.status, name);
     try {
       const data = await response.text();
       if (secrets.some((secret) => data.includes(secret))) throw new Error('Secret in response.');
@@ -46,11 +50,14 @@ function repoFromTarget(value: string): string | undefined {
 function authEnv(token: string): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(Object.keys(process.env).filter((key) => /^GIT_(?:TRACE|CURL_VERBOSE|CONFIG_)/i.test(key)).map((key) => [key, undefined])),
-    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '5',
     GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
     GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '',
     GIT_CONFIG_KEY_2: 'http.followRedirects', GIT_CONFIG_VALUE_2: 'false',
+    // Do not let hooks installed during target setup inherit authenticated Git's environment.
+    GIT_CONFIG_KEY_3: 'core.hooksPath', GIT_CONFIG_VALUE_3: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_CONFIG_KEY_4: 'http.sslVerify', GIT_CONFIG_VALUE_4: 'true', GIT_SSL_NO_VERIFY: undefined,
   };
 }
 
@@ -63,7 +70,7 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
   const request = jsonClient('GitHub', 'https://api.github.com', fetcher, {
     Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28',
-  }, [token, ...(sonarToken ? [sonarToken] : [])]);
+  }, [token, Buffer.from(`x-access-token:${token}`).toString('base64'), ...(sonarToken ? [sonarToken] : [])]);
   const root = `/repos/${repo}`;
   const info = await request<{ full_name?: string; fork?: boolean; parent?: { full_name?: string }; default_branch?: string; owner?: { login?: string } }>(root);
   if (info.full_name?.toLowerCase() !== repo.toLowerCase() || info.fork !== true || !info.parent?.full_name ||
@@ -84,8 +91,9 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
     ...gitActions(runner, cwd, `https://github.com/${repo}.git`, token),
     async find(head) {
       const query = new URLSearchParams({ state: 'all', head: `${owner}:${head}` });
-      const prs = await request<{ number?: number }[]>(`${root}/pulls?${query.toString()}`);
-      return prs.length ? toPR(prs[0] ?? {}) : null;
+      const prs = await request<{ number?: number; head?: { ref?: string; repo?: { full_name?: string } } }[]>(`${root}/pulls?${query.toString()}`);
+      const match = prs.find((pr) => pr.head?.ref === head && pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase());
+      return match ? toPR(match) : null;
     },
     async open(head, title, body) {
       return toPR(await request(`${root}/pulls`, 'POST', { head, base, title, body }));
@@ -93,7 +101,19 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
     async label(pr, label) {
       const endpoint = `${root}/issues/${String(pr.number)}/labels`;
       const labels = await request<{ name: string }[]>(`${endpoint}?per_page=100`);
-      if (!labels.some(({ name }) => name === label)) await request(endpoint, 'POST', { labels: [label] });
+      if (labels.some(({ name }) => name === label)) return;
+      try { await request(`${root}/labels/${label}`); }
+      catch (error) {
+        if (!(error instanceof HttpError) || error.status !== 404) throw error;
+        try {
+          const color = label === 'sonarqube-passed' ? '0e8a16' : 'fbca04';
+          await request(`${root}/labels`, 'POST', { name: label, color });
+        } catch (createError) {
+          if (!(createError instanceof HttpError) || createError.status !== 422) throw createError;
+          await request(`${root}/labels/${label}`); // Another client may have created it.
+        }
+      }
+      await request(endpoint, 'POST', { labels: [label] });
     },
   });
 }

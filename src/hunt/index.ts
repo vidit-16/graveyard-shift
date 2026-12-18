@@ -134,10 +134,19 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           const failures = (history.get(identity)?.failures ?? 0) + 1;
           history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
         }
+        // A prompt change can reopen Writer attempts, but does not invalidate coverage at this commit.
+        const survivorKeys = new Set(summary.survivors.map(survivorKey));
+        const priorCoverage = new Map<string, string>();
+        for (const id of completedSteps) {
+          const key = id.slice(0, id.lastIndexOf(':'));
+          if (!survivorKeys.has(key) || id === huntIdentity(key, promptHash)) continue;
+          const prior = await journal.completedResult(id) as Outcome | undefined;
+          if (prior?.verdict === 'covered') priorCoverage.set(key, id);
+        }
         let remaining = limit;
         const candidates = orderCandidates(summary.survivors.map((item) => {
           const key = survivorKey(item);
-          const identity = huntIdentity(key, promptHash);
+          const identity = priorCoverage.get(key) ?? huntIdentity(key, promptHash);
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0 };
@@ -149,7 +158,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           night.write('system', `picked up again, ${String(kept)} finished steps kept`);
         }
         await runSteps(journal, log, setup);
-        const outcomes: Outcome[] = [];
+        const outcomes = new Map<string, Outcome>();
         let failures = 0;
         let needsReset = false;
         const byKey = new Map(candidates.map((candidate) => [candidate.key, candidate]));
@@ -190,7 +199,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             const completed = await journal.completedResult(identity) as Outcome | undefined;
             if (completed) {
               log(identity, 'replayed', 0);
-              outcomes.push(completed);
+              outcomes.set(key, completed);
               continue;
             }
             if (needsReset) await resetPackage(git, packageDir, true);
@@ -242,7 +251,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               night.write('system', withReason(`${label} -> ${outcome.verdict}`, shortReason));
               night.write('system', anchor);
             }
-            outcomes.push(outcome);
+            outcomes.set(key, outcome);
             completedSteps.add(identity);
             await cover(outcome);
             unfinished.delete(key);
@@ -261,17 +270,17 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             log(identity, event, duration, message);
             if (!readable.roleFailed) night.write('system', withReason(`${label} -> ${event}`, message), duration);
             if (failures >= 3) {
-              throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', outcomes, { cause: error });
+              throw new HuntTempFailure('Hunt stopped after three consecutive infrastructure failures.', [...outcomes.values()], { cause: error });
             }
           }
         }
         log('hunt', 'finished', Date.now() - start);
         for (const { identity, key } of candidates) {
-          if (!completedSteps.has(identity) || outcomes.some((outcome) => outcome.key === key)) continue;
+          if (!completedSteps.has(identity) || outcomes.has(key)) continue;
           const outcome = await journal.completedResult(identity) as Outcome | undefined;
-          if (outcome) outcomes.push(outcome);
+          if (outcome) outcomes.set(key, outcome);
         }
-        return outcomes;
+        return [...outcomes.values()];
       } finally {
         journal.close();
         for (const { key, error } of unfinished.values()) log(key, 'unfinished', 0, error);

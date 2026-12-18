@@ -13,7 +13,7 @@ import { loadTarget } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
 import { testFileFor } from '../writer/index.js';
 import { combine, restoreCombined } from './combine.js';
-import { headFor, prBody, prTitle, publishBranch, reproducibleCommit } from './delivery.js';
+import { headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
 import { shortHash } from '../scout/batches.js';
 import { prepareShipper, shipInputs } from './prepare.js';
 import { githubAccess, localRemote, type Fetch, type PullRequest } from './remote.js';
@@ -27,7 +27,7 @@ export type ShipResult = { file: string; head: string; sha: string | null; pr: P
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
   clock?: GateClock; agentSettings?: () => HuntSettings };
 
-type Plan = ReturnType<typeof shipInputs> & { date: string; ledgerHash: string; destination: string };
+type Plan = ReturnType<typeof shipInputs> & { date: string; author: typeof shipAuthor; ledgerHash: string; destination: string; configuration: string };
 const nightPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function shipSteps(journal: ScoutJournal, afterStep?: ShipOptions['afterStep']) {
@@ -48,6 +48,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
   const sonar = settings.mode === 'github' ? sonarCloud(settings, fetcher, clock) : null;
   const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
   const destination = settings.mode === 'github' ? `github:${settings.repo.toLowerCase()}` : 'local';
+  const configuration = shortHash(JSON.stringify([target, settings.mode === 'github' ? settings.sonarProject : null]));
   mkdirSync(stateDir, { recursive: true });
   // Share Hunt's ownership lock: state, ledger and command workers have one owner.
   const unlock = acquireLock(join(stateDir, 'hunt-owner.sqlite'));
@@ -75,15 +76,17 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         plan = await step('plan', () => {
           const { latestHash } = verifyLedger(stateDir);
           if (!latestHash) throw new Error('The proof ledger is empty.');
-          return { ...inputs, date: new Date().toISOString(), destination, ledgerHash: latestHash };
+          return { ...inputs, date: new Date().toISOString(), author: shipAuthor, destination, configuration, ledgerHash: latestHash };
         });
       }
-      if (plan.destination !== destination) throw new Error('Resume this shipping night with its original destination.');
-      const { sha: base, date, ledgerHash, files } = plan;
-      const { worktree, packageDir, git } = await prepareShipper(projectDir, stateDir, name, target, base, runner, journal);
+      if (plan.destination !== destination || plan.configuration !== configuration) {
+        throw new Error('Resume this shipping night with its original target, destination and SonarCloud project.');
+      }
+      const { sha: base, date, author, ledgerHash, files } = plan;
+      const { worktree, packageDir, git } = await prepareShipper(projectDir, stateDir, name, target, base, runner, journal, options.afterStep);
       const remote = github ? github(worktree, runner) : await localRemote(stateDir, name, worktree, runner);
       const results: ShipResult[] = [];
-      for (const { file, proposals } of files) {
+      for (const { file, proposals, title, repairTitle } of files) {
         const head = headFor(night, file);
         const at = (id: string) => `${id}:${file}`;
         const first = proposals[0]?.claims[0];
@@ -102,19 +105,25 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           if (!primary) throw new Error('Combined patch has no survivor claims.');
           await restoreCombined(git, worktree, target.packageDir, combined.patch);
           const verification = await verify(runner, packageDir, target.testCommand, primary,
-            join(stateDir, `ship-${name}-mutation.json`), combined.baseline, claims, true);
+            join(stateDir, `ship-${name}-mutation.json`), combined.baseline, claims, true).catch((error: unknown) => ({
+              verdict: 'rejected' as const, failedCheck: 'verification', evidence: error instanceof Error ? error.message : String(error),
+            }));
           if (verification.verdict === 'rejected') return { sha: null, error: `${verification.failedCheck}: ${verification.evidence}` };
           const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(file));
-          return { sha: await reproducibleCommit(runner, worktree, path, base, date, prTitle(file)), error: null };
+          return { sha: await reproducibleCommit(runner, worktree, path, base, { author, date, message: title }), error: null };
         });
-        if (!verified.sha) { result.error = verified.error ?? 'Verification failed.'; continue; }
+        if (!verified.sha) {
+          result.error = verified.error ?? 'Verification failed.';
+          result.dropped = [...combined.dropped, ...combined.accepted.map((key) => ({ key, reason: 'The combined patch failed final verification.' }))];
+          continue;
+        }
         const sha = verified.sha;
         result.sha = sha;
         const conflict = await step(at('pushed'), () => publishBranch(remote, head, sha));
         if (conflict) { result.error = conflict; continue; }
         const opened = await step(at('pr-opened'), async () => {
           if (await remote.branch(head) !== sha) return { pr: null, error: `The remote branch ${head} changed before PR creation.` };
-          const pr = await remote.find(head) ?? await remote.open(head, prTitle(file), prBody(combined, ledgerHash, settings.mode));
+          const pr = await remote.find(head) ?? await remote.open(head, title, prBody(combined, ledgerHash, settings.mode));
           return { pr, error: null };
         });
         if (!opened.pr) { result.error = opened.error; continue; }
@@ -139,15 +148,20 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
           if (result.gate === 'failed') {
             const feedback = await step(at('gate-issues'), async () => {
+              if (await remote.branch(head) !== sha) return { issues: [], error: `The remote branch ${head} changed before issue collection.` };
               try { return { issues: await sonar.issues(number), error: null }; }
               catch { return { issues: [], error: 'Could not read the SonarQube issues.' }; }
             });
             if (feedback.error) result.error = feedback.error;
             else {
-              let agent: HuntSettings | undefined;
-              try { agent = options.agentSettings?.() ?? parseHuntSettings(process.env, projectDir); }
-              catch { result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.'; }
-              if (agent) {
+              const agent = await step(at('repair-settings'), () => {
+                try {
+                  const { stateDir, target, writer, reviewer, effort, bugEffort, tirionBin } = options.agentSettings?.() ?? parseHuntSettings(process.env, projectDir);
+                  return { stateDir, target, writer, reviewer, effort, bugEffort, tirionBin };
+                } catch { return null; }
+              });
+              if (!agent) result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.';
+              else {
                 const ctx = { runner, git, projectDir, worktree, target, combined, settings: agent,
                   artifactDir: join(stateDir, 'repairs', name, night, shortHash(file)) };
                 const repair = await step(at('repair-written'), async () => {
@@ -156,7 +170,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
                 });
                 if (repair.patch) {
                   const patch = repair.patch;
-                  const revised = await step(at('repair-verified'), () => reviewRepair(ctx, patch, sha, date));
+                  const revised = await step(at('repair-verified'), () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle })
+                    .catch(() => ({ sha: null, error: 'The revised test could not complete verification and review.' })));
                   if (revised.sha) {
                     const revision = revised.sha;
                     const error = await step(at('repair-pushed'), () => publishBranch(remote, head, revision, sha));
@@ -179,6 +194,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         };
         await judge();
         const shipment = await step(at('shipment'), () => result);
+        Object.assign(result, shipment);
         await step(at('reported'), async () => {
           await handoff('shipper', 'reporter', at('shipment'), at('reported'));
           const ledger = openProofLedger(stateDir);

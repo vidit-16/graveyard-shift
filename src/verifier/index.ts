@@ -21,7 +21,10 @@ export type Verification =
   | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string; stoppedAt?: 'regression' };
 
 export function mutantStatus(json: string, survivor: Survivor): string | undefined {
-  const { files } = JSON.parse(json) as MutationReport;
+  return statusFor(JSON.parse(json) as MutationReport, survivor);
+}
+
+function statusFor({ files }: MutationReport, survivor: Survivor): string | undefined {
   const file = Object.entries(files).find(([path]) => path.replaceAll('\\', '/') === survivor.file)?.[1];
   return file?.mutants.find(({ mutatorName, replacement, location: { start, end } }) =>
     mutatorName === survivor.mutatorName && replacement === survivor.replacement &&
@@ -126,15 +129,15 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   } finally {
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', survivor.file], cwd);
   }
-  const json = readFileSync(reportFile, 'utf8');
-  const status = mutantStatus(json, survivor);
+  const mutationReport = JSON.parse(readFileSync(reportFile, 'utf8')) as MutationReport;
+  const status = statusFor(mutationReport, survivor);
   if (status === undefined) {
     if (requireAll) return reject('mutant', `Exact mutant at ${range} was not found.`);
     throw new Error(`Exact mutant at ${range} was not found.`);
   }
   if (status !== 'Killed') return reject('mutant', `Exact mutant at ${range} was ${status}.`);
 
-  const killed = siblings.filter((item) => mutantStatus(json, item) === 'Killed').map(survivorKey);
+  const killed = siblings.filter((item) => statusFor(mutationReport, item) === 'Killed').map(survivorKey);
   if (requireAll && killed.length !== others.length) return reject('mutant', 'Not all claimed survivors were Killed.');
 
   for (let run = 1; run <= 20; run++) {
