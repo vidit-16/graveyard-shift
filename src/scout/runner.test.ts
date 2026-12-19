@@ -140,6 +140,7 @@ describe('runner', () => {
       'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
     const session = Object.fromEntries(sessionKeys.map((key) => [key, `test-${key}`]));
     for (const [key, value] of Object.entries(session)) vi.stubEnv(key, value);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', 'custom-claude');
     vi.stubEnv('GS_TIRION_ENV', ' ANTHROPIC_API_KEY, , UNSET_TEST_KEY, ANTHROPIC_API_KEY ');
     vi.stubEnv('ANTHROPIC_API_KEY', 'provider test key');
     vi.stubEnv('UNSET_TEST_KEY', undefined);
@@ -150,7 +151,7 @@ describe('runner', () => {
       await pending;
       const [, args, options] = spawn.mock.calls[0] ?? [];
       expect(args?.slice(5)).toEqual(['ANTHROPIC_API_KEY,UNSET_TEST_KEY', ...request.args]);
-      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key' });
+      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key', CLAUDE_CONFIG_DIR: join(process.cwd(), 'custom-claude') });
       expect(options?.env).not.toHaveProperty('GS_TIRION_ENV');
       expect(options?.env).not.toHaveProperty('OTHER_API_KEY');
       expect(options?.env).not.toHaveProperty('UNSET_TEST_KEY');

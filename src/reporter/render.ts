@@ -1,4 +1,4 @@
-import { oneLine } from '../scout/log.js';
+import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
@@ -52,7 +52,6 @@ const percent = (value: Score | null) => value?.percent === null || value?.perce
   : `${String(value.percent)}% (${String(value.detected)}/${String(value.total)})`;
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const counted = (count: number, singular: string, plural = `${singular}s`) => `${String(count)} ${count === 1 ? singular : plural}`;
 
 function duration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -111,13 +110,13 @@ function unclosed(facts: Facts) {
 
 export function renderReport(facts: Facts, wording: Wording | null): string {
   const { counts, measurement, shift, ledger } = facts;
-  const headline = counts.prs ? wording?.headline ?? `Opened ${String(counts.prs)} test PRs for ${facts.target}.` : 'No tests were shipped this night.';
+  const headline = counts.prs ? wording?.headline ?? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.';
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const bugs = facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug');
   return [`# ${headline}`, wording?.opening ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
-    `${String(counts.approvedTests)} tests approved in ${String(counts.approvals)} proposals; ${String(counts.prs)} PRs opened. SonarQube: ${gateCounts.join(', ')}.`,
+    `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,

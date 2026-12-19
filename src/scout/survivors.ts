@@ -28,37 +28,36 @@ export function survivorKey({ file, line, column, endLine, endColumn, mutatorNam
   return `${file}:${String(line)}:${String(column)}:${String(endLine)}:${String(endColumn)}:${mutatorName}:${shortHash(replacement)}`;
 }
 
-export function survivorLabels(survivors: readonly Survivor[], keys: readonly string[] = []) {
+const characters = new Intl.Segmenter();
+
+export function survivorLabels(survivors: readonly Survivor[]) {
   const items = new Map(survivors.map((item) => [survivorKey(item), item]));
-  const parts = (key: string) => {
-    const [file = '?', line = '?', column = '?', endLine, endColumn, mutator, hash] = key.split(':');
+  const base = (key: string) => {
+    const [file = '?', line = '?', column = '?'] = key.split(':');
     const dir = posix.dirname(file);
-    return { file, base: `${dir === '.' ? posix.basename(file) : posix.basename(dir)} line ${line}:${column}`,
-      end: endLine && endColumn ? `${endLine}:${endColumn}` : undefined, mutator: mutator ?? endLine, hash: hash ?? endColumn };
+    return `${dir === '.' ? posix.basename(file) : posix.basename(dir)} ${line}:${column}`;
   };
   const counts = new Map<string, number>();
-  const all = new Set([...items.keys(), ...keys]);
-  for (const key of all) {
-    const { base } = parts(key);
-    counts.set(base, (counts.get(base) ?? 0) + 1);
+  for (const key of items.keys()) {
+    const label = base(key);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-  const descriptions = new Map<string, string>();
-  const duplicates = new Map<string, number>();
-  for (const key of all) {
-    const { base, end, mutator } = parts(key);
-    if ((counts.get(base) ?? 0) < 2) continue;
-    const item = items.get(key);
-    const replacement = item ? oneLine(JSON.stringify(item.replacement)).slice(0, 28) : null;
-    const description = `${base} (${mutator ?? 'mutation'}${replacement ? ` → ${replacement}` : ''}${end ? `, to ${end}` : ''}`;
-    descriptions.set(key, description);
-    duplicates.set(description, (duplicates.get(description) ?? 0) + 1);
+  const labels = new Map<string, string>();
+  const used = new Set<string>();
+  // Order ties by key so the suffix is independent of scan order or which claims ship first.
+  for (const [key, item] of [...items].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const label = base(key);
+    if (counts.get(label) === 1) continue;
+    const changed = Array.from(characters.segment(oneLine(item.replacement) || '(deleted)'), ({ segment }) => segment);
+    // Leave three of the 20 characters for the arrow and its surrounding spaces.
+    const code = changed.length > 17 ? `${changed.slice(0, 16).join('')}…` : changed.join('');
+    const candidate = `${label} → ${code}`;
+    let distinct = candidate;
+    for (let n = 2; used.has(distinct); n++) distinct = `${candidate} #${String(n)}`;
+    used.add(distinct);
+    labels.set(key, distinct);
   }
-  return (key: string) => {
-    const description = descriptions.get(key);
-    const { base, file, hash } = parts(key);
-    if (!description) return base;
-    return `${description}${(duplicates.get(description) ?? 0) > 1 ? `, ${file}${hash ? ` #${hash}` : ''}` : ''})`;
-  };
+  return (key: string) => labels.get(key) ?? base(key);
 }
 
 export function mutationExcerpt(lines: readonly string[], { file, line, column, endLine, endColumn, replacement }:

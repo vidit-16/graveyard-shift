@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { journalRecords } from '../journal.js';
 import { ModelInterruption } from '../tirion.js';
 import { planCalls } from './limits.js';
 import { runNight, type Job, type NightOptions, type NightServices } from './index.js';
@@ -22,7 +23,7 @@ describe('night shift', () => {
     messages = [];
     pauses = [];
     services = { now: () => now, sleep(ms) { pauses.push(ms); now += ms; return Promise.resolve(); }, preflight: vi.fn(() => Promise.resolve()),
-      connected: vi.fn(() => Promise.resolve(true)), progress: () => Promise.resolve(0),
+      checkLogins: vi.fn(() => Promise.resolve()), connected: vi.fn(() => Promise.resolve(true)), progress: () => Promise.resolve(0),
       execute(job) { jobs.push(job); return Promise.resolve(job.phase === 'hunt' ? { started: 0, remaining: 0 } : {}); },
       log(_date, message) { messages.push(message); }, heartbeat: () => Promise.resolve(() => Promise.resolve()) };
   });
@@ -34,6 +35,17 @@ describe('night shift', () => {
     expect(messages).toContain('no survivors left to hunt');
     expect(await runNight(options, services)).toBe('already finished');
     expect(jobs).toHaveLength(5);
+  });
+
+  it('checks logins before recording the start or scanning', async () => {
+    services.checkLogins = vi.fn(() => Promise.reject(new Error('login unavailable')));
+    const connected = vi.fn(() => Promise.resolve(true));
+    services.connected = connected;
+    await expect(runNight(options, services)).rejects.toThrow('login unavailable');
+    expect(services.checkLogins).toHaveBeenCalledExactlyOnceWith({ duration: options.duration }, expect.any(Function));
+    expect(await journalRecords(options.stateDir, 'night:demo')).toEqual([]);
+    expect(jobs).toEqual([]);
+    expect(connected).not.toHaveBeenCalled();
   });
 
   it('ships each round and limits the last round to the remaining survivor budget', async () => {
@@ -67,6 +79,7 @@ describe('night shift', () => {
     await runNight({ ...options, duration: 100_000_000 }, services);
     expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'ship', 'reporter']);
     expect(jobs.at(-1)?.shift.deadline).toBe(start + options.duration);
+    expect(services.checkLogins).toHaveBeenNthCalledWith(2, { deadline: start + options.duration }, expect.any(Function));
   });
 
   it('ships the last planned round after a restart at the deadline', async () => {

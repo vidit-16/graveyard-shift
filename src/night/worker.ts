@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { tirionTimeout } from '../crew.js';
@@ -19,7 +18,7 @@ import { nightStep, type Job, type PhaseResult } from './index.js';
 import { loadNightSettings, type NightSettings } from './settings.js';
 import { pauseHistory, planCalls } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
-import { callTirion, ModelInterruption } from '../tirion.js';
+import { checkModelHealth, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
 
 const checkParent = () => process.kill(Number(process.argv[3]), 0);
@@ -49,17 +48,8 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
       log.write('system', message);
     },
     healthBudgetMs: (tirionTimeout('health') + 15) * 1000,
-    async health(model) {
-      const input = mkdtempSync(join(tmpdir(), 'gs-health-'));
-      try {
-        const result = await callTirion(createRunner(settings.stateDir), settings.hunt.tirionBin, 'health', model, 'low', input,
-          join(settings.stateDir, 'health', randomUUID()), 'Reply with the word ok.');
-        if (result.status !== 'completed' || result.reply.answer?.trim().toLowerCase() !== 'ok') {
-          throw new ModelInterruption('provider', 'Provider health check did not reply with ok.');
-        }
-        return result;
-      } finally { rmSync(input, { recursive: true, force: true }); }
-    },
+    health: (model) => checkModelHealth(createRunner(settings.stateDir), settings.hunt.tirionBin, model,
+      join(settings.stateDir, 'health', randomUUID())),
     async claimGrace() {
       if (job.phase !== 'hunt' || await journal.completedResult('deadline-review') !== undefined) return false;
       await nightStep(journal, 'deadline-review', () => true);

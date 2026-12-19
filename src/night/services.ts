@@ -1,17 +1,21 @@
 import { spawn } from 'node:child_process';
-import { statfsSync } from 'node:fs';
+import { readFileSync, statfsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
 import { waitForLock } from '../scout/lock.js';
-import { createNightLog, nightLogLock, oneLine } from '../scout/log.js';
+import { counted, createNightLog, nightLogLock, oneLine } from '../scout/log.js';
+import { createRunner } from '../scout/runner.js';
+import { checkModelHealth } from '../tirion.js';
 import type { ShipResult } from '../shipper/index.js';
 import { quarterHour, type Job, type NightServices, type PhaseResult } from './index.js';
 import { unattendedEnv, type NightSettings } from './settings.js';
 import { networkInterval, probeNetwork } from './network.js';
 import { pauseHistory } from './limits.js';
+import { checkLogins, claudeCredentialsPath } from './logins.js';
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
@@ -55,9 +59,17 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
   const log = (date: string, message: string) => { createNightLog(cwd, date, name).write('system', message); };
   const task = (phase: string, epoch?: string) => journalRecords(stateDir, `${phase}:${name}`, epoch);
   const connected = (timeoutMs?: number) => probeNetwork(settings.target.repo, timeoutMs);
+  const { writer, reviewer } = settings.plans;
+  const models = [writer.primary, reviewer.primary, writer.fallback, reviewer.fallback, settings.reportModel]
+    .filter((model) => model !== undefined);
+  const runner = createRunner(stateDir);
   return {
     now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log, connected,
     preflight: () => preflight(cwd, settings),
+    checkLogins: (launch, write) => checkLogins(models, claudeCredentialsPath(homedir(), process.env.CLAUDE_CONFIG_DIR), launch, {
+      now: Date.now, readFile: (path) => readFileSync(path, 'utf8'),
+      health: (model) => checkModelHealth(runner, settings.hunt.tirionBin, model),
+    }, write),
     async execute(job) {
       let failure: unknown;
       try { await command(process.execPath, [worker, JSON.stringify(job), String(process.pid)], cwd); }
@@ -102,7 +114,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
             const frozen = phase.some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
             const pause = pauseHistory(phase).at(-1);
             if (!frozen) log(date, pause?.end === null ? `paused since ${clock.format(pause.start)}, next try ${clock.format(pause.until)}`
-              : `still working: ${String(outcomes.length)} survivors judged, ${String(tests)} tests approved, ${String(prs.length)} PRs open`);
+              : `still working: ${counted(outcomes.length, 'survivor')} judged, ${counted(tests, 'test')} approved, ${counted(prs.length, 'PR')} open`);
           } finally { release(); }
         }).catch((error: unknown) => { console.error(`Heartbeat unavailable: ${String(error)}`); });
       }, quarterHour);

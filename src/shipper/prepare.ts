@@ -7,7 +7,7 @@ import { activity, type ScoutJournal } from '../journal.js';
 import { shipmentReferences } from '../ledger.js';
 import type { Runner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
-import { survivorKey } from '../scout/survivors.js';
+import { survivorKey, survivorLabels } from '../scout/survivors.js';
 import type { Target } from '../scout/target.js';
 import type { Proposal } from './combine.js';
 import { fileLabel, prTitle } from './delivery.js';
@@ -53,7 +53,10 @@ export function shipInputs(stateDir: string, target: string, destination: string
   const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({
     file, proposals, title: prTitle(file), repairTitle: `Address quality findings in the tests for ${fileLabel(file)}`,
   }));
-  return { sha, files };
+  const labelFor = survivorLabels(survivors);
+  const keys = new Set(files.flatMap(({ proposals }) => proposals.flatMap(({ claims }) => claims.map(survivorKey))));
+  const labels = Object.fromEntries([...keys].map((key) => [key, labelFor(key)]));
+  return { sha, files, labels };
 }
 
 export async function prepareShipper(projectDir: string, stateDir: string, name: string, target: Target,

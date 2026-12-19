@@ -9,6 +9,7 @@ export type Role = 'system' | CrewRole;
 const twoDigits = (value: number) => String(value).padStart(2, '0');
 
 export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+export const counted = (count: number, singular: string, plural = `${singular}s`) => `${String(count)} ${count === 1 ? singular : plural}`;
 
 export function nightDate(now: number): string {
   // One night's shift can span midnight. Roll over at local noon, not UTC midnight.

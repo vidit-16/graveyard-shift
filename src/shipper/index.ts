@@ -115,7 +115,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           return { ...inputs, date: new Date().toISOString(), author: shipAuthor, destination, configuration, ledgerHash: latestHash };
         });
       }
-      const { sha: base, date, author, ledgerHash, files } = plan;
+      const { sha: base, date, author, ledgerHash, files, labels } = plan;
       const { worktree, packageDir, git } = await prepareShipper(projectDir, stateDir, name, target, base, runner, journal, options.afterStep);
       const remote = github ? github(worktree, runner) : await localRemote(stateDir, name, worktree, runner);
       const results: ShipResult[] = [];
@@ -206,7 +206,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         await step(at('push-log'), () => { log.write('shipper', `${label} -> pushed ${head}`); return null; });
         const opened = await check('pr-opened', async () => {
           if (await remote.branch(head) !== sha) return { pr: null, error: `The remote branch ${head} changed before PR creation.` };
-          const pr = await remote.find(head) ?? await remote.open(head, title, prBody(combined, ledgerHash, settings.mode));
+          const pr = await remote.find(head) ?? await remote.open(head, title, prBody(combined, ledgerHash, settings.mode, labels));
           return { pr, error: null };
         });
         if (!opened) continue;

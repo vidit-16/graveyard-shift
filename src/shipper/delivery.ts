@@ -4,6 +4,7 @@ import { join, posix } from 'node:path';
 import { shortHash } from '../scout/batches.js';
 import type { Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
+import { survivorKey, survivorLabels } from '../scout/survivors.js';
 import type { Combined } from './combine.js';
 import type { Remote } from './remote.js';
 
@@ -49,18 +50,22 @@ export async function publishBranch(remote: Remote, head: string, sha: string, p
   return null;
 }
 
-export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github') {
+export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github', labels?: Record<string, string>) {
   const fenceFor = (text: string, min: number) => {
     let length = min;
     for (const [ticks] of text.matchAll(/`+/g)) length = Math.max(length, ticks.length + 1);
     return '`'.repeat(length);
   };
-  const survivors = combined.claims.map(({ file, line, endLine, originalLine, mutatedLine }) => {
-    const label = line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`;
+  const labelFor = survivorLabels(combined.claims);
+  const survivors = combined.claims.map((claim) => {
+    const { file, originalLine, mutatedLine } = claim;
+    const key = survivorKey(claim);
+    const label = labels?.[key] ?? labelFor(key);
+    const labelFence = fenceFor(label, 1);
     const inline = fenceFor(file, 1);
     const diff = [...originalLine.split('\n').map((text) => `- ${text}`), ...mutatedLine.split('\n').map((text) => `+ ${text}`)].join('\n');
     const fence = fenceFor(diff, 3);
-    return `${inline} ${file} ${inline}, ${label}\n\n${fence}diff\n${diff}\n${fence}\n`;
+    return `${inline} ${file} ${inline}, ${labelFence} ${label} ${labelFence}\n\n${fence}diff\n${diff}\n${fence}\n`;
   });
   const checks = ['The verifier recorded which tests passed before the changes.', 'Only the sibling test file changed.',
     'The test file passed on the original code.', 'All previously passing tests still passed, and the new tests passed too.',

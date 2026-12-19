@@ -8,6 +8,7 @@ import { nightDate } from '../scout/log.js';
 import { trackNetwork } from './network.js';
 import { backoff } from './limits.js';
 import { safeModelError } from '../tirion.js';
+import type { LoginLaunch } from './logins.js';
 
 export const quarterHour = 15 * 60_000;
 export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null };
@@ -18,6 +19,7 @@ export type NightOptions = { stateDir: string; target: string; duration: number;
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
   preflight(): Promise<void>;
+  checkLogins: (launch: LoginLaunch, log: (message: string) => void) => Promise<void>;
   connected(timeoutMs?: number): Promise<boolean>;
   progress(job: Job): Promise<number>;
   execute: (job: Job) => Promise<PhaseResult>;
@@ -132,8 +134,12 @@ export async function runNight(options: NightOptions, services: NightServices): 
     const journal = await openScoutJournal(options.stateDir, `night:${options.target}`, date);
     try {
       if (await journal.completedResult('finished')) return 'already finished';
-      const restarting = await journal.completedResult('start') !== undefined;
-      if (!restarting) await services.preflight();
+      const previous = await journal.completedResult('start') as Shift | undefined;
+      const frozen = previous && (await journalRecords(options.stateDir, `night-phase:${options.target}`, date))
+        .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+      const log = frozen ? (message: string) => { console.warn(message); } : (message: string) => { services.log(date, message); };
+      if (!previous) await services.preflight();
+      await services.checkLogins(previous ? { deadline: previous.deadline } : { duration: options.duration }, log);
       const shift = await nightStep(journal, 'start', () => {
         const start = services.now();
         return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max };
@@ -144,9 +150,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);
       const phase = phaseRunner(journal, services, shift, network);
-      if (restarting) {
-        const frozen = (await journalRecords(options.stateDir, `night-phase:${options.target}`, date))
-          .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+      if (previous) {
         await nightStep(journal, `restart:${randomUUID()}`, () => {
           const message = `night restarted at ${new Date(services.now()).toISOString()}`;
           if (!frozen) services.log(date, message);

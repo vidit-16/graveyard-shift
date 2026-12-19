@@ -222,19 +222,29 @@ describe('Hunt', () => {
     settings.plan.checkWriter = () => call.checkWriter?.() ?? Promise.resolve();
     const outcomes = await runHunt(root, settings, 2, runner, undefined, { admit: (key) => Promise.resolve(key === survivor.key || now < deadline) });
     expect(outcomes).toMatchObject(claim ? [{ key: survivor.key, verdict: 'equivalent' }]
-      : [{ key: survivor.key, verdict: 'approved' }, { key: sibling.key, verdict: 'covered', explanation: 'Covered by the test for add line 10:4.' }]);
+      : [{ key: survivor.key, verdict: 'approved' }, { key: sibling.key, verdict: 'covered', explanation: 'Covered by the test for add 10:4.' }]);
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
     expect(claimGrace).toHaveBeenCalledOnce();
   });
 
-  it('disambiguates mutations first by column and then by description', () => {
+  it('disambiguates mutations at the same position with a code suffix', () => {
     const nearby = { ...mutation, column: 6, endColumn: 7 };
     const overlapping = { ...mutation, replacement: '*' };
     const label = survivorLabels([mutation, nearby, overlapping]);
-    expect(label(survivorKey(nearby))).toBe('add line 10:6');
-    expect(label(survivorKey(mutation))).toContain('add line 10:4 (ArithmeticOperator → "-"');
-    expect(label(survivorKey(overlapping))).toContain('add line 10:4 (ArithmeticOperator → "*"');
+    expect(label(survivorKey(nearby))).toBe('add 10:6');
+    expect(label(survivorKey(mutation))).toBe('add 10:4 → -');
+    expect(label(survivorKey(overlapping))).toBe('add 10:4 → *');
+  });
+
+  it('numbers equal shortened labels in a stable order', () => {
+    const first = { ...mutation, replacement: 'aVeryLongExpressionThatEndsOne' };
+    const second = { ...first, endColumn: first.endColumn + 1, replacement: 'aVeryLongExpressionThatEndsTwo' };
+    const forward = survivorLabels([first, second]);
+    const reverse = survivorLabels([second, first]);
+    const keys = [first, second].map(survivorKey).sort();
+    expect(keys.map(forward)).toEqual(['add 10:4 → aVeryLongExpress…', 'add 10:4 → aVeryLongExpress… #2']);
+    expect(keys.map(reverse)).toEqual(keys.map(forward));
   });
 
   it('logs only the shift milestones in order and keeps full details in JSON', async () => {
@@ -251,19 +261,19 @@ describe('Hunt', () => {
     const files = readdirSync(runs);
     const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n').slice(1);
     expect(lines).toEqual([
-      '02:14:07  scout     add line 10:4 -> handed to verifier',
-      '02:14:07  verifier  add line 10:4 -> baseline captured',
-      '02:14:07  verifier  add line 10:4 -> handed to writer',
-      '02:14:07  scout     add line 10:4 -> handed to writer',
-      '02:14:07  writer    add line 10:4 -> started',
-      '02:14:07  writer    add line 10:4 -> test written',
-      '02:14:07  writer    add line 10:4 -> handed to verifier',
-      '02:14:07  verifier  add line 10:4 -> accepted',
-      '02:14:07  verifier  add line 10:4 -> handed to reviewer',
-      '02:14:07  reviewer  add line 10:4 -> started',
-      '02:14:07  reviewer  add line 10:4 -> approve',
-      '02:14:07  reviewer  add line 10:4 -> handed to reporter',
-      expect.stringMatching(/^02:14:07 {2}system {4}add line 10:4 -> approved: First line\. Extra context.{1,105}…$/),
+      '02:14:07  scout     add 10:4 -> handed to verifier',
+      '02:14:07  verifier  add 10:4 -> baseline captured',
+      '02:14:07  verifier  add 10:4 -> handed to writer',
+      '02:14:07  scout     add 10:4 -> handed to writer',
+      '02:14:07  writer    add 10:4 -> started',
+      '02:14:07  writer    add 10:4 -> test written',
+      '02:14:07  writer    add 10:4 -> handed to verifier',
+      '02:14:07  verifier  add 10:4 -> accepted',
+      '02:14:07  verifier  add 10:4 -> handed to reviewer',
+      '02:14:07  reviewer  add 10:4 -> started',
+      '02:14:07  reviewer  add 10:4 -> approve',
+      '02:14:07  reviewer  add 10:4 -> handed to reporter',
+      expect.stringMatching(/^02:14:07 {2}system {4}add 10:4 -> approved: First line\. Extra context.{1,105}…$/),
       expect.stringContaining('proof ledger: 1 entries;'),
       expect.stringMatching(/system +picked up again, \d+ finished steps kept$/),
     ]);
@@ -281,8 +291,8 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log).toMatch(/reviewer +add line 10:4 -> failed call: Reviewer did not end with valid decision JSON\./);
-    const failure = log.split('\n').find((line) => line.includes('reviewer  add line 10:4 -> infrastructure failure; left unfinished:'));
+    expect(log).toMatch(/reviewer +add 10:4 -> failed call: Reviewer did not end with valid decision JSON\./);
+    const failure = log.split('\n').find((line) => line.includes('reviewer  add 10:4 -> infrastructure failure; left unfinished:'));
     expect(failure).toContain('quota exhausted Try tomorrow.');
     reviewOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
@@ -302,7 +312,7 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const notes = readFileSync(join(runs, file), 'utf8').split('\n').filter((line) => line.includes('night deadline reached'));
-    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add line 10:4 -> left unfinished: night deadline reached`)]);
+    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add 10:4 -> left unfinished: night deadline reached`)]);
     expect(report).toHaveBeenCalledExactlyOnceWith([{ key: survivor.key, error: 'night deadline reached' }]);
     expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, 'deadline', 'night deadline reached', undefined, 'night deadline reached');
   });
@@ -313,8 +323,8 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log.match(/verifier +add line 10:4 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
-    expect(log).toMatch(/system +add line 10:4 -> stubborn\n.*proof ledger:/);
+    expect(log.match(/verifier +add 10:4 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
+    expect(log).toMatch(/system +add 10:4 -> stubborn\n.*proof ledger:/);
   });
 
   it('does not append again if interrupted after the ledger write but before publishing the outcome', async () => {
@@ -703,7 +713,7 @@ describe('Hunt', () => {
     const log = readFileSync(join(root, 'runs', nights[0] ?? ''), 'utf8');
     expect(log).toMatch(/UTC[+-]\d\d:\d\d/);
     expect(log).toMatch(/system +picked up again, \d+ finished steps kept/);
-    expect(log).toMatch(/writer +add line 10:4/);
+    expect(log).toMatch(/writer +add 10:4/);
     expect(log).not.toContain(shortHash(survivor.replacement));
   });
 

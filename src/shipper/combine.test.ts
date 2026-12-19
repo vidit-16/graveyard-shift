@@ -53,10 +53,12 @@ it('renders mutation diffs without JSON quoting and uses a fence longer than the
     accepted: [], patch: '', baseline: [], evidence: '', dropped: [{ key: 'patch', reason: 'Failed\nwith detail' }] };
   const text = prBody(result, 'ledger-id', 'github');
   expect(text).toMatch(/^This PR adds regression tests for the mutations below and changes only tests\./);
-  expect(text).toContain('` src/add/index.ts `, line 1\n\n``````diff\n-   "original"\n- `````\n+   "mutated"\n``````');
+  expect(text).toContain('` src/add/index.ts `, ` add 1:1 `\n\n``````diff\n-   "original"\n- `````\n+   "mutated"\n``````');
   expect(text).toContain('The test file passed 20 times in a row.');
   expect(text).toContain('Proof ledger hash: ledger-id.');
   expect(text).toContain('- patch: Failed with detail');
+  expect(prBody(result, 'ledger-id', 'github', { [survivorKey(mutant(1))]: 'add 1:1 → -' }))
+    .toContain('` src/add/index.ts `, ` add 1:1 → - `');
 });
 
 it('rebuilds the same test-only commit even when the ordinary index holds unrelated edits', async () => {

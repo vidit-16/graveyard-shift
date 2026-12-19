@@ -34,7 +34,7 @@ describe('morning report', () => {
     });
     const runner: CaptureRunner = { run, capture };
     const jobs: string[] = [];
-    const services: NightServices = { now: () => now, sleep: (ms) => { now += ms; return Promise.resolve(); }, preflight: () => Promise.resolve(),
+    const services: NightServices = { now: () => now, sleep: (ms) => { now += ms; return Promise.resolve(); }, preflight: () => Promise.resolve(), checkLogins: () => Promise.resolve(),
       connected: () => Promise.resolve(true), progress: () => Promise.resolve(0), log: () => {}, heartbeat: () => Promise.resolve(() => Promise.resolve()),
       async execute(job) {
         jobs.push(job.phase);
@@ -117,8 +117,8 @@ describe('morning report', () => {
     const facts = {
       target: 'demo', counts: { started: 1, finished: 1, unfinished: 0, judged: 2, prs: 2 },
       shipping: ['set', 'add'].map((name) => ({ file: `src/${name}/index.ts`, pr: { url: `file:///example/${name}` }, survivors: [name], dropped: [] })),
-      holes: ['set', 'add'].map((name) => ({ key: name, label: `${name} line 55:34`, original: 'a + b', mutation: 'a - b' })),
-      outcomes: [{ verdict: 'covered', label: 'set line 55:34', rejections: [raw] }],
+      holes: ['set', 'add'].map((name) => ({ key: name, label: `${name} 55:34`, original: 'a + b', mutation: 'a - b' })),
+      outcomes: [{ verdict: 'covered', label: 'set 55:34', rejections: [raw] }],
       shift: { start: 0 }, finished: 0, ledger: { count: 0 }, measurement: { files: [] },
       failedShipments: [], outstanding: [], pauses: [], waits: [], leftUnfinished: [], incidents: [], models: [],
     } as unknown as Facts;
@@ -135,8 +135,10 @@ describe('morning report', () => {
     expect(validatedWording(JSON.stringify({ headline: 'Arithmetic tests landed.', holes: [sentence.replace('set', 'reset'), sentence] }), facts))
       .toEqual({ opening: null, headline: 'Arithmetic tests landed.', holes: [null, null] });
     const markdown = renderReport(facts, validated);
+    expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }, null))
+      .toContain('1 test approved in 1 proposal; 1 PR opened.');
     expect(markdown).toContain(`${sentence} file:///example/set`);
-    expect(markdown).toContain('The tests now catch a change from a + b to a - b at add line 55:34.');
+    expect(markdown).toContain('The tests now catch a change from a + b to a - b at add 55:34.');
     expect(markdown).toContain('The new test passed but did not catch the change.');
     expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');
     expect(facts.outcomes[0]?.rejections).toEqual([raw]);

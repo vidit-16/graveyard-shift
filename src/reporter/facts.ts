@@ -114,7 +114,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       const outcome = result as Outcome;
       return [outcome.key, outcome];
     }));
-  const labelFor = survivorLabels(survivors, [...verdicts.values()].flatMap(({ key, coveredBy }) => coveredBy ? [key, coveredBy] : [key]));
+  const labelFor = survivorLabels(survivors);
   const outcomes = [...verdicts.values()].map((outcome) => describeOutcome(outcome, labelFor));
   const completedCalls = childSteps.filter(({ stepId }) => stepId.startsWith('call:'));
   const completedIds = new Set(completedCalls.map(({ stepId }) => stepId.slice('call:'.length)));
