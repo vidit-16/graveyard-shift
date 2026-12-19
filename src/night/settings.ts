@@ -1,5 +1,6 @@
 import { ConfigError, parseEffort, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
+import { repoFromTarget } from '../shipper/remote.js';
 import { parseShipSettings } from '../shipper/settings.js';
 import { parseModel, type PlanModels } from './limits.js';
 
@@ -27,6 +28,9 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   const hunt = parseHuntSettings(env, cwd);
   const target = loadTarget(cwd, hunt.target);
   const ship = parseShipSettings(env, cwd, target);
+  if (ship.mode === 'github' && repoFromTarget(target.repo)?.toLowerCase() !== ship.repo.toLowerCase()) {
+    throw new ConfigError('GS_SHIP_REPO must match the GitHub repository in the target file.');
+  }
   const sonarProject = env.GS_SONAR_PROJECT?.trim() || target.sonarProject?.trim();
   if (hunt.writer.model.toLowerCase() === hunt.reviewer.model.toLowerCase()) throw new ConfigError('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
   const writer = parseModel(env.GS_WRITER_FALLBACK, 'GS_WRITER_FALLBACK');

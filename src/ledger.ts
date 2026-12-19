@@ -126,9 +126,9 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
 }
 
 /** Read shipped survivors from sealed receipts, including receipts predating batch numbers. */
-export function shippedSurvivors(stateDir: string, target: string, destination: string): Set<string> {
-  const survivors = new Set<string>();
-  if (!existsSync(ledgerPath(stateDir))) return survivors;
+export function shipmentReferences(stateDir: string, target: string, destination: string): { url: string; survivors: string[] }[] {
+  const shipments: { url: string; survivors: string[] }[] = [];
+  if (!existsSync(ledgerPath(stateDir))) return shipments;
   const ledger = openProofLedger(stateDir);
   try {
     for (const { decision } of requireIntact(ledger).entries) {
@@ -136,14 +136,20 @@ export function shippedSurvivors(stateDir: string, target: string, destination: 
       const receipt = decision.metadata?.evidenceProofReceipt as JsonObject | undefined;
       const metadata = receipt?.metadata as JsonObject | undefined;
       if (metadata?.target !== target || !Array.isArray(metadata.survivors)) continue;
-      const url = typeof metadata.url === 'string' ? metadata.url.toLowerCase() : '';
+      const href = typeof metadata.url === 'string' ? metadata.url : '';
+      const url = href.toLowerCase();
       const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url)?.[1];
       const recorded = metadata.destination ?? (repo ? `github:${repo}` : url.startsWith('file:') ? 'local' : null);
       if (recorded !== destination) continue;
-      for (const key of metadata.survivors) if (typeof key === 'string') survivors.add(key);
+      const survivors = metadata.survivors.filter((key): key is string => typeof key === 'string');
+      shipments.push({ url: href, survivors });
     }
-    return survivors;
+    return shipments;
   } finally { ledger.close?.(); }
+}
+
+export function shippedSurvivors(stateDir: string, target: string, destination: string): Set<string> {
+  return new Set(shipmentReferences(stateDir, target, destination).flatMap(({ survivors }) => survivors));
 }
 
 /** Shipper holds the same state-owner lock as Hunt. One receipt records the final state of the PR. */

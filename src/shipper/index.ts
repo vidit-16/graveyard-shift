@@ -26,7 +26,8 @@ export type Gate = 'not-run' | 'passed' | 'failed' | 'no-verdict';
 export type ShipResult = { file: string; head: string; sha: string | null; pr: PullRequest | null; gate: Gate;
   survivors: string[]; dropped: { key: string; reason: string }[]; error?: string };
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
-  clock?: GateClock; agentSettings?: () => HuntSettings; night?: string };
+  clock?: GateClock; agentSettings?: () => HuntSettings; night?: string;
+  prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> } };
 
 export class ShipTempFailure extends Error {
   readonly exitCode = 75;
@@ -87,7 +88,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
       if (plan && (plan.destination !== destination || plan.configuration !== configuration)) {
         throw new Error('Resume this shipping batch with its original target, destination and SonarCloud project.');
       }
-      const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted);
+      const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted, options.prior);
       if (!inputs.files.length) { rmSync(pointer, { force: true }); return []; }
       const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
       const events = createLog(projectDir, 'ship');

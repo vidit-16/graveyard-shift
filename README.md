@@ -4,6 +4,26 @@ Your tests pass. Would they catch a bug? Graveyard Shift finds out overnight.
 
 `npm run scout` writes `survivors.json` in the Scout state directory (`.graveyard` by default). The summary contains a `survivors` array and a `failedBatches` array, whose entries record the batch `id`, `files`, and `error`. A failed batch doesn't stop the scan. Running Scout again retries each failed batch once and replays completed batches.
 
+## Run a night shift
+
+Set the Hunt model settings below in the process environment and run `npm run night` (`npm.cmd run night` on Windows). Night reads the process environment, not a settings file. Use `npm run night -- --for 20m` for a shorter shift. The runner checks its executables and at least 2 GiB of free disk space before starting. `GS_SHIP=local` (the default) writes local PR records; configure GitHub mode below to open real PRs. Night does not merge them.
+
+| Setting | Purpose |
+| --- | --- |
+| `GS_NIGHT_HOURS` | Shift duration, default 6.5 hours. `--for <minutes>m` overrides it on the first start. |
+| `GS_ROUND` | Survivors to start per round, default 8. Ship runs after each round, not just in the morning. |
+| `GS_MAX_SURVIVORS` | Optional upper limit on new survivors started in the shift. |
+| `GS_WRITER_FALLBACK`, `GS_REVIEWER_FALLBACK` | Optional `profile/model` alternatives during a provider usage limit. Night will not use the same model to write and review a proposal. |
+| `GS_REPORT_MODEL` | Optional `profile/model` for the morning report’s wording. The numbers always come from code; without valid wording, Night uses a template. |
+| `GS_REPORT_EFFORT` | Reporter reasoning effort, default `high`. |
+| `GS_SONAR_PROJECT` | Optional public SonarQube project key for Analyst. Required for GitHub gate polling unless `sonarProject` is in the target JSON. |
+
+Restart with the same target, state directory, and delivery settings. Night keeps its journaled deadline and round sizes, refuses simultaneous starts, and does not repeat a completed shift for the same local night (noon to noon). Keep separate state directories for targets that run concurrently. Temporary phase failures back off from 10 seconds to 5 minutes; five failures without new journaled progress are recorded and the next phase can proceed. No new survivor starts after the deadline, but work already started and shipping can run past it. Provider-limit pauses count toward that deadline.
+
+Analyst writes `analysis.json` in the state directory. It ranks by `2 × commits touching the file in the past year + complexity + 0.5 × uncovered lines + 8 × open bugs + 6 × open hotspots`, then adds 5 for equality, conditional or logical mutations, 0 for strings, and 2 for other mutations. It adds 5 for Stryker `NoCoverage` when using SonarQube metrics. Missing SonarQube coverage is not treated as measured coverage; if SonarQube is unavailable entirely, only churn and mutation kind contribute. Hunt still rotates among files and leaves survivors with more technical failures for last. The runner waits for Scout’s completed batches before Hunt starts.
+
+Read `runs/night-YYYY-MM-DD.log` during the shift. The morning JSON and Markdown are `runs/report-YYYY-MM-DD.json` and `.md`; a non-default target adds its name to the filename. The report only gives an after score if it can rerun a comparable set of mutants with all shipped tests applied together. Prior open and merged PRs are excluded; if GitHub cannot confirm a previous PR’s status, its survivors are conservatively left alone and the report says why. The last proof receipt seals both reports and the night log; use `npm run verify-ledger` in the same state directory configuration to verify the chain.
+
 ## Hunt
 
 `npm run hunt -- --limit 4` picks up to four unfinished Scout survivors (the default limit is three). On Windows use `npm.cmd` in place of `npm`. Configure Hunt in the environment or in `.env`:
@@ -40,9 +60,9 @@ Each verdict also gets an Omega proof receipt in `<GS_STATE_DIR>/proof-ledger.sq
 | Setting | Purpose |
 | --- | --- |
 | `GS_SHIP` | `local` (default) or `github`. |
-| `GS_SHIP_REPO` | GitHub fork as `owner/name`; must match the HTTPS repository in the target file. Ship checks that it is a fork and that the token belongs to its owner. |
+| `GS_SHIP_REPO` | GitHub fork as `owner/name`; may default to `shipRepo` in the target JSON and must match the target’s HTTPS repository. Ship checks that it is a fork and that the token belongs to its owner. |
 | `GS_GITHUB_TOKEN` | Required in GitHub mode. Needs repository access to push contents and read/write PRs and labels. Ship creates the gate labels if they are missing. Ship checks the remote before writing and never force-pushes. |
-| `GS_SONAR_PROJECT` | Required SonarCloud project key in GitHub mode. |
+| `GS_SONAR_PROJECT` | Required SonarCloud project key in GitHub mode; may default to `sonarProject` in the target JSON. Environment settings take precedence over target defaults. |
 | `GS_SONAR_TOKEN` | Optional SonarCloud token for reading issues during a repair. Public gate polling never needs it. |
 
 Ship uses a dedicated checkout in `<GS_STATE_DIR>/work/<target>/shipper` at the scanned commit. It inserts complete blocks in a fixed order, deduplicates identical insertions, and combines names added to the same import. It checks earlier passing tests and all claimed mutations, and explains dropped patches (including duplicate test titles). The first batch uses `graveyard-shift/<night>/<function>` for `src/<function>/index.ts`; later batches append `-2`, `-3`, and so on. Other layouts use a file-derived identifier. The reproducible commits are authored by `Graveyard Shift` and touch only the sibling test file. A conflicting branch stops that file, not the whole batch. Tool failures in combine or verification and temporary delivery outages leave the affected step unfinished while Ship continues with other files, up to three consecutive failures. Exit code 75 means rerun Ship to retry the unfinished batch. Remote authentication and permission refusals stop Ship immediately; fix access before resuming.

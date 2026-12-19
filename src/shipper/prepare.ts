@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { loadCandidates } from '../hunt/index.js';
 import { huntIdentity, type Outcome } from '../hunt/results.js';
 import { activity, type ScoutJournal } from '../journal.js';
-import { shippedSurvivors } from '../ledger.js';
+import { shipmentReferences } from '../ledger.js';
 import type { Runner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
 import { survivorKey } from '../scout/survivors.js';
@@ -14,7 +14,7 @@ import { fileLabel, prTitle } from './delivery.js';
 
 export const approvalId = (sha: string, identity: string) => `${sha}:${identity}`;
 
-export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>) {
+export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>, prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> }) {
   const { sha, survivors } = loadCandidates(stateDir, target);
   if (!sha || !commitPattern.test(sha)) throw new Error('Run Scout with commit metadata before shipping.');
   const file = join(stateDir, 'outcomes.jsonl');
@@ -23,7 +23,9 @@ export function shipInputs(stateDir: string, target: string, destination: string
   const candidates = new Map(survivors.map((item) => [survivorKey(item), item]));
   // Outcomes are atomically appended in publication order. Select before opening any patch artifact.
   const approved = new Map(outcomes.filter(({ verdict }) => verdict === 'approved').map((outcome) => [outcome.key, outcome]));
-  const shipped = shippedSurvivors(stateDir, target, destination);
+  const shipped = new Set(shipmentReferences(stateDir, target, destination)
+    .filter(({ url }) => !prior?.closed.has(url)).flatMap(({ survivors: keys }) => keys));
+  if (prior) for (const key of prior.excluded) shipped.add(key);
   const groups = new Map<string, Proposal[]>();
   for (const outcome of approved.values()) {
     const identity = huntIdentity(outcome.key, outcome.promptHash);

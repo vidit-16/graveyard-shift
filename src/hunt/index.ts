@@ -84,7 +84,7 @@ export class HuntTempFailure extends Error {
 }
 
 export type Unfinished = { key: string; error?: string };
-export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string };
+export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; excluded?: ReadonlySet<string> };
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
   runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
@@ -147,7 +147,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         }
         let remaining = limit;
         const scores = analysisScores(stateDir, name, sha);
-        const candidates = orderCandidates(summary.survivors.map((item) => {
+        const candidates = orderCandidates(summary.survivors.filter((item) => !options.excluded?.has(survivorKey(item))).map((item) => {
           const key = survivorKey(item);
           const identity = priorCoverage.get(key) ?? huntIdentity(key, promptHash);
           const previous = history.get(identity);

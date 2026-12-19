@@ -11,6 +11,7 @@ import { createRunner } from '../scout/runner.js';
 import { runScout } from '../scout/index.js';
 import { waitForLock } from '../scout/lock.js';
 import { runShip } from '../shipper/index.js';
+import { priorCoverage } from './coverage.js';
 import { nightStep, type Job, type PhaseResult } from './index.js';
 import { parseNightSettings, type NightSettings } from './settings.js';
 import { planCalls, type ModelCall } from './limits.js';
@@ -35,10 +36,11 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const prefix = `${job.id}:admitted:`;
   const admitted = new Set((await journal.completedSteps()).filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)));
   const used = new Set((await journal.completedSteps()).filter((id) => id.includes(':admitted:')).map((id) => id.split(':admitted:')[1]));
+  const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
   let remaining = 0;
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => {
     remaining = items.filter(({ key }) => !used.has(key)).length;
-  }, { night: job.shift.date, async admit(key) {
+  }, { night: job.shift.date, excluded: prior.excluded, async admit(key) {
     if (admitted.has(key)) return true;
     if (used.has(key) || admitted.size >= job.limit || Date.now() >= job.shift.deadline) return false;
     await nightStep(journal, `${prefix}${key}`, () => true);
@@ -58,7 +60,11 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
       return sha ? { sha } : {};
     }
     case 'hunt': return await journal.completedResult('scout') === undefined ? { started: 0, remaining: 0 } : huntRound(cwd, settings, journal, job);
-    case 'ship': await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt }); return {};
+    case 'ship': {
+      const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
+      await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior });
+      return {};
+    }
     case 'reporter': await runReporter(cwd, settings, journal, job.shift); return {};
     case 'analyst': {
       const scout = await journal.completedResult('scout') as PhaseResult | undefined;

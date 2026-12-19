@@ -1,6 +1,7 @@
 import type { OmegaDurableTaskJournalRecord as Row } from '@future-agi/omega-core';
 import type { Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
+import type { PriorCoverage } from '../night/coverage.js';
 import type { Shift } from '../night/index.js';
 import type { ModelCall } from '../night/limits.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
@@ -89,7 +90,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       if (stepId.includes(':network:')) return [stepId.endsWith(':back') ? 'Network restored.' : 'Network unavailable; shift waited.'];
       return [];
     }),
-    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:')).flatMap(({ result }) => typeof result === 'string' ? [result] : []),
+    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:') || stepId === 'prior-coverage-warning').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
     ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
     ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status }) => status === 'failed').map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
   ];
@@ -101,8 +102,14 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     label: `${fileLabel(item.file)} line ${String(item.line)}`, original: item.originalLine, mutation: item.mutatedLine }));
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
+  const keys = new Set(survivors.map(survivorKey));
+  const prior = find(childSteps, 'prior-coverage') as PriorCoverage | undefined;
+  const priorKeys = new Set([...(prior?.open ?? []), ...(prior?.merged ?? [])].filter((key) => keys.has(key)));
+  const seen = new Set(successful(hunt).filter(({ epochId, stepId }) => epochId === sha && stepId.startsWith('src/'))
+    .map(({ result }) => (result as Outcome).key));
+  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
-  return { target, shift, sha, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes,
+  return { target, shift, sha, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
     counts: { judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
-      unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
+      coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

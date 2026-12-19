@@ -59,6 +59,7 @@ function unclosed(facts: Facts) {
   });
   const shipped = new Set(facts.shipping.flatMap(({ survivors }) => survivors));
   return list([...summaries,
+    ...(facts.outstanding.length ? [`${String(facts.outstanding.length)} survivors were not judged; review the unfinished candidates and recorded phase failures in the JSON report.`] : []),
     ...facts.outcomes.filter(({ key, verdict }) => (verdict === 'approved' || verdict === 'covered') && !shipped.has(key))
       .map(({ label }) => `${label}: approved coverage was not confirmed in a shipment.`),
     ...[...facts.shipping, ...facts.failedShipments].flatMap(({ dropped }) => dropped.map(({ key, reason }) => `${key}: ${reason}`)),
@@ -74,6 +75,7 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${String(counts.approvedTests)} tests approved in ${String(counts.approvals)} proposals; ${String(counts.prs)} PRs opened. SonarQube: ${gateCounts.join(', ')}.`,
+    `${String(counts.coveredByPriorPR)} survivors already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     '## Holes closed', holes(facts, wording), '## Possible bugs found',
     bugs.length ? bugs.map(({ label, reason }) => `### ${label}\n\n${quote(reason)}`).join('\n\n') : 'None reported.',
