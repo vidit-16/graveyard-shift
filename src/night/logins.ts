@@ -50,7 +50,7 @@ export async function checkLogins(models: readonly ModelSettings[], credentialsP
     const current = now();
     const deadline = resuming ? launch.deadline : current + launch.duration;
     if (expiry === undefined || (expiry > current && expiry >= deadline + grace)) return;
-    const timing = `The Claude login ends at ${clock.format(expiry)}, but this run ends at about ${clock.format(deadline)}.`;
+    const timing = `The Claude login ends at ${clock.format(expiry)}. This run ends at about ${clock.format(deadline)} and needs 45 spare minutes for shipping and the report.`;
     if (resuming) log(`Warning: ${timing} Continuing this shift; run claude auth login before your next run.`);
     else throw new Error(`${timing} Run claude auth login, then start again.`);
   };

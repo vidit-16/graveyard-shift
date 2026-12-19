@@ -14,12 +14,13 @@ import { runScout } from '../scout/index.js';
 import { waitForLock } from '../scout/lock.js';
 import { runShip } from '../shipper/index.js';
 import { priorCoverage } from './coverage.js';
-import { nightStep, type Job, type PhaseResult } from './index.js';
+import { claimDeadlineReview, nightStep, type Job, type PhaseResult } from './index.js';
 import { loadNightSettings, type NightSettings } from './settings.js';
 import { pauseHistory, planCalls } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
 import { checkModelHealth, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
+import { accountTracker, modelAttention, remoteAttention, remoteAttentionMarker, type AccountSignal, type RemoteAccount } from './attention.js';
 
 const checkParent = () => process.kill(Number(process.argv[3]), 0);
 
@@ -39,6 +40,11 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
   const history = pauseHistory(records);
   let sequence = history.length;
   const log = createNightLog(cwd, job.shift.date, settings.name);
+  const tracker = accountTracker(records);
+  const observe = (signal: AccountSignal | undefined) => {
+    const issue = signal && tracker.observe(signal);
+    if (issue) log.write('system', `needs you: ${issue.action}`);
+  };
   const network = await trackNetwork(journal, { now: Date.now, sleep, connected: (timeoutMs) => probeNetwork(settings.target.repo, timeoutMs),
     log: (_date, message) => { log.write('system', message); } }, job.shift);
   const plan = planCalls(settings.plans, history.at(-1), {
@@ -50,36 +56,40 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
     healthBudgetMs: (tirionTimeout('health') + 15) * 1000,
     health: (model) => checkModelHealth(createRunner(settings.stateDir), settings.hunt.tirionBin, model,
       join(settings.stateDir, 'health', randomUUID())),
-    async claimGrace() {
-      if (job.phase !== 'hunt' || await journal.completedResult('deadline-review') !== undefined) return false;
-      await nightStep(journal, 'deadline-review', () => true);
-      return true;
-    },
+    claimGrace: () => job.phase === 'hunt' ? claimDeadlineReview(journal) : Promise.resolve(false),
     raw(error) { appendFileSync(join(settings.stateDir, 'provider-errors.jsonl'), `${JSON.stringify(error)}\n`, { mode: 0o600 }); },
     async record(id, call) {
       await nightStep(journal, id, () => call);
-      if (id.startsWith('call:')) recordModelCall(settings.stateDir, settings.name, job.shift.date, id, call);
+      if (id.startsWith('call:')) {
+        observe(modelAttention(call));
+        recordModelCall(settings.stateDir, settings.name, job.shift.date, id, call);
+      }
     },
   });
   settings.hunt.plan = plan.call;
-  return { ...plan, history };
+  const onAccess = async (service: RemoteAccount, operation: string, reason?: string) => {
+    const signal = remoteAttention(service, operation, Date.now(), reason);
+    if (!signal || (!signal.fix && operation !== 'access' && !tracker.issues.some(({ account, end }) => account === signal.account && end === null))) return;
+    await nightStep(journal, `${remoteAttentionMarker}${randomUUID()}`, () => signal);
+    observe(signal);
+  };
+  return { ...plan, history, onAccess };
 }
 
 async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job, sha: string) {
   const plan = await configurePlan(cwd, settings, journal, job);
   const queue = await roundQueue(journal, job, Date.now, plan);
-  try { await plan.wait(); }
-  catch (error) {
-    if (error instanceof ModelInterruption && error.kind === 'deadline') return { started: queue.started() };
-    throw error;
-  }
+  // Replay Hunt before waiting: its journal identifies the pending review, if any.
   const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
     { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority, onResult: queue.onResult });
-  try { await plan.wait(); }
-  catch (error) { if (!(error instanceof ModelInterruption && error.kind === 'deadline')) throw error; }
-  return { started: queue.started(), remaining: unfinished.filter(({ key }) => queue.eligible(key)).length };
+  const remaining = unfinished.filter(({ key }) => queue.eligible(key)).length;
+  if (!remaining || Date.now() >= job.shift.deadline) {
+    try { await plan.wait(); }
+    catch (error) { if (!(error instanceof ModelInterruption && error.kind === 'deadline')) throw error; }
+  }
+  return { started: queue.started(), remaining };
 }
 
 async function execute(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job): Promise<PhaseResult> {
@@ -94,13 +104,13 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
       return scout?.sha ? huntRound(cwd, settings, journal, job, scout.sha) : { note: 'No completed Scout scan to hunt.' };
     }
     case 'ship': {
-      await configurePlan(cwd, settings, journal, job);
+      const { onAccess } = await configurePlan(cwd, settings, journal, job);
       const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
       const deferred = new Set<string>();
       for (;;) {
         const before = deferred.size;
         await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior,
-          skipBatches: deferred, onDeferred: (epoch) => { deferred.add(epoch); } });
+          onAccess, skipBatches: deferred, onDeferred: (epoch) => { deferred.add(epoch); } });
         if (deferred.size === before) break;
       }
       return {};

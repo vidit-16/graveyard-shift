@@ -1,6 +1,7 @@
 import type { OmegaDurableTaskJournalRecord as Row } from '@future-agi/omega-core';
 import type { Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
+import { accountTracker, remoteAttention, type AccountSignal, type RemoteAccount } from '../night/attention.js';
 import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
 import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
@@ -96,6 +97,27 @@ function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
     ]) };
 }
 
+function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
+  const failed = inShift(ship, shift).flatMap(({ status, updatedAt, error, stepId }) => {
+    if (status !== 'failed' || !error) return [];
+    const service: RemoteAccount = stepId.startsWith('gate-issues:') && error.includes('SonarQube returned') ? 'SonarQube' : 'GitHub';
+    const signal = remoteAttention(service, stepId, Date.parse(updatedAt), error);
+    return signal ? [signal] : [];
+  });
+  const restored = inShift(successful(ship), shift).flatMap(({ stepId, updatedAt }) =>
+    failed.filter(({ scope }) => scope === stepId).flatMap(({ account }) => {
+      const signal = remoteAttention(account === 'SonarQube' ? 'SonarQube' : 'GitHub', stepId, Date.parse(updatedAt));
+      return signal ? [signal] : [];
+    }));
+  const startup = successful(night).flatMap(({ stepId, result, updatedAt }) => {
+    if (!stepId.startsWith('ship:') || !stepId.endsWith(':failure')) return [];
+    const { reason } = result as { reason: string };
+    const signal = /^(?:GitHub |GS_GITHUB_TOKEN )/.test(reason) && remoteAttention('GitHub', 'access', Date.parse(updatedAt), reason);
+    return signal ? [signal] : [];
+  });
+  return [...failed, ...restored, ...startup];
+}
+
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
 export type Facts = Omit<Evidence, 'calls'> & { calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null } };
 
@@ -159,6 +181,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait' || stepId.startsWith('repair-deferred:')).flatMap(({ result }) => typeof result === 'string' ? [result] : []),
     ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status, error }) => status === 'failed' && !error?.startsWith('Model call deferred:')).map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
   ];
+  const attention = accountTracker(childSteps, shipAccess(night, ship, shift)).issues;
+  const accountIssues = attention.map((issue) => ({ ...issue, reviews: issue.end === null
+    ? issue.reviews.filter(({ key }) => !judged.has(key)) : issue.reviews }));
   const shipping = shipments(ship, shift);
   const closed = new Set(shipping.flatMap(({ survivors: keys }) => keys));
   const holes = survivors.filter((item) => closed.has(survivorKey(item))).map((item) => ({ key: survivorKey(item),
@@ -173,7 +198,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
-    pauses: pauseGroups, waits, leftUnfinished,
+    pauses: pauseGroups, waits, leftUnfinished, accountIssues,
     counts: { started: admitted.size, finished: admitted.size - leftUnfinished.length, unfinished: leftUnfinished.length,
       judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
       coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };

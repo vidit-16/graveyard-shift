@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
 import type { Effort, ModelSettings } from './config.js';
 import { TIRION_TIMEOUT_SECONDS, tirionTimeout, type PlanRole, type TirionRole } from './crew.js';
+import type { ReviewWork } from './night/attention.js';
 import { oneLine } from './scout/log.js';
 import type { CaptureRunner } from './scout/runner.js';
 
@@ -56,7 +57,7 @@ export function safeModelError(message: string): string {
 
 export type PlanCall = {
   (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
-    forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number }): Promise<TirionRun>;
+    forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number; review?: ReviewWork }): Promise<TirionRun>;
   activeTime?: () => number;
   checkWriter?: () => Promise<void>;
 };

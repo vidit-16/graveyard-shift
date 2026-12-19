@@ -84,6 +84,15 @@ function holes(facts: Facts, wording: Wording | null) {
 
 function attention(facts: Facts) {
   return list([
+    ...facts.accountIssues.filter(({ end }) => end === null).map(({ title, action, state, start, reviews, writer, service }) => {
+      const held = (['test', 'claim'] as const).flatMap((kind) => {
+        const count = reviews.filter((review) => review.kind === kind).length;
+        return count ? [`${counted(count, kind === 'test' ? 'tested survivor' : 'checked claim')} ${count === 1 ? 'is' : 'are'} waiting for review`] : [];
+      });
+      if (writer) held.push('test writing was blocked');
+      if (!held.length) held.push(service === 'Claude' ? 'model work was blocked' : 'shipping was blocked');
+      return `${title}: ${action}. ${state} since ${clock.format(start)}; ${held.join('; ')}.`;
+    }),
     ...facts.shipping.filter(({ gate, error, pending }) => pending || gate === 'failed' || gate === 'no-verdict' || error).map(({ pr, gate, error }) =>
       `${pr.url}: check the analysis for the shipped commit (SonarQube ${gate})${error ? `; ${error}` : ''}.`),
     ...facts.failedShipments.map(({ file, error, dropped }) => `${file}: ${error ?? dropped.map(({ reason }) => reason).join('; ')}`),
@@ -121,10 +130,12 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
-    '## Holes closed', holes(facts, wording), '## Possible bugs found',
+    '## Needs you', attention(facts), '## Holes closed', holes(facts, wording), '## Possible bugs found',
     bugs.length ? bugs.map(({ label, reason }) => `### ${label}\n\n${quote(reason)}`).join('\n\n') : 'None reported.',
-    '## Needs you', attention(facts), '## Couldn’t close', unclosed(facts), '## What went wrong',
-    list([...facts.pauses.map(pauseSummary),
+    '## Couldn’t close', unclosed(facts), '## What went wrong',
+    list([...facts.accountIssues.flatMap(({ service, state, start, end }) => end === null ? []
+      : [`${service} ${state === 'Signed out' ? 'was signed out' : `reported ${state.toLowerCase()}`} from ${clock.format(start)} to ${clock.format(end)}.`]),
+    ...facts.pauses.map(pauseSummary),
     ...facts.waits.map(({ start, end, lengthMs, reason }) =>
       `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}`),
     ...facts.leftUnfinished.map(({ key, reason }) => `${key}: unfinished: ${reason}`),

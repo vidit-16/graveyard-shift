@@ -36,6 +36,12 @@ export async function nightStep<T extends JsonValue>(journal: ScoutJournal, id: 
   return step.result as T;
 }
 
+export async function claimDeadlineReview(journal: ScoutJournal): Promise<boolean> {
+  if (await journal.completedResult('deadline-review') !== undefined) return false;
+  await nightStep(journal, 'deadline-review', () => true);
+  return true;
+}
+
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift, network: Awaited<ReturnType<typeof trackNetwork>>) {

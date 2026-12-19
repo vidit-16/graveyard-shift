@@ -2,7 +2,6 @@ import type { ModelSettings } from '../config.js';
 import type { PlanRole } from '../crew.js';
 import type { HuntOptions } from '../hunt/index.js';
 import type { ScoutJournal } from '../journal.js';
-import { ModelInterruption } from '../tirion.js';
 import { nightStep, type Job } from './index.js';
 import type { Pause } from './limits.js';
 
@@ -12,7 +11,7 @@ export const admissionMarker = ':admitted:';
 export const resultMarker = ':survivor-result:';
 
 export async function roundQueue(journal: ScoutJournal, job: Job, now: () => number, plan: {
-  history: Pause[]; pause: (role: PlanRole, reason: string, trigger: string, selected?: ModelSettings) => Promise<void>; wait: () => Promise<void>;
+  history: Pause[]; pause: (role: PlanRole, reason: string, trigger: string, selected?: ModelSettings) => Promise<void>;
 }) {
   const steps = await journal.completedSteps();
   const used = new Map<string, number>();
@@ -36,7 +35,9 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
     events.push({ id, event });
   }
   events.sort((a, b) => a.event.index - b.event.index);
-  let started = [...admitted].filter((key) => !carried.has(key)).length;
+  let retried = [...admitted].filter((key) => carried.has(key)).length;
+  let started = admitted.size - retried;
+  const finished = new Set(events.filter(({ event }) => event.kind === 'finished').map(({ event }) => event.key));
   const escalated = new Set(plan.history.flatMap(({ trigger }) => trigger ? [trigger] : []));
   const streak: string[] = [];
   async function escalate(id: string, event: SurvivorResult) {
@@ -50,8 +51,7 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
     if (event.selected) await plan.pause(event.role ?? 'writer', reason, id, event.selected);
     else await plan.pause(event.role ?? 'writer', reason, id);
     escalated.add(id);
-    try { await plan.wait(); }
-    catch (error) { if (!(error instanceof ModelInterruption && error.kind === 'deadline')) throw error; }
+    // The next call owns the wait, so a ready reviewer can use the deadline probe.
   }
   const retryLimits = new Map<string, number>();
   for (const { id, event } of events) {
@@ -59,7 +59,8 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
     await escalate(id, event);
   }
   const canStartNew = () => job.shift.max === null || used.size < job.shift.max;
-  const eligible = (key: string) => used.has(key) ? (used.get(key) ?? 0) < (retryLimits.get(key) ?? 3) : canStartNew();
+  const eligible = (key: string) => !finished.has(key) &&
+    (used.has(key) ? (used.get(key) ?? 0) < (retryLimits.get(key) ?? 3) : canStartNew());
   const onResult: NonNullable<HuntOptions['onResult']> = async (key, kind, reason, role, detail, selected) => {
     if (!admitted.has(key) || results.has(key)) return;
     const id = `${job.id}${resultMarker}${key}`;
@@ -70,20 +71,23 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
     await nightStep(journal, id, () => event);
     events.push({ id, event });
     results.add(key);
+    if (kind === 'finished') finished.add(key);
     await escalate(id, event);
   };
   return {
     started: () => started, eligible, onResult,
-    priority: (key: string) => admitted.has(key) && !results.has(key) ? -1 : Number(carried.has(key)),
+    priority: (key: string, waitingForReview = false) => admitted.has(key) && !results.has(key) ? -2
+      : carried.has(key) && eligible(key) ? (waitingForReview ? -1 : 0) : 1,
     admit: async (key: string) => {
-      if (results.has(key)) return false;
+      if (results.has(key) || finished.has(key)) return false;
       if (admitted.has(key)) return true;
       if (now() >= job.shift.deadline) return false;
-      if (admitted.size >= job.shift.roundSize || !eligible(key) || (!used.has(key) && started >= job.limit)) return false;
+      const count = used.get(key) ?? 0;
+      if (!eligible(key) || (count ? retried >= 3 : started >= job.limit)) return false;
       await nightStep(journal, `${job.id}${admissionMarker}${key}`, () => true);
       admitted.add(key);
-      const count = used.get(key) ?? 0;
-      if (!count) started++;
+      if (count) retried++;
+      else started++;
       used.set(key, count + 1);
       return true;
     },

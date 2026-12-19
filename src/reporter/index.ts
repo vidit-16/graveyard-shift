@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { journalRecords, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordModelCall, recordReport, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
+import { modelAttention, type AccountIssue } from '../night/attention.js';
 import { nightStep, type Shift } from '../night/index.js';
 import { pauseEnd, pauseHistory, type ModelCall } from '../night/limits.js';
 import type { NightSettings } from '../night/settings.js';
@@ -48,7 +49,7 @@ async function wordingCall(journal: ScoutJournal, settings: NightSettings, shift
     return await save(valid ? answer : null, valid ? null : 'Report wording was missing or not supported by the facts; used the plain template.', call);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return await save(null, 'Report wording call failed; used the plain template.', { ...base, elapsed: Date.now() - base.started, status: error instanceof ModelInterruption && error.kind === 'permission' ? 'permission' : 'failed', reason });
+    return await save(null, 'Report wording call failed; used the plain template.', { ...base, elapsed: Date.now() - base.started, status: error instanceof ModelInterruption ? error.kind : 'failed', reason });
   } finally { rmSync(input, { recursive: true, force: true }); }
 }
 
@@ -68,12 +69,24 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
   for (const { id, ...call } of evidence.calls) recordModelCall(stateDir, name, shift.date, id, call);
   const handoff = huntMailbox(stateDir, name, shift.date, 'morning-report', () => {}, undefined, 'night');
   await nightStep(journal, 'report-handoff', () => handoff('shipper', 'reporter', 'report-evidence', 'morning-report'));
-  const before = await nightStep(journal, 'report-draft', () => ({ ...evidence, measurement, finished: Date.now(), ledger: verifyLedger(stateDir) }));
+  const draft = await nightStep(journal, 'report-draft', () => ({ ...evidence, measurement, finished: Date.now(), ledger: verifyLedger(stateDir) }));
+  const before = { ...draft, accountIssues: (draft as Partial<Facts>).accountIssues ?? [] };
   const wording = await wordingCall(journal, settings, shift, runner, before);
   if (wording.call) recordModelCall(stateDir, name, shift.date, `call:reporter:${name}:${shift.date}`, wording.call);
   const facts = await nightStep(journal, 'report-facts', () => {
     const calls = wording.call ? [...before.calls, wording.call] : before.calls;
-    return { ...before, calls, models: summarizeCalls(calls), finished: Date.now(), ledger: verifyLedger(stateDir),
+    let accountIssues: AccountIssue[] = before.accountIssues;
+    const signal = wording.call && modelAttention(wording.call);
+    if (signal) {
+      const open = accountIssues.some(({ account, end }) => account === signal.account && end === null);
+      if (!signal.fix) {
+        accountIssues = accountIssues.map((issue) => issue.account === signal.account && issue.end === null ? { ...issue, end: signal.time } : issue);
+      } else if (!open) {
+        accountIssues = [...accountIssues, { ...signal.fix, account: signal.account, start: signal.time, end: null, reviews: [], writer: false }];
+        createNightLog(cwd, shift.date, name).write('system', `needs you: ${signal.fix.action}`);
+      }
+    }
+    return { ...before, calls, accountIssues, models: summarizeCalls(calls), finished: Date.now(), ledger: verifyLedger(stateDir),
       incidents: wording.note ? [...before.incidents, wording.note] : before.incidents };
   });
   const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
@@ -93,7 +106,7 @@ async function writeReport(cwd: string, { stateDir, name }: NightSettings, journ
       if (stepId.startsWith('restart:') && typeof result === 'string') return [result];
       return stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [`${stepId}: ${(result as { reason: string }).reason}`] : [];
     });
-    const final = { ...facts, incidents: [...new Set([...facts.incidents, ...retries])] };
+    const final = { ...facts, accountIssues: (facts as Partial<Facts>).accountIssues ?? [], incidents: [...new Set([...facts.incidents, ...retries])] };
     const reportJson = publish(`${reports}.json`, json(final));
     const reportMarkdown = publish(`${reports}.md`, renderReport(final, wording));
     const nightLog = digest(readFileSync(night.file));

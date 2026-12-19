@@ -16,14 +16,14 @@ afterEach(() => { journal.close(); rmSync(dir, { recursive: true, force: true })
 
 const job = (round: number, limit = 3, max: number | null = null): Job => ({ phase: 'hunt', id: `hunt:${String(round)}`, limit,
   shift: { date: 'date', start: 0, deadline: 100, roundSize: 3, max } });
-const controller = () => ({ history: [], pause: vi.fn(() => Promise.resolve()), wait: vi.fn(() => Promise.resolve()) });
+const controller = () => ({ history: [], pause: vi.fn(() => Promise.resolve()) });
 
-it('requeues after untouched survivors and leaves a survivor unfinished after three timeouts', async () => {
+it('retries before untouched survivors and leaves a survivor unfinished after three timeouts', async () => {
   const plan = controller();
   for (const round of [1, 2, 3]) {
     const queue = await roundQueue(journal, job(round), () => 0, plan);
     expect(queue.eligible('a')).toBe(true);
-    if (round > 1) expect(queue.priority('untouched')).toBeLessThan(queue.priority('a'));
+    if (round > 1) expect(queue.priority('a')).toBeLessThan(queue.priority('untouched'));
     expect(await queue.admit('a')).toBe(true);
     await queue.onResult('a', 'timeout', 'timed out');
     expect(await queue.admit('a')).toBe(false);
@@ -37,6 +37,29 @@ it('requeues after untouched survivors and leaves a survivor unfinished after th
   expect(plan.pause).not.toHaveBeenCalled();
 });
 
+it('prioritizes ready carried reviews, caps carried admissions after restart, and still admits new work', async () => {
+  const plan = controller();
+  const first = await roundQueue(journal, job(1, 5), () => 0, plan);
+  for (const key of ['a', 'b', 'c', 'ready', 'judged']) {
+    expect(await first.admit(key)).toBe(true);
+    await first.onResult(key, key === 'judged' ? 'finished' : 'technical');
+  }
+  const next = await roundQueue(journal, job(2), () => 0, plan);
+  const keys = [...Array.from({ length: 331 }, (_, i) => `new-${String(i)}`), 'a', 'b', 'c', 'ready'];
+  const priority = (key: string) => next.priority(key, key === 'ready');
+  keys.sort((a, b) => priority(a) - priority(b));
+  expect(keys.slice(0, 5)).toEqual(['ready', 'a', 'b', 'c', 'new-0']);
+  for (const key of keys.slice(0, 3)) expect(await next.admit(key)).toBe(true);
+  const resumed = await roundQueue(journal, job(2), () => 0, plan);
+  expect(await resumed.admit('c')).toBe(false);
+  expect(await resumed.admit('judged')).toBe(false);
+  expect(resumed.eligible('c')).toBe(true);
+  expect(await resumed.admit('new-0')).toBe(true);
+  expect(await resumed.admit('new-1')).toBe(true);
+  expect(await resumed.admit('new-2')).toBe(true);
+  expect(await resumed.admit('new-3')).toBe(false);
+});
+
 it('starts a provider pause on a third consecutive timeout on different survivors across rounds', async () => {
   const plan = controller();
   for (const [i, key] of ['a', 'b', 'c'].entries()) {
@@ -46,7 +69,6 @@ it('starts a provider pause on a third consecutive timeout on different survivor
   }
   expect(plan.pause).toHaveBeenCalledExactlyOnceWith('reviewer', 'three consecutive timeouts on different survivors: cancelled: exit 143',
     'hunt:3:survivor-result:c');
-  expect(plan.wait).toHaveBeenCalledOnce();
 });
 
 it('allows only one later admission after a repeat request failure', async () => {
@@ -73,6 +95,6 @@ it('keeps technical retries eligible when the new-survivor budget is exhausted',
   expect(await second.admit('a')).toBe(true);
   expect(second.started()).toBe(0);
   const resume = await roundQueue(journal, job(2, 0, 1), () => 0, plan);
-  expect(resume.priority('a')).toBe(-1);
+  expect(resume.priority('a')).toBeLessThan(resume.priority('b'));
   expect(await resume.admit('a')).toBe(true);
 });

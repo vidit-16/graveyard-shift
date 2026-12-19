@@ -16,7 +16,8 @@ import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommi
 import { mutationExcerpt, survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
-import { requireStep, type ReadStep, type RoleLog, type Step } from './attempt.js';
+import { requireStep, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
+import type { ReviewCall } from '../reviewer/index.js';
 import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
@@ -87,9 +88,33 @@ export class HuntTempFailure extends Error {
 
 export type Unfinished = { key: string; error?: string };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
-  priority?: (key: string) => number;
+  priority?: (key: string, waitingForReview: boolean) => number;
   onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
 };
+
+async function waitingForReview(journal: ScoutJournal, completed: Set<string>) {
+  const attempts = new Map<string, { id: string; number: number }>();
+  const reviewed = new Set<string>();
+  for (const id of completed) {
+    const identity = candidateIdentity(id);
+    if (!identity || completed.has(identity) || completed.has(`decision:${identity}`)) continue;
+    if (id.startsWith('attempt:')) {
+      const number = Number(id.split(':')[1]);
+      if (number > (attempts.get(identity)?.number ?? 0)) attempts.set(identity, { id, number });
+    } else if (id.startsWith('review:')) {
+      const [, number, , , call] = id.split(':', 5);
+      const review = await journal.completedResult(id) as (ReviewCall & { decision: unknown }) | undefined;
+      if (call === '2' || review?.decision) reviewed.add(`${number ?? ''}:${identity}`);
+    }
+  }
+  const ready = new Set<string>();
+  for (const [identity, { id, number }] of attempts) {
+    if (reviewed.has(`${String(number)}:${identity}`)) continue;
+    const attempt = await journal.completedResult(id) as JournaledAttempt | undefined;
+    if (attempt?.readyAt !== undefined) ready.add(identity);
+  }
+  return ready;
+}
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
   runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
@@ -154,13 +179,14 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         }
         let remaining = limit;
         const scores = analysisScores(stateDir, name, sha);
+        const ready = options.priority && await waitingForReview(journal, completedSteps);
         const candidates = orderCandidates(summary.survivors.filter((item) => !options.excluded?.has(survivorKey(item))).map((item) => {
           const key = survivorKey(item);
           const identity = priorCoverage.get(key) ?? huntIdentity(key, promptHash);
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
-        })).sort((a, b) => (options.priority?.(a.key) ?? 0) - (options.priority?.(b.key) ?? 0));
+        })).sort((a, b) => ready && options.priority ? options.priority(a.key, ready.has(a.identity)) - options.priority(b.key, ready.has(b.identity)) : 0);
         if (night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));

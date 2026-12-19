@@ -8,7 +8,7 @@ import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { parseNightSettings } from '../night/settings.js';
 import { nightLabel } from '../scout/log.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import type { Facts } from './facts.js';
+import { collectEvidence, type Facts } from './facts.js';
 import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
 import { renderReport, validatedWording, wordingInput } from './render.js';
@@ -112,6 +112,66 @@ describe('morning report', () => {
     } finally { journal.close(); night.close(); }
   });
 
+  it.each(['signed out', 'recovered', 'usage limit', 'outage'] as const)('reports account attention for %s', async (mode) => {
+    const time = (minute: number) => new Date(2026, 6, 11, 22, minute).getTime();
+    const shift = { date: '2026-07-11', start: time(30), deadline: time(55), roundSize: 2, max: null };
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'claude-plan', GS_REVIEWER_MODEL: 'r' }, cwd);
+    const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+    try {
+      const key = 'src/example/index.ts:1:2';
+      const reason = mode === 'usage limit' ? 'usage limit reached' : mode === 'outage' ? 'HTTP 503' : "Claude Code isn't signed in · sign in with `claude auth login`";
+      const call = { role: 'reviewer', profile: 'claude-plan', model: 'r', started: time(39), elapsed: 0, status: 'provider',
+        reason, tokens: null, blockedUntil: null, review: { key, kind: 'test' } };
+      await nightStep(journal, `hunt:1:admitted:${key}`, () => true);
+      await nightStep(journal, 'call:first', () => call);
+      await nightStep(journal, 'call:repeat', () => ({ ...call, role: 'health', started: time(44) }));
+      await nightStep(journal, 'call:other-profile', () => ({ ...call, profile: 'other', role: 'writer', status: 'completed', started: time(45), reason: null }));
+      if (mode === 'recovered') {
+        await nightStep(journal, 'call:recovered', () => ({ ...call, model: 'another-model', role: 'health', status: 'completed', started: time(49), reason: null }));
+      }
+      await runReporter(cwd, settings, journal, shift, { capture: () => Promise.reject(new Error('No wording expected')),
+        run: () => Promise.reject(new Error('No measurement expected')) });
+      const path = join(cwd, 'runs', `report-${nightLabel(shift.date, settings.name)}`);
+      const text = readFileSync(`${path}.md`, 'utf8');
+      const facts = JSON.parse(readFileSync(`${path}.json`, 'utf8')) as Facts;
+      if (mode === 'signed out') {
+        expect(facts.accountIssues).toMatchObject([{ account: 'claude-plan', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
+        const shipped = renderReport({ ...facts, shipping: [{ file: 'src/else/index.ts', pr: { url: 'file:///fixture', number: null },
+          gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] }, null);
+        const needs = shipped.split('## Needs you')[1]?.split('## Holes closed')[0]?.trim();
+        expect(needs).toMatch(/^- Sign in to Claude: run claude auth login\. Signed out since 22:39; 1 tested survivor is waiting for review\.\n- file:/);
+        expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Possible bugs found'));
+      } else {
+        expect(text).toContain('## Needs you\n\nNone recorded.');
+        if (mode === 'recovered') {
+          expect(text.split('## What went wrong')[1]).toContain('Claude was signed out from 22:39 to 22:49.');
+          expect(facts.accountIssues).toMatchObject([{ start: time(39), end: time(49) }]);
+        } else expect(facts.accountIssues).toEqual([]);
+      }
+    } finally { journal.close(); }
+  });
+
+  it('includes shipper token refusals, not a retryable GitHub rate limit', async () => {
+    const state = join(cwd, 'state');
+    const shift = { date: 'demo', start: Date.now() - 1000, deadline: Date.now() + 60_000, roundSize: 2, max: null };
+    const journal = await openScoutJournal(state, 'ship:demo', 'demo');
+    try {
+      const failures = [
+        ['pushed:src/a/index.ts', 'Remote Git push was refused (HTTP 403). Check repository access and token permissions.'],
+        ['gate-issues:src/b/index.ts', 'SonarQube returned HTTP 401. Check the token and its permissions.'],
+        ['pr-opened:src/b/index.ts', 'GitHub returned HTTP 403.'],
+      ] as const;
+      for (const [id, reason] of failures) {
+        await expect(nightStep(journal, id, () => { throw new Error(reason); })).rejects.toThrow(reason);
+      }
+      const facts = await collectEvidence(state, 'demo', shift);
+      expect(facts.accountIssues).toMatchObject([{ account: 'GitHub', end: null }, { account: 'SonarQube', end: null }]);
+    } finally { journal.close(); }
+  });
+
   it('accepts one fenced object and falls back independently for unsupported wording', () => {
     const raw = 'Attempt 1: mutant: Exact mutant at 55:34–55:36 was Survived.';
     const facts = {
@@ -120,7 +180,7 @@ describe('morning report', () => {
       holes: ['set', 'add'].map((name) => ({ key: name, label: `${name} 55:34`, original: 'a + b', mutation: 'a - b' })),
       outcomes: [{ verdict: 'covered', label: 'set 55:34', rejections: [raw] }],
       shift: { start: 0 }, finished: 0, ledger: { count: 0 }, measurement: { files: [] },
-      failedShipments: [], outstanding: [], pauses: [], waits: [], leftUnfinished: [], incidents: [], models: [],
+      failedShipments: [], outstanding: [], pauses: [], waits: [], leftUnfinished: [], incidents: [], models: [], accountIssues: [],
     } as unknown as Facts;
     expect(wordingInput(facts)).toEqual({ target: 'demo', counts: facts.counts, prs: ['set', 'add'].map((name) => ({
       function: name, original: 'a + b', mutated: 'a - b', status: 'these changes are now caught by the new tests',

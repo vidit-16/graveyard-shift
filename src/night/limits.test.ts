@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { callTirion, ModelInterruption, parseTirionResult, safeModelError, type TirionRun } from '../tirion.js';
-import { nightStep } from './index.js';
+import { claimDeadlineReview, nightStep } from './index.js';
+import { humanFix } from './attention.js';
 import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError, type ModelCall } from './limits.js';
 
 const model = (name: string) => ({ profile: 'plan', model: name });
@@ -202,14 +203,68 @@ describe('provider pauses', () => {
   });
 
   it('ends at the deadline without trying the call again', async () => {
-    const { capture, invoke, services, models, waits, pauses } = setup();
+    const { capture, health, invoke, services, models, waits, pauses } = setup();
     services.deadline = 1000 + 2 * min;
     capture.mockResolvedValueOnce(result('', 75));
     await expect(planCalls(models, undefined, services).call('writer', models.writer.primary, invoke)).rejects.toMatchObject({ kind: 'deadline' });
     expect(waits).toEqual([2 * min]);
     expect(pauses.at(-1)?.end).toBe(services.deadline);
     expect(capture).toHaveBeenCalledTimes(1);
+    expect(health).not.toHaveBeenCalled();
   });
+
+  it('does not probe at the deadline if no review is waiting', async () => {
+    const { health, services, models } = setup();
+    services.deadline = 1000;
+    services.claimGrace = vi.fn(() => Promise.resolve(true));
+    const initial: Pause = { start: 0, end: null, until: 5 * min, step: 0, role: 'reviewer', reason: 'outage' };
+    await expect(planCalls(models, initial, services).wait()).rejects.toMatchObject({ kind: 'deadline' });
+    expect(health).not.toHaveBeenCalled();
+    expect(services.claimGrace).not.toHaveBeenCalled();
+  });
+
+  it.each(['probe', 'review'] as const)('does not repeat the deadline probe or review after a kill during the %s', async (cut) => {
+    const { health, services, models } = setup();
+    services.deadline = 1000;
+    const selected = models.reviewer.primary;
+    let journal = await openScoutJournal(cwd, 'night', 'shift');
+    let sequence = 0;
+    services.claimGrace = () => claimDeadlineReview(journal);
+    services.pause = async (state) => { await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state); };
+    const initial: Pause = { start: 0, end: null, until: 5 * min, step: 0, role: 'reviewer', reason: 'outage', selected };
+    const review = vi.fn(() => Promise.reject(new Error('worker killed')));
+    if (cut === 'probe') health.mockRejectedValueOnce(new Error('worker killed'));
+    const context = { id: 'review', readyAt: 900 };
+    try {
+      await services.pause(initial, 'paused');
+      await expect(planCalls(models, initial, services).call('reviewer', selected, review, undefined, undefined, context))
+        .rejects.toThrow('worker killed');
+    } finally { journal.close(); }
+    journal = await openScoutJournal(cwd, 'night', 'shift');
+    try {
+      const saved = pauseHistory(await journalRecords(cwd, 'night', 'shift')).at(-1);
+      await expect(planCalls(models, saved, services).call('reviewer', selected, review, undefined, undefined, context))
+        .rejects.toMatchObject({ kind: 'deadline' });
+      expect(health).toHaveBeenCalledExactlyOnceWith(selected);
+      expect(review).toHaveBeenCalledTimes(cut === 'review' ? 1 : 0);
+    } finally { journal.close(); }
+  });
+
+  it.each([
+    ["Claude Code isn't signed in · sign in with `claude auth login`", 'Signed out'],
+    ["Claude Code's sign-in has expired", 'Sign-in expired'],
+    ['This Claude plan is unavailable', 'Plan unavailable for this account'],
+    ['This Claude plan refused your account', 'Plan unavailable for this account'],
+    ['GitHub returned HTTP 401. Check the token and its permissions.', 'Token refused'],
+    ['SonarQube returned HTTP 403. Check the token and its permissions.', 'Token refused'],
+    ['Remote Git push was refused (HTTP 403). Check repository access and token permissions.', 'Token refused'],
+  ])('recognizes %s as requiring a person', (reason, state) => {
+    expect(humanFix(reason)?.state).toBe(state);
+  });
+
+  it.each(['usage limit reached', 'HTTP 503', 'timed out', 'connection lost', 'Claude service unavailable',
+    'GitHub returned HTTP 403.', 'SonarQube returned HTTP 404. Check that the resource exists and is accessible.',
+  ])('does not ask for help for %s', (reason) => { expect(humanFix(reason)).toBeUndefined(); });
 
   it('retries a cancelled call when the network is down without charging a survivor timeout', async () => {
     const { capture, invoke, services, models, waits, pauses } = setup();

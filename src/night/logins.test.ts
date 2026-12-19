@@ -49,7 +49,7 @@ describe('night login check', () => {
   it.each([time(6, 48), time(8, 15) - 1])('rejects a short Claude login before sending any request', async (expiry) => {
     const { run, health, log } = fixture(expiry);
     const endsAt = expiry < time(7, 30) ? '06:48' : '08:14';
-    await expect(run()).rejects.toThrow(`The Claude login ends at ${endsAt}, but this run ends at about 07:30. Run claude auth login, then start again.`);
+    await expect(run()).rejects.toThrow(`The Claude login ends at ${endsAt}. This run ends at about 07:30 and needs 45 spare minutes for shipping and the report. Run claude auth login, then start again.`);
     expect(health).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
   });
@@ -57,7 +57,7 @@ describe('night login check', () => {
   it('accounts for time spent checking models before the shift starts', async () => {
     const { run, now, health } = fixture();
     now.mockReturnValueOnce(start).mockReturnValue(time(5, 31));
-    await expect(run()).rejects.toThrow('this run ends at about 07:31');
+    await expect(run()).rejects.toThrow('This run ends at about 07:31');
     expect(health).toHaveBeenCalledTimes(2);
   });
 
@@ -77,7 +77,7 @@ describe('night login check', () => {
   it('only warns and makes no calls when resuming with a short login', async () => {
     const { run, health, log, readFile } = fixture(time(6, 48));
     await run([chat, claude], { deadline: time(7, 30) });
-    expect(log.mock.calls).toEqual([['Warning: The Claude login ends at 06:48, but this run ends at about 07:30. Continuing this shift; run claude auth login before your next run.']]);
+    expect(log.mock.calls).toEqual([['Warning: The Claude login ends at 06:48. This run ends at about 07:30 and needs 45 spare minutes for shipping and the report. Continuing this shift; run claude auth login before your next run.']]);
     expect(readFile).toHaveBeenCalledOnce();
     expect(health).not.toHaveBeenCalled();
   });

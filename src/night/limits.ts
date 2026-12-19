@@ -4,6 +4,7 @@ import { ConfigError, type ModelSettings } from '../config.js';
 import type { PlanRole } from '../crew.js';
 import { ModelInterruption, safeModelError, type PlanCall, type TirionErrorDetails, type TirionRun } from '../tirion.js';
 import { oneLine } from '../scout/log.js';
+import { humanFix, type ReviewWork } from './attention.js';
 
 export function parseModel(value: string | undefined, key: string): ModelSettings | undefined {
   if (value === undefined) return undefined;
@@ -16,10 +17,10 @@ export function parseModel(value: string | undefined, key: string): ModelSetting
 
 export type PlanModels = Record<PlanRole, { primary: ModelSettings; fallback?: ModelSettings }>;
 export type ModelCall = { role: PlanRole | 'reporter' | 'health'; profile: string; model: string; started: number; elapsed: number;
-  status: string; tokens: JsonObject | null; blockedUntil: number | null; reason: string | null };
+  status: string; tokens: JsonObject | null; blockedUntil: number | null; reason: string | null; review?: ReviewWork };
 export type ProviderError = TirionErrorDetails & ModelSettings & { time: string; role: PlanRole | 'health' };
 export type Pause = { start: number; step: number; until: number; reason: string; role: PlanRole; end: number | null;
-  trigger?: string; selected?: ModelSettings; request?: string; recovered?: boolean; healthPermission?: boolean };
+  trigger?: string; selected?: ModelSettings; request?: string; recovered?: boolean; healthPermission?: boolean; review?: ReviewWork };
 export type PlanServices = {
   now: () => number; sleep: (ms: number) => Promise<void>; deadline: number;
   connected: () => Promise<boolean>; waitForNetwork: () => Promise<boolean>;
@@ -54,14 +55,14 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     const start = services.now();
     try { return await action(); } finally { waitingMs += services.now() - start; }
   }
-  async function pause(role: PlanRole, reason: string, trigger?: string, selected?: ModelSettings, request?: string, resetAt?: number | null) {
+  async function pause(role: PlanRole, reason: string, trigger?: string, selected?: ModelSettings, request?: string, resetAt?: number | null, review?: ReviewWork) {
     const now = services.now();
     const step = active ? active.step + 1 : 0;
     const delay = Math.max(backoff(step), (resetAt ?? now) - now);
     const line = oneLine(safeModelError(reason));
     const error = line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line;
     const state: Pause = { start: active?.start ?? now, step, until: now + delay, reason: error, role, end: null,
-      ...(trigger ? { trigger } : {}), ...(selected ? { selected } : {}), ...(request ? { request } : {}) };
+      ...(trigger ? { trigger } : {}), ...(selected ? { selected } : {}), ...(request ? { request } : {}), ...(review ? { review } : {}) };
     await services.pause(state, `${active ? `still paused: ${error}` : `paused: ${role} provider failed (${error})`}; next try in ${String(Math.ceil(delay / 60_000))} min`);
     active = state;
   }
@@ -75,16 +76,21 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     recovered = state.recovered ? state : undefined;
     active = undefined;
   }
-  const deadline = () => new ModelInterruption('deadline', 'night deadline reached');
+  const deadline = (reason = 'night deadline reached') => new ModelInterruption('deadline', reason);
+  async function claimGrace() {
+    if (graceUsed || !services.claimGrace || !await services.claimGrace()) return false;
+    graceUsed = true;
+    return true;
+  }
   const checkDeadline = async () => {
     if (services.now() < services.deadline) return;
     await end(Math.max(active?.start ?? 0, services.deadline), 'deadline');
     throw deadline();
   };
-  async function measured(role: ProviderError['role'], model: ModelSettings, run: () => Promise<TirionRun>) {
+  async function measured(role: ProviderError['role'], model: ModelSettings, run: () => Promise<TirionRun>, review?: ReviewWork) {
     const id = randomUUID();
     const started = services.now();
-    const base = { role, ...model, started, elapsed: 0, tokens: null, blockedUntil: null, reason: null };
+    const base = { role, ...model, started, elapsed: 0, tokens: null, blockedUntil: null, reason: null, ...(review ? { review } : {}) };
     await services.record(`call-started:${id}`, { ...base, status: 'started' });
     const invoked = services.now();
     let result;
@@ -97,8 +103,9 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
       }
       if (error.kind === 'request') throw error;
       const elapsed = services.now() - invoked;
-      const online = role === 'health' || error.kind === 'permission' || await services.connected();
       const reason = safeModelError(error.message);
+      const online = role === 'health' || error.kind === 'permission' ||
+        (error.kind === 'provider' && Boolean(humanFix(reason))) || await services.connected();
       await services.record(`call:${id}`, { ...base, elapsed, status: online ? error.kind : 'offline', reason, blockedUntil: error.resetAt ?? null });
       services.raw({ ...(error.details ?? { code: null, stdout: '', stderr: '' }), time: new Date(services.now()).toISOString(), role, ...model });
       return { error, online };
@@ -106,29 +113,49 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     await services.record(`call:${id}`, { ...base, elapsed: services.now() - invoked, status: result.status, tokens: result.reply.tokens });
     return { result };
   }
-  async function wait() {
-    if (!active) return;
-    await waiting(async () => {
+  async function wait(finalReviewer = false): Promise<boolean> {
+    if (!active) return false;
+    return waiting(async () => {
       while (active) {
-        const { role, until, trigger, request, selected = models[active.role].primary } = active;
+        const { role, until, trigger, request, review, selected = models[active.role].primary } = active;
         const remaining = Math.min(until, services.deadline) - services.now();
         if (remaining > 0) await services.sleep(remaining);
-        await checkDeadline();
-        const probe = async () => {
+        const waitForBudget = async () => {
           const timeLeft = services.deadline - services.now();
-          if (timeLeft < (services.healthBudgetMs ?? 0)) {
-            await services.sleep(timeLeft);
-            await checkDeadline();
-          }
-          return measured('health', selected, () => services.health(selected));
+          if (timeLeft > 0 && timeLeft < (services.healthBudgetMs ?? 0)) await services.sleep(timeLeft);
         };
+        const probe = () => measured('health', selected, () => services.health(selected), review);
+        const atDeadline = async () => {
+          if (!finalReviewer || role !== 'reviewer' || !await claimGrace()) {
+            await end(services.deadline, 'deadline');
+            throw deadline();
+          }
+          // Spend the same durable slot before either external call. A restart can replay a saved verdict, not either call.
+          const { error } = await probe();
+          if (!error) { await end(services.now(), 'healthy'); return true; }
+          await end(services.deadline, 'deadline');
+          throw deadline(`Reviewer still unavailable at the deadline: ${safeModelError(error.message)}`);
+        };
+        await waitForBudget();
+        if (services.now() >= services.deadline) return atDeadline();
         let { error } = await probe();
-        await checkDeadline();
-        if (error?.kind === 'permission') ({ error } = await probe());
-        await checkDeadline();
+        if (error?.kind === 'permission' && services.now() < services.deadline) {
+          await waitForBudget();
+          if (services.now() >= services.deadline) return atDeadline();
+          ({ error } = await probe());
+        }
+        if (services.now() >= services.deadline) {
+          // If an ordinary probe crossed the deadline, use its answer rather than sending another one.
+          if (!error && finalReviewer && role === 'reviewer' && await claimGrace()) {
+            await end(services.now(), 'healthy');
+            return true;
+          }
+          await checkDeadline();
+        }
         if (!error || error.kind === 'permission') await end(services.now(), error ? 'permission' : 'healthy');
-        else await pause(role, error.message, trigger, selected, request, error.resetAt);
+        else await pause(role, error.message, trigger, selected, request, error.resetAt, review);
       }
+      return false;
     });
   }
   const call: PlanCall = async (role, primary, run, forbidden, reset, context) => {
@@ -141,9 +168,11 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     let invoked = false;
     let retriedPermission = false;
     for (;;) {
-      await wait();
+      const reviewReady = role === 'reviewer' && context?.readyAt !== undefined && context.readyAt < services.deadline;
+      const finalReview = await wait(reviewReady && (!active?.request || active.request === request) &&
+        (!active?.selected || options.some(({ profile, model }) => profile === active?.selected?.profile && same(model, active.selected.model))));
       const afterHealth = recovered?.role === role && !recovered.trigger && recovered.request === request;
-      if (afterHealth && recovered?.selected) {
+      if ((afterHealth || finalReview) && recovered?.selected) {
         const selected = recovered.selected;
         options = options.filter(({ profile, model }) => profile === selected.profile && same(model, selected.model));
         if (!options.length) throw new Error(`Resume the paused ${role} call with its original model settings.`);
@@ -155,13 +184,11 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           const { result, error, online } = await measured(role, model, async () => {
             invocation.afterDeadline = services.now() >= services.deadline;
             if (invocation.afterDeadline) {
-              if (invoked || graceUsed || afterHealth || role !== 'reviewer' || context?.readyAt === undefined ||
-                  context.readyAt >= services.deadline || !services.claimGrace || !await services.claimGrace()) throw deadline();
-              graceUsed = true;
+              if (!finalReview && (invoked || afterHealth || !reviewReady || !await claimGrace())) throw deadline();
             }
             invoked = true;
             return run(model);
-          });
+          }, context?.review);
           if (result) {
             recovered = undefined;
             return { ...result, model: model.model };
@@ -190,10 +217,10 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           if (!await waiting(services.waitForNetwork)) throw deadline();
         }
       }
-      if (last) await pause(role, last.error.message, undefined, last.model, request, last.error.resetAt);
+      if (last) await pause(role, last.error.message, undefined, last.model, request, last.error.resetAt, context?.review);
     }
   };
   call.activeTime = () => services.now() - waitingMs;
-  call.checkWriter = checkDeadline;
-  return { call, pause, wait };
+  call.checkWriter = async () => { await wait(); await checkDeadline(); };
+  return { call, pause, wait: async () => { await wait(); } };
 }

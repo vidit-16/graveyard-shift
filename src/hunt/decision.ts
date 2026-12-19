@@ -5,7 +5,7 @@ import { reviewerPrompt, reviewCall, type Review, type ReviewCall } from '../rev
 import { shortHash } from '../scout/batches.js';
 import { resetPackage, type Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import type { Survivor } from '../scout/survivors.js';
+import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { ModelInterruption } from '../tirion.js';
 import { buildPrompt } from '../writer/index.js';
 import { requireStep, runAttempt, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
@@ -65,7 +65,8 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         log('reviewer', 'started', 0);
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
         try {
-          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel, readyAt);
+          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel, readyAt,
+            { key: survivorKey(survivor), kind: attempt.verification === null ? 'claim' : 'test' });
           log('reviewer', response.decision?.decision ?? 'failed call', clock() - start, response.error ?? undefined);
           return response;
         } catch (error) {

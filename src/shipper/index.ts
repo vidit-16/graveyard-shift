@@ -6,6 +6,7 @@ import { parseHuntSettings, type HuntSettings } from '../config.js';
 import { activity, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
+import type { RemoteAccount } from '../night/attention.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createLog, createNightLog } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
@@ -30,7 +31,8 @@ export type ShipResult = { file: string; head: string; sha: string | null; pr: P
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
   clock?: GateClock; agentSettings?: () => HuntSettings; night?: string;
   skipBatches?: ReadonlySet<string>; onDeferred?: (epoch: string) => void;
-  prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> } };
+  prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> };
+  onAccess?: (service: RemoteAccount, operation: string, reason?: string) => Promise<void> };
 
 export class ShipTempFailure extends Error {
   readonly exitCode = 75;
@@ -102,7 +104,17 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
       }
       const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted, options.prior);
       if (!inputs.files.length) { if (!keepPending) rmSync(pointer, { force: true }); return []; }
-      const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
+      const access = async <T>(service: RemoteAccount, operation: string, action: () => Promise<T>) => {
+        let result: T;
+        try { result = await action(); }
+        catch (error) {
+          if (error instanceof Error) await options.onAccess?.(service, operation, error.message);
+          throw error;
+        }
+        await options.onAccess?.(service, operation);
+        return result;
+      };
+      const github = settings.mode === 'github' ? await access('GitHub', 'access', () => githubAccess(settings, target.repo, fetcher)) : undefined;
       const events = createLog(projectDir, 'ship');
       const night = log.date;
       if (!plan) {
@@ -135,8 +147,10 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           try {
             return await step(stepId, async () => {
               checked = true;
-              try { return await action(); }
-              catch (error) {
+              try {
+                const remoteAction = /^(?:pushed|pr-opened|repair-pushed|labelled|(?:repair-)?gate-result|gate-issues)$/.test(id);
+                return await (github && remoteAction ? access('GitHub', stepId, action) : action());
+              } catch (error) {
                 // The journal keeps the sanitized message, not the original error type.
                 if (isRemoteRefusal(error)) refusal = error;
                 throw error;
@@ -244,7 +258,9 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           if (result.gate === 'failed') {
             const feedback = await check('gate-issues', async () => {
               if (await remote.branch(head) !== sha) return { issues: [], error: `The remote branch ${head} changed before issue collection.` };
-              return { issues: await sonar.issues(number), error: null };
+              const issues = settings.mode === 'github' && settings.sonarToken
+                ? await access('SonarQube', at('gate-issues'), () => sonar.issues(number)) : await sonar.issues(number);
+              return { issues, error: null };
             });
             if (!feedback) return false;
             if (feedback.error) result.error = feedback.error;

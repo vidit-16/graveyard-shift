@@ -11,6 +11,8 @@ import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.j
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
 import { planCalls } from '../night/limits.js';
+import { openScoutJournal } from '../journal.js';
+import { roundQueue } from '../night/queue.js';
 import { runHunt, type Unfinished } from './index.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Outcome } from './results.js';
 
@@ -32,7 +34,8 @@ function response(data: Record<string, unknown>, code = 0): Captured {
 }
 
 // Exercise the real SQLite journal and filesystem, but never launch Tirion, Git, Vitest, or Stryker.
-describe('Hunt', () => {
+// Journal replays can exceed Vitest's default timeout under parallel filesystem load on Windows.
+describe('Hunt', { timeout: 15_000 }, () => {
   let root: string;
   let settings: HuntSettings;
   let calls: Command[];
@@ -226,6 +229,34 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
     expect(claimGrace).toHaveBeenCalledOnce();
+  });
+
+  it('retries a verified survivor in the next round without writing or verifying again', async () => {
+    const date = '2026-07-11';
+    const shift = { date, start: 0, deadline: Infinity, max: null, roundSize: 1 };
+    const journal = await openScoutJournal(settings.stateDir, 'night-phase:date-fns', date);
+    try {
+      const controller = { history: [], pause: () => Promise.resolve() };
+      const first = await roundQueue(journal, { phase: 'hunt', id: 'hunt:1', shift, limit: 1 }, Date.now, controller);
+      writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
+      reviewOverride = () => response({ outcome: { status: 'cancelled' } }, 143);
+      const onResult = vi.fn(first.onResult);
+      expect(await runHunt(root, settings, 1, runner, undefined, { ...first, onResult })).toEqual([]);
+      expect(onResult).toHaveBeenCalledWith(survivor.key, 'timeout', 'timed out', 'reviewer', expect.any(String), settings.reviewer);
+      const testRuns = () => calls.filter(({ args }) => args.some((arg) => arg.startsWith('--outputFile='))).length;
+      const beforeRetry = testRuns();
+      const next = await roundQueue(journal, { phase: 'hunt', id: 'hunt:2', shift, limit: 1 }, Date.now, controller);
+      reviewOverride = undefined;
+      const prioritized = vi.fn(next.priority);
+      expect(await runHunt(root, settings, 1, runner, undefined, { ...next, priority: prioritized })).toMatchObject([
+        { key: survivor.key, verdict: 'approved' }, { key: sibling.key, verdict: 'covered' },
+      ]);
+      expect(prioritized).toHaveBeenCalledWith(survivor.key, true);
+      expect(prompts()).toHaveLength(1);
+      expect(reviews()).toHaveLength(2);
+      expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
+      expect(testRuns()).toBe(beforeRetry);
+    } finally { journal.close(); }
   });
 
   it('disambiguates mutations at the same position with a code suffix', () => {

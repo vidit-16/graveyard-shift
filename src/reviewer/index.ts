@@ -3,6 +3,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { HuntSettings } from '../config.js';
+import type { ReviewWork } from '../night/attention.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
@@ -82,7 +83,7 @@ export async function copyTrackedFiles(git: Git, worktree: string, copy: string)
 }
 
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
-  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number): Promise<ReviewCall & { decision: Decision | null }> {
+  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
   try {
@@ -98,7 +99,7 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
       mkdirSync(cwd, { recursive: true });
     };
     const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset,
-      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }) }) : retryPermission(() => call(settings.reviewer), reset));
+      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}) }) : retryPermission(() => call(settings.reviewer), reset));
     const { reply, status, limit, diagnostic } = result;
     const actual = result.model === undefined ? {} : { model: result.model };
     if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
