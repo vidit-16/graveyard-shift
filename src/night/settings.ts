@@ -20,7 +20,7 @@ function duration(args: readonly string[], hours: string | undefined) {
     if (args.length !== 2 || flag !== '--for' || !value?.endsWith('m')) throw new ConfigError('Use npm run night -- --for <minutes>m.');
     ms = positive(value.slice(0, -1), '--for', 20, false) * 60_000;
   }
-  if (ms < 1 || ms > Number.MAX_SAFE_INTEGER - Date.now()) throw new ConfigError('Night duration is out of range.');
+  if (ms < 1 || ms > 8.64e15 - Date.now()) throw new ConfigError('Night duration is out of range.');
   return Math.floor(ms);
 }
 

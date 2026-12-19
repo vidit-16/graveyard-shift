@@ -49,7 +49,7 @@ export function planCalls(models: PlanModels, history: ModelCall[], services: Pl
         const first = options.reduce((a, b) => until(a) <= until(b) ? a : b);
         await services.log(`${role} paused: ${blocked.get(keyOf(first))?.reason ?? 'usage limit'}; retry at ${new Date(until(first)).toISOString()}`);
         paused = true;
-        await services.sleep(Math.max(1, until(first) - services.now()));
+        await services.sleep(Math.min(2 ** 31 - 1, Math.max(1, until(first) - services.now())));
         continue;
       }
       if (paused) { await services.log(`${role} resumed with ${model.profile}/${model.model}`); paused = false; }

@@ -18,7 +18,8 @@ function assertSucceeded(receipt: OmegaDurableTaskEpochReceipt): void {
   if (failed) throw new Error(`${failed.stepId}: ${failed.error ?? 'activity failed'}`);
 }
 
-export async function runScout(projectDir: string, { stateDir, target: name }: ScoutSettings, runner: Runner = createRunner(stateDir)): Promise<number> {
+export async function runScout(projectDir: string, { stateDir, target: name }: ScoutSettings, runner: Runner = createRunner(stateDir),
+  pin: (head: () => Promise<string>) => Promise<string> = (head) => head()): Promise<number> {
   const log = createLog(projectDir);
   const start = Date.now();
   log('scout', 'started', 0);
@@ -34,7 +35,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
       const packageDir = join(worktree, target.packageDir);
       const git = gitRunner(runner);
       await resetCheckout(git, worktree, packageDir, log);
-      const sha = await remoteCommit(git, target.repo, projectDir);
+      const sha = await pin(() => remoteCommit(git, target.repo, projectDir));
       const journal = await openScoutJournal(stateDir, `scout:${name}`, sha);
       const logged = (id: string, handler: OmegaDurableTaskStepHandler) => activity(id, async (context) => {
         const started = Date.now();
@@ -58,6 +59,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
         const failedBatches: { id: string; files: string[]; error: string }[] = [];
         const collected: Survivor[] = [];
         const outcomes: string[] = [];
+        const batchIds: string[] = [];
         for (const { id, files } of batches) {
           // Omega stops at the first failed activity. Run each batch once per Scout invocation.
           const step = logged(id, async () => {
@@ -89,20 +91,25 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             await resetPackage(git, packageDir);
           } else {
             if (outcome.replayed) log(id, 'replayed', 0);
+            batchIds.push(id);
             for (const survivor of outcome.result as Survivor[]) collected.push(survivor);
           }
         }
         const summaryId = `summary:${shortHash(JSON.stringify({ schema: 2, outcomes }))}`;
-        const summary = logged(summaryId, () => {
-          const survivors = summarizeSurvivors(collected);
+        const survivors = summarizeSurvivors(collected);
+        const publish = () => {
           const partial = join(stateDir, 'survivors.json.tmp');
-          writeFileSync(partial, JSON.stringify({ target: name, sha, survivors, failedBatches }, null, 2) + '\n');
+          writeFileSync(partial, JSON.stringify({ target: name, sha, survivors, failedBatches, batchIds }, null, 2) + '\n');
           renameSync(partial, join(stateDir, 'survivors.json'));
           return { result: survivors.length };
-        });
+        };
+        const summary = logged(summaryId, publish);
         const receipt = await journal.run([summary]);
         assertSucceeded(receipt);
-        if (receipt.steps[0]?.replayed) log(summaryId, 'replayed', 0);
+        if (receipt.steps[0]?.replayed) {
+          publish();
+          log(summaryId, 'replayed', 0);
+        }
         log('scout', failedBatches.length ? 'finished-with-failures' : 'finished', Date.now() - start);
         return receipt.steps.at(-1)?.result as number;
       } finally {

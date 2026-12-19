@@ -32,7 +32,7 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
   });
 }
 
-async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job) {
+async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job, sha: string) {
   const prefix = `${job.id}:admitted:`;
   const admitted = new Set((await journal.completedSteps()).filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)));
   const used = new Set((await journal.completedSteps()).filter((id) => id.includes(':admitted:')).map((id) => id.split(':admitted:')[1]));
@@ -40,7 +40,7 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   let remaining = 0;
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => {
     remaining = items.filter(({ key }) => !used.has(key)).length;
-  }, { night: job.shift.date, excluded: prior.excluded, async admit(key) {
+  }, { night: job.shift.date, sha, excluded: prior.excluded, async admit(key) {
     if (admitted.has(key)) return true;
     if (used.has(key) || admitted.size >= job.limit || Date.now() >= job.shift.deadline) return false;
     await nightStep(journal, `${prefix}${key}`, () => true);
@@ -55,11 +55,14 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
   if (job.phase === 'hunt' || job.phase === 'ship') await configurePlan(cwd, settings, journal, job);
   switch (job.phase) {
     case 'scout': {
-      await runScout(cwd, settings.hunt);
-      const { sha } = loadCandidates(settings.stateDir, settings.name);
-      return sha ? { sha } : {};
+      await runScout(cwd, settings.hunt, undefined, (head) => nightStep(journal, 'scout-commit', head));
+      const { sha, batchIds } = loadCandidates(settings.stateDir, settings.name);
+      return sha ? { sha, batchIds: batchIds ?? [] } : {};
     }
-    case 'hunt': return await journal.completedResult('scout') === undefined ? { started: 0, remaining: 0 } : huntRound(cwd, settings, journal, job);
+    case 'hunt': {
+      const scout = await journal.completedResult('scout') as PhaseResult | undefined;
+      return scout?.sha ? huntRound(cwd, settings, journal, job, scout.sha) : { note: 'No completed Scout scan to hunt.' };
+    }
     case 'ship': {
       const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
       await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior });
@@ -84,7 +87,7 @@ try {
   const settings = parseNightSettings(process.env, cwd);
   const job = JSON.parse(process.argv[2] ?? '') as Job;
   // The orphan (if any) can finish, but another child cannot touch its phase state at the same time.
-  const release = await waitForLock(join(settings.stateDir, `night-${settings.name}-child.sqlite`));
+  const release = await waitForLock(join(settings.stateDir, 'night-child.sqlite'));
   try {
     process.kill(Number(process.argv[3]), 0);
     const journal = await openScoutJournal(settings.stateDir, `night-phase:${settings.name}`, job.shift.date);

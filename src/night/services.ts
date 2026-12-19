@@ -5,10 +5,12 @@ import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
-import { createNightLog, oneLine } from '../scout/log.js';
+import { waitForLock } from '../scout/lock.js';
+import { createNightLog, nightLogLock, oneLine } from '../scout/log.js';
 import type { ShipResult } from '../shipper/index.js';
 import { quarterHour, type Job, type NightServices, type PhaseResult } from './index.js';
 import { unattendedEnv, type NightSettings } from './settings.js';
+import { networkInterval } from './network.js';
 
 async function command(file: string, args: string[], cwd: string, timeout?: number, verbatim = false): Promise<void> {
   const child = spawn(file, args, { cwd, env: { ...process.env, ...unattendedEnv }, timeout,
@@ -55,15 +57,28 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
     now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log, connected,
     preflight: () => preflight(cwd, settings),
     async execute(job) {
-      await command(process.execPath, [worker, JSON.stringify(job), String(process.pid)], cwd);
-      const row = (await task('night-phase', job.shift.date)).find((record) => record.stepId === job.id && record.status === 'succeeded');
-      if (!row) throw new Error(`Missing child result for ${job.id}.`);
-      return row.result as PhaseResult;
+      let failure: unknown;
+      try { await command(process.execPath, [worker, JSON.stringify(job), String(process.pid)], cwd); }
+      catch (error) { failure = error; }
+      const done = (await task('night-phase', job.shift.date)).filter(({ status }) => status === 'succeeded');
+      const receipt = done.find(({ stepId }) => stepId === job.id);
+      if (receipt) return receipt.result as PhaseResult;
+      if (job.phase === 'reporter' && done.some(({ stepId }) => stepId === 'report-sealed')) return {};
+      throw failure instanceof Error ? failure : new Error(`Missing child result for ${job.id}.`);
     },
     async progress(job: Job) {
       const own = await task('night-phase', job.shift.date);
       const inner = ['scout', 'hunt', 'ship'].includes(job.phase) ? await task(job.phase) : [];
-      return [...own, ...inner].filter(({ status }) => status === 'succeeded').length;
+      const meaningful = own.filter(({ stepId }) => !['call:', 'call-started:', 'plan-event:'].some((prefix) => stepId.startsWith(prefix)));
+      return [...meaningful, ...inner].filter(({ status }) => status === 'succeeded').length;
+    },
+    monitor(date, probe) {
+      let pending: Promise<unknown> | undefined;
+      const timer = setInterval(() => {
+        pending ??= probe().catch((error: unknown) => { log(date, `network check failed: ${String(error)}`); })
+          .finally(() => { pending = undefined; });
+      }, networkInterval);
+      return async () => { clearInterval(timer); await pending; };
     },
     async heartbeat(date) {
       const start = (await task('night', date)).find(({ stepId, status }) => stepId === 'start' && status === 'succeeded')?.result as { start: number } | undefined;
@@ -75,8 +90,16 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
             row.status === 'succeeded' && Date.parse(row.updatedAt) >= since);
           const outcomes = records.filter(({ taskId, stepId }) => taskId === `hunt:${name}` && stepId.startsWith('src/')).map(({ result }) => result as Outcome);
           const prs = records.filter(({ stepId }) => stepId.startsWith('pr-opened:')).map(({ result }) => result as { pr: ShipResult['pr'] }).filter(({ pr }) => pr);
-          log(date, `still working: ${String(outcomes.length)} survivors judged, ${String(outcomes.filter(({ verdict }) => verdict === 'approved').length)} tests approved, ${String(prs.length)} PRs open`);
-        }).catch((error: unknown) => { log(date, `heartbeat unavailable: ${String(error)}`); });
+          const tests = outcomes.reduce((count, outcome) => {
+            const proof = outcome.attempts.at(-1)?.verification;
+            return count + (outcome.verdict === 'approved' && proof?.verdict === 'accepted' ? proof.addedTests ?? 0 : 0);
+          }, 0);
+          const release = await waitForLock(nightLogLock(stateDir, date, name));
+          try {
+            const frozen = (await task('night-phase', date)).some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+            if (!frozen) log(date, `still working: ${String(outcomes.length)} survivors judged, ${String(tests)} tests approved, ${String(prs.length)} PRs open`);
+          } finally { release(); }
+        }).catch((error: unknown) => { console.error(`Heartbeat unavailable: ${String(error)}`); });
       }, quarterHour);
       return async () => { clearInterval(timer); await pending; };
     },

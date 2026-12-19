@@ -45,9 +45,9 @@ export function compareReports(files: string[], before: Map<string, Mutant[]>, a
   return { ...result, after: score(files.flatMap((file) => after.get(file) ?? [])) };
 }
 
-async function baseline(stateDir: string, name: string, sha: string) {
+async function baseline(stateDir: string, name: string, sha: string, batchIds: string[]) {
   const batches = await journalRecords(stateDir, `scout:${name}`, sha);
-  return new Map(batches.filter(({ status, stepId }) => status === 'succeeded' && stepId.startsWith('batch:'))
+  return new Map(batches.filter(({ status, stepId }) => status === 'succeeded' && batchIds.includes(stepId))
     .flatMap(({ stepId }) => reportFiles(join(stateDir, 'reports', name, sha, `${stepId.replaceAll(':', '-')}.json`))));
 }
 
@@ -104,11 +104,11 @@ async function rescan(cwd: string, settings: NightSettings, runner: Runner, date
   } finally { setup.close(); }
 }
 
-export async function measure(cwd: string, settings: NightSettings, runner: Runner, date: string, sha: string | null, shipments: Shipment[]): Promise<Measurement> {
+export async function measure(cwd: string, settings: NightSettings, runner: Runner, date: string, sha: string | null, batchIds: string[], shipments: Shipment[]): Promise<Measurement> {
   let result: Measurement = { files: [], before: null, after: null, error: null };
   try {
     if (!sha) throw new Error('Scout did not finish a scan for this shift.');
-    const before = await baseline(settings.stateDir, settings.name, sha);
+    const before = await baseline(settings.stateDir, settings.name, sha, batchIds);
     const files = [...new Set(shipments.length ? shipments.map(({ file }) => file) : before.keys())].sort((a, b) => a.localeCompare(b));
     result = compareReports(files, before);
     if (!shipments.length) return { ...result, error: 'No tests shipped; no post-shipment measurement.' };

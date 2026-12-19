@@ -15,11 +15,13 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
   if (typeof value?.opening !== 'string' || typeof value.headline !== 'string' || !Array.isArray(value.holes) || value.holes.length !== facts.shipping.length) return null;
   const pieces = [value.opening, value.headline, ...value.holes];
   const validText = (text: unknown): text is string => typeof text === 'string' && text.length > 0 && text.length <= 350 && oneLine(text) === text;
-  if (!pieces.every(validText) || (value.opening.match(/[.!?](?: |$)/g) ?? []).length > 2) return null;
+  if (!pieces.every(validText) || (value.opening.match(/[.!?](?: |$)/g) ?? []).length > 2 ||
+      (value.headline.match(/[.!?](?: |$)/g) ?? []).length > 1) return null;
   const source = JSON.stringify(facts);
   const allowedNumbers = new Set(numbers(source));
   const allowedLinks = new Set(facts.shipping.map(({ pr }) => pr.url));
   if (pieces.some((piece) => numbers(piece).some((number) => !allowedNumbers.has(number)) || links(piece).some((url) => !allowedLinks.has(url)) ||
+      ['score', 'improv', '%', 'www.'].some((word) => piece.toLowerCase().includes(word)) ||
       // The code attaches verified links; exclude alternate Markdown link and HTML targets.
       ['[', ']', '<', '>', '`'].some((symbol) => piece.includes(symbol)))) return null;
   return { opening: value.opening, headline: value.headline, holes: value.holes };
@@ -36,7 +38,7 @@ function holes(facts: Facts, wording: Wording | null) {
     const name = fileLabel(file);
     const fallback = evidence ? `The tests now catch a change from ${oneLine(evidence.original)} to ${oneLine(evidence.mutation)} at ${evidence.label}.`
       : `The tests exercise mutations in ${name}.`;
-    return `${pending ? `The PR for ${name} opened, but verification of the delivered tests was not recorded.` : wording?.holes[index] ?? fallback} ${pr.url}`;
+    return `${pending ? `The PR for ${name} opened, but its final shipment record is incomplete.` : wording?.holes[index] ?? fallback} ${pr.url}`;
   }));
 }
 

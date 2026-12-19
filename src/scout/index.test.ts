@@ -110,6 +110,15 @@ describe('Scout', () => {
     expect(replayLog).toMatch(/"step":"summary:[0-9a-f]+","event":"replayed","duration":0/);
   });
 
+  it('takes the journaled pin instead of asking for a new remote HEAD', async () => {
+    await run();
+    sha = newSha;
+    calls.length = 0;
+    expect(await runScout(root, { stateDir, target: 'date-fns' }, runner, () => Promise.resolve(oldSha))).toBe(6);
+    expect(calls.some(({ args }) => args[0] === 'ls-remote')).toBe(false);
+    expect(readFileSync(join(stateDir, 'survivors.json'), 'utf8')).toContain(oldSha);
+  });
+
   it('refreshes the Stryker config on resume when the template changes', async () => {
     const template = join(root, 'templates', 'stryker.gs.mjs.template');
     const config = join(packageDir, 'stryker.gs.mjs');

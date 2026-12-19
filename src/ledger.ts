@@ -63,7 +63,7 @@ export function verifyLedger(stateDir: string): { count: number; latestHash: str
 }
 
 export function recordReport(stateDir: string, target: string, night: string, hashes: Record<string, string>) {
-  const id = digest(JSON.stringify(['night-report', target, night]));
+  const id = digest(JSON.stringify(['night-report', target, night, hashes]));
   const ledger = openProofLedger(stateDir);
   try {
     const prior = requireIntact(ledger).entries.find(({ decision }) => decision.id === id);

@@ -39,14 +39,23 @@ const planReasons = new Set(['usage_limit', 'usage_limit_exceeded', 'subscriptio
 
 function resetTime(value: string | number | undefined): number | null {
   const timestamp = typeof value === 'number' ? (value < 1e12 ? value * 1000 : value) : Date.parse(value ?? '');
-  return Number.isFinite(timestamp) ? timestamp : null;
+  return Number.isFinite(timestamp) && Math.abs(timestamp) <= 8.64e15 ? timestamp : null;
 }
 
-export function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
+function resetInText(text: string) {
+  const position = ['resets at ', 'reset at '].map((marker) => {
+    const index = text.indexOf(marker);
+    return index === -1 ? -1 : index + marker.length;
+  }).find((index) => index >= 0);
+  if (position === undefined) return null;
+  return resetTime(/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})/.exec(text.slice(position))?.[0]);
+}
+
+function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
   const text = [result.error, ...reasons].filter(Boolean).join(' ').toLowerCase();
   if (!result.usage_limit && !reasons.some((reason) => planReasons.has(reason ?? '')) &&
       !['usage limit', 'subscription limit', 'plan limit', 'quota exceeded', 'rate limit exceeded'].some((phrase) => text.includes(phrase))) return undefined;
-  return { reason: result.usage_limit?.reason ?? 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) };
+  return { reason: result.usage_limit?.reason ?? 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) ?? resetInText(text) };
 }
 
 export function parseTirionResult(stdout: string, execution?: { code: number | null; elapsedMs: number }): TirionRun {
@@ -101,9 +110,13 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   const disconnected = () => new Error('Tirion lost its provider connection (exit 75); this attempt can be resumed.');
   try {
     const result = parseTirionResult(stdout, { code, elapsedMs });
-    if (code === 75 && !result.usageLimit) throw disconnected();
-    return result;
+    const inferred = result.status !== 'completed' ? usageLimit({ error: stderr }, []) : undefined;
+    if (code === 75 && !result.usageLimit && !inferred) throw disconnected();
+    return inferred && !result.usageLimit ? { ...result, usageLimit: inferred } : result;
   } catch (error) {
+    const inferred = usageLimit({ error: stderr }, []);
+    if (inferred) return { status: 'incomplete', reply: { answer: null, tokens: null, subscription_covered_usd_micros: null },
+      diagnostic: inferred.reason, limit: null, usageLimit: inferred };
     if (code === 75) throw disconnected();
     const message = error instanceof Error ? error.message : String(error);
     const detail = stderr.trim().slice(-1000);

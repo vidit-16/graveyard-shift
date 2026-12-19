@@ -19,8 +19,14 @@ import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
 
+function labelFor(item: Survivor) {
+  const folder = posix.basename(posix.dirname(item.file));
+  const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
+  return `${folder} ${location}`;
+}
+
 type Candidate = Survivor & { key: string };
-interface Summary { target?: string; sha?: string; survivors: Candidate[] }
+interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[] }
 
 function candidateIdentity(stepId: string): string {
   if (stepId.startsWith('src/')) return stepId;
@@ -84,7 +90,7 @@ export class HuntTempFailure extends Error {
 }
 
 export type Unfinished = { key: string; error?: string };
-export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; excluded?: ReadonlySet<string> };
+export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string> };
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
   runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
@@ -110,6 +116,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const packageDir = join(worktree, target.packageDir);
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
+      if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
         if (night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
@@ -182,7 +189,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             })]);
             completedSteps.add(candidate.identity);
             unfinished.delete(key);
-            night.write('system', `${key} -> covered by ${approved.key}`);
+            night.write('system', `${labelFor(candidate.item)} -> covered by ${labelFor(byKey.get(approved.key)?.item ?? candidate.item)}`);
           }
         }
         // Recover an approval that was finalized just before its covered outcomes.
@@ -197,9 +204,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (!admitted) continue;
           }
           const started = Date.now();
-          const folder = posix.basename(posix.dirname(item.file));
-          const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
-          const label = `${folder} ${location}`;
+          const label = labelFor(item);
           const readable = { roleFailed: false };
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;

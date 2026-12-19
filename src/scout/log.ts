@@ -18,6 +18,7 @@ export function nightDate(now: number): string {
 }
 
 export const nightLabel = (date: string, target?: string) => !target || target === 'date-fns' ? date : `${date}-${target}`;
+export const nightLogLock = (stateDir: string, date: string, target: string) => join(stateDir, `night-log-${nightLabel(date, target)}.sqlite`);
 
 export function createNightLog(projectDir: string, priorNight?: string, target?: string) {
   const dir = join(projectDir, 'runs');

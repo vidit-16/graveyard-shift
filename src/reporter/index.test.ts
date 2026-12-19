@@ -25,9 +25,12 @@ describe('morning report', () => {
     const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
       GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_REPORT_MODEL: 'p/report' }, cwd, ['--for', '20m']);
     const run = vi.fn(() => Promise.reject(new Error('No shipped PRs to measure')));
-    const capture = vi.fn(() => Promise.resolve({ stdout: JSON.stringify({ outcome: { status: 'completed' },
+    const capture = vi.fn(({ cwd: input }: { cwd: string }) => {
+      expect(readFileSync(join(input, 'facts.json'), 'utf8')).toContain('"target": "demo"');
+      return Promise.resolve({ stdout: JSON.stringify({ outcome: { status: 'completed' },
         final_text: JSON.stringify({ opening: 'A quiet 983421 hours.', headline: 'Nothing escaped.', holes: [] }), usage: { session: { input_tokens: 28, output_tokens: 9 } } }),
-      stderr: '', code: 0, signal: null }));
+      stderr: '', code: 0, signal: null });
+    });
     const runner: CaptureRunner = { run, capture };
     const jobs: string[] = [];
     const services: NightServices = { now: () => now, sleep: (ms) => { now += ms; return Promise.resolve(); }, preflight: () => Promise.resolve(),

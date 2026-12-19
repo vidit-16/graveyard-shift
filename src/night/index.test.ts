@@ -43,7 +43,7 @@ describe('night shift', () => {
     ]);
   });
 
-  it.each(['start', 'scout:attempt:1', 'scout', 'analyst:attempt:1', 'analyst', 'round:1', 'hunt:1:attempt:1', 'hunt:1',
+  it.each(['start', 'announced', 'scout:attempt:1', 'scout', 'analyst:attempt:1', 'analyst', 'round:1', 'hunt:1:attempt:1', 'hunt:1',
     'ship:1:attempt:1', 'ship:1', 'exhausted', 'reporter:attempt:1', 'reporter', 'finished'])('recovers after interruption at %s', async (cut) => {
     services.afterStep = (id) => { if (id === cut) throw new Error('interrupted'); };
     await expect(runNight(options, services)).rejects.toThrow('interrupted');
@@ -75,7 +75,7 @@ describe('night shift', () => {
       return normal(job);
     };
     await runNight(options, services);
-    expect(pauses.filter(Boolean)).toEqual([10_000, 10_000, 20_000, 40_000, 80_000]);
+    expect(pauses.filter(Boolean)).toEqual([10_000, 10_000, 10_000, 20_000, 40_000, 80_000]);
     expect(messages.filter((line) => line.startsWith('network'))).toEqual(['network unavailable; waiting', 'network restored']);
     expect(messages.filter((line) => line.includes('exit 75'))).toHaveLength(5);
     expect(jobs.at(-1)?.phase).toBe('reporter');
