@@ -122,11 +122,12 @@ function mergeImports(base: string, replacements: readonly string[]) {
     }
   }
   // Keep the file's existing specifiers in order and sort additions within each gap.
-  const names = additions.flatMap((list, at) => [...list.sort(), ...existing.slice(at, at + 1)]);
-  const left = /^\s*/.exec(parts.list)?.[0] ?? '';
-  const right = /\s*$/.exec(parts.list)?.[0] ?? '';
+  const names = additions.flatMap((list, at) => [...list.sort((a, b) => a < b ? -1 : a > b ? 1 : 0), ...existing.slice(at, at + 1)]);
+  const left = parts.list.slice(0, parts.list.length - parts.list.trimStart().length);
+  const content = parts.list.trimEnd();
+  const right = parts.list.slice(content.length);
   const comma = parts.list.includes(',') && !/,\s/.test(parts.list) ? ',' : ', ';
-  return `${parts.prefix}{${left}${names.join(comma)}${parts.list.trimEnd().endsWith(',') ? ',' : ''}${right}}${parts.suffix}`;
+  return `${parts.prefix}{${left}${names.join(comma)}${content.endsWith(',') ? ',' : ''}${right}}${parts.suffix}`;
 }
 
 export function applyEdits(base: readonly string[], edits: readonly Edit[]): string[] {

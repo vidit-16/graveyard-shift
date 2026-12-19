@@ -35,3 +35,10 @@ it('keeps different insertion positions and unites overlapping import additions 
     ...edit(extend('describe, afterEach, expect, it, vi', insert(8, second)))]);
   expect(result).toEqual(["import { describe, afterEach, expect, it, vi } from 'vitest';", ...base.slice(1, 5), ...first, ...base.slice(5, 8), ...second, ...base.slice(8)]);
 });
+
+it('sorts additions by code unit without reordering existing imports or changing brace whitespace', () => {
+  const original = "import {\tz, a,\u00a0\t} from 'vitest';";
+  const edits = ['lower', '_name', 'Upper'].flatMap((name) => patchEdits([original], path,
+    `${header}@@ -1 +1 @@\n-${original}\n+import { z, ${name}, a } from 'vitest';\n`));
+  expect(applyEdits([original], edits)).toEqual(["import {\tz, Upper, _name, lower, a,\u00a0\t} from 'vitest';"]);
+});
