@@ -57,13 +57,14 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
       const [first, ...others] = claims;
       if (!first) throw new Error('A proposal must claim at least one survivor.');
       // An identical block contributes no new test name, but can still prove another kill.
+      let verifiedPassing: string[] | undefined;
       const verification = await verify(runner, packageDir, testCommand, first, join(dir, 'mutation.json'),
-        text === prior ? baseline : passing, others, true);
+        text === prior ? baseline : passing, others, true, (names) => { verifiedPassing = names; });
       if (verification.verdict === 'rejected') {
         result.dropped.push({ key: proposal.key, reason: `${verification.failedCheck}: ${verification.evidence}` });
         continue;
       }
-      passing = await capturePassingTests(runner, packageDir, testCommand, survivor);
+      passing = verifiedPassing ?? await capturePassingTests(runner, packageDir, testCommand, survivor);
       prior = text;
       edits.push(...incoming);
       result.claims = claims;

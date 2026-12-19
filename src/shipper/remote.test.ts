@@ -40,6 +40,7 @@ it('uses REST and one-command Git authentication without credentials in URLs, ar
     if (parsed.pathname === '/user') return Response.json({ login: 'alice' });
     if (parsed.pathname.endsWith('/pulls') && init?.method === 'GET') {
       expect(parsed.searchParams.get('head')).toBe(`alice:${head}`);
+      expect(parsed.searchParams.get('state')).toBe('open');
       return Response.json([]);
     }
     if (parsed.pathname.endsWith('/pulls')) {
@@ -63,6 +64,28 @@ it('uses REST and one-command Git authentication without credentials in URLs, ar
   expect(await remote.open(head, 'Add tests.', 'They pass.')).toEqual({ number: 12, url: 'https://github.com/alice/project/pull/12' });
   fetcher.mockRejectedValue(new Error(token));
   await expect(remote.find(head)).rejects.toThrow(/^GitHub request failed\.$/);
+});
+
+it('finds an open PR with the same test change on a different branch, not a similar patch', async () => {
+  const branch = { ref: 'existing', sha, repo: { full_name: settings.repo } };
+  const base = { ref: info.default_branch, sha: 'b'.repeat(40) };
+  const path = 'src/add/test.ts';
+  const patch = '@@ -1 +1,2 @@\n existing\n+new test';
+  const fetcher = vi.fn<Fetch>((input) => {
+    if (!(input instanceof URL)) throw new Error('Expected URL.');
+    if (input.pathname === '/user') return Promise.resolve(Response.json({ login: 'alice' }));
+    if (input.pathname.endsWith('/pulls')) {
+      expect(input.searchParams.get('state')).toBe('open');
+      return Promise.resolve(Response.json([{ number: 1, head: branch, base }, { number: 2, head: branch, base }]));
+    }
+    if (input.pathname.endsWith('/files')) return Promise.resolve(Response.json([{ filename: path, status: 'modified',
+      patch: input.pathname.endsWith('/1/files') ? `${patch} ` : patch }]));
+    return Promise.resolve(Response.json(info));
+  });
+  const remote = (await githubAccess(settings, target, fetcher))('.', { run: () => Promise.reject(new Error('Unexpected Git command.')) });
+  expect(await remote.findChange?.({ base: 'c'.repeat(40), path, blob: 'd'.repeat(40), patch })).toEqual({
+    pr: { number: 2, url: 'https://github.com/alice/project/pull/2' }, head: 'existing', sha, sameBase: false,
+  });
 });
 
 it.each([

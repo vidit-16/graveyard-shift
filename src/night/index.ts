@@ -4,18 +4,19 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { activity, journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { acquireLock } from '../scout/lock.js';
-import { nightDate } from '../scout/log.js';
+import { summarizeTime, timedRoles, type TimeSpent } from './time.js';
+import { counted, nightDate } from '../scout/log.js';
 import { trackNetwork } from './network.js';
 import { backoff } from './limits.js';
 import { safeModelError } from '../tirion.js';
 import type { LoginLaunch } from './logins.js';
 
 export const quarterHour = 15 * 60_000;
-export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null };
+export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null; rehearsal?: boolean; timeSpent?: TimeSpent };
 export type Phase = 'scout' | 'analyst' | 'hunt' | 'ship' | 'reporter';
 export type Job = { phase: Phase; id: string; shift: Shift; limit: number };
 export type PhaseResult = { started?: number; remaining?: number; sha?: string; batchIds?: string[]; note?: string };
-export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null };
+export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null; rehearsal?: boolean };
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
   preflight(): Promise<void>;
@@ -40,6 +41,17 @@ export async function claimDeadlineReview(journal: ScoutJournal): Promise<boolea
   if (await journal.completedResult('deadline-review') !== undefined) return false;
   await nightStep(journal, 'deadline-review', () => true);
   return true;
+}
+
+const localClock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
+async function restartMessage(options: NightOptions, shift: Shift, fallback: number) {
+  const rows = (await Promise.all(['night', 'night-phase', 'scout', 'hunt', 'ship'].map((task) =>
+    journalRecords(options.stateDir, `${task}:${options.target}`, task.startsWith('night') ? shift.date : undefined)))).flat()
+    .filter(({ updatedAt }) => Date.parse(updatedAt) >= shift.start);
+  const latest = rows.reduce((time, { updatedAt }) => Math.max(time, Date.parse(updatedAt)), shift.start);
+  const kept = rows.filter(({ status, stepId }) => status === 'succeeded' && !/^(?:restart|time|call-started|network-wait):/.test(stepId)).length;
+  return `restarted after the process stopped (last recorded activity ${localClock.format(Math.min(latest, fallback))}); ${String(kept)} finished steps kept, none redone`;
 }
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -148,23 +160,18 @@ export async function runNight(options: NightOptions, services: NightServices): 
       const log = frozen ? (message: string) => { console.warn(message); } : (message: string) => { services.log(date, message); };
       if (!previous) await services.preflight();
       await services.checkLogins(previous ? { deadline: previous.deadline } : { duration: options.duration }, log);
-      const shift = await nightStep(journal, 'start', () => {
+      const shift: Shift = await nightStep(journal, 'start', () => {
         const start = services.now();
-        return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max };
+        return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max, ...(options.rehearsal ? { rehearsal: true } : {}) };
       }, services.afterStep);
+      const restart = previous && !frozen ? await restartMessage(options, shift, services.now()) : undefined;
       await nightStep(journal, 'announced', () => {
-        services.log(date, `shift started; stop starting survivors at ${new Date(shift.deadline).toISOString()}`);
+        services.log(date, `${shift.rehearsal ? 'Rehearsal: ' : ''}shift started; stop starting survivors at ${localClock.format(shift.deadline)} local time`);
         return true;
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);
       const phase = phaseRunner(journal, services, shift, network);
-      if (previous) {
-        await nightStep(journal, `restart:${randomUUID()}`, () => {
-          const message = `night restarted at ${new Date(services.now()).toISOString()}`;
-          if (!frozen) services.log(date, message);
-          return message;
-        });
-      }
+      if (restart) await nightStep(journal, `restart:${randomUUID()}`, () => { services.log(date, restart); return restart; });
       const heartbeat = await services.heartbeat(date);
       const monitor = services.monitor?.(date, network.sample);
       try {
@@ -173,6 +180,17 @@ export async function runNight(options: NightOptions, services: NightServices): 
           await phase('analyst');
           await rounds(journal, services, shift, phase);
         } finally { await monitor?.(); }
+        shift.timeSpent = await nightStep(journal, 'time-spent', async () => {
+          const summary = await summarizeTime(options.stateDir, options.target, shift, services.now());
+          if (!frozen) {
+            for (const role of timedRoles) {
+              const { count, minutes } = summary.roles[role];
+              services.log(date, `${role} time: ${String(minutes)} min (${role === 'shipping' ? counted(count, 'delivery', 'deliveries') : counted(count, 'activity', 'activities')})`);
+            }
+            services.log(date, `paused: ${String(summary.pausedMinutes)} min; network wait: ${String(summary.networkWaitMinutes)} min`);
+          }
+          return summary;
+        });
         const report = await phase('reporter');
         await nightStep(journal, 'finished', () => true, services.afterStep);
         return report === null ? 'report unavailable' : 'finished';

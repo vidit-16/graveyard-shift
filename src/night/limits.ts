@@ -208,9 +208,11 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
             recovered = undefined;
             throw new ModelInterruption('request', `${check}, but this call failed again: ${safeModelError(error.message)}`, error.details, role);
           }
+          // Preserve the verdict of a call already in flight, even if its normal timeout
+          // falls after cutoff. Only another invocation is subject to the deadline.
+          if (error.kind === 'timeout' && (online || services.now() >= services.deadline)) { recovered = undefined; throw error; }
           await checkDeadline();
           if (online) {
-            if (error.kind === 'timeout') { recovered = undefined; throw error; }
             last = { error, model };
             break;
           }

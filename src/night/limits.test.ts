@@ -213,6 +213,22 @@ describe('provider pauses', () => {
     expect(health).not.toHaveBeenCalled();
   });
 
+  it('records a pre-cutoff reviewer call that reaches its own timeout after cutoff', async () => {
+    const { services, models, health } = setup();
+    services.deadline = 2000;
+    const record = vi.fn<PlanServices['record']>(() => Promise.resolve());
+    services.record = record;
+    const invoke = vi.fn(async () => {
+      await services.sleep(8000);
+      throw new ModelInterruption('timeout', 'Reviewer timed out.');
+    });
+    const { call } = planCalls(models, undefined, services);
+    await expect(call('reviewer', models.reviewer.primary, invoke)).rejects.toMatchObject({ kind: 'timeout' });
+    expect(record).toHaveBeenLastCalledWith(expect.stringMatching(/^call:/), expect.objectContaining({ status: 'timeout', elapsed: 8000 }));
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(health).not.toHaveBeenCalled();
+  });
+
   it('does not probe at the deadline if no review is waiting', async () => {
     const { health, services, models } = setup();
     services.deadline = 1000;

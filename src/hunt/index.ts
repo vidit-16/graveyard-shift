@@ -89,6 +89,7 @@ export class HuntTempFailure extends Error {
 export type Unfinished = { key: string; error?: string };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
   priority?: (key: string, waitingForReview: boolean) => number;
+  recordTime?: (sample: import('../night/time.js').Timing) => Promise<void>;
   onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
 };
 
@@ -143,7 +144,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const labelFor = survivorLabels(summary.survivors);
       if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
-        if (night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
+        if (!options.night && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
         return [];
       }
@@ -187,7 +188,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
         })).sort((a, b) => ready && options.priority ? options.priority(a.key, ready.has(a.identity)) - options.priority(b.key, ready.has(b.identity)) : 0);
-        if (night.resumed) {
+        if (!options.night && night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
           const kept = [...completedSteps].filter((id) => setupIds.has(id) || identities.has(candidateIdentity(id))).length;
@@ -244,10 +245,12 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             // Old Scout summaries have correct positions but truncated excerpts and keys.
             const survivor = key === item.key ? item : { ...item, key,
               ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+            const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {
               let interruption: ModelInterruption | undefined;
               try {
                 const [record] = await runSteps(journal, log, [logged(id, async () => {
+                  timings.length = 0;
                   try { return { result: await action() }; }
                   catch (error) {
                     if (error instanceof ModelInterruption) {
@@ -255,6 +258,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
                       if (error.kind !== 'provider') throw new Error(`Model call deferred: ${error.kind}`, { cause: error });
                     }
                     throw error;
+                  } finally {
+                    for (const timing of timings) await options.recordTime?.(timing);
                   }
                 })]);
                 if (!record) throw new Error(`Missing journal result for ${id}.`);
@@ -263,9 +268,12 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             };
             const read: ReadStep = async <T extends JsonValue>(id: string) => await journal.completedResult(id) as T | undefined;
             const handoff = huntMailbox(stateDir, name, sha, identity, (id, event) => { log(id, event, 0); },
-              (from, to) => { night.write(from, `${label} -> handed to ${to}`); });
+              (from, to) => { if (to !== 'reporter') night.write(`${from} → ${to}`, label); });
             const roleLog: RoleLog = (role, event, duration, error) => {
               log(`${role}:${identity}`, event, duration, error);
+              if (event !== 'started' && (role === 'writer' || role === 'reviewer' || role === 'verifier')) {
+                timings.push({ role, keys: [key], elapsedMs: duration });
+              }
               if (event === 'started' && role !== 'writer' && role !== 'reviewer') return;
               const unfinished = event === 'infrastructure failure';
               if (unfinished) readable.roleFailed = true;

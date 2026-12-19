@@ -7,11 +7,15 @@ import { commitPattern } from '../scout/setup.js';
 import { repoPattern, type ShipSettings } from './settings.js';
 
 export type PullRequest = { number: number | null; url: string; openedAt?: number };
+export type TestChange = { base: string; path: string; blob: string; patch: string };
+export type ExistingPR = { pr: PullRequest; head: string; sha: string; sameBase: boolean };
 export type Label = 'sonarqube-passed' | 'needs-you';
 export type Remote = {
   branch(head: string): Promise<string | null>;
   push(head: string, sha: string): Promise<void>;
   find(head: string): Promise<PullRequest | null>;
+  findChange?(change: TestChange): Promise<ExistingPR | null>;
+  fetchHead(head: string, sha: string): Promise<void>;
   open(head: string, title: string, body: string): Promise<PullRequest>;
   label(pr: PullRequest, label: Label): Promise<void>;
 };
@@ -109,13 +113,36 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
     return { number: data.number, url: `https://github.com/${repo}/pull/${String(data.number)}`,
       ...(Number.isFinite(openedAt) ? { openedAt } : {}) };
   };
+  type PR = { number?: number; created_at?: string; base?: { ref?: string; sha?: string };
+    head?: { ref?: string; sha?: string; repo?: { full_name?: string } } };
+  const ownHead = (pr: PR) => pr.head?.repo?.full_name?.toLowerCase() === repo.toLowerCase();
   return (cwd: string, runner: Runner): Remote => ({
     ...gitActions(runner, cwd, `https://github.com/${repo}.git`, token),
     async find(head) {
-      const query = new URLSearchParams({ state: 'all', head: `${owner}:${head}` });
-      const prs = await request<{ number?: number; created_at?: string; head?: { ref?: string; repo?: { full_name?: string } } }[]>(`${root}/pulls?${query.toString()}`);
-      const match = prs.find((pr) => pr.head?.ref === head && pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase());
+      const query = new URLSearchParams({ state: 'open', head: `${owner}:${head}` });
+      const prs = await request<PR[]>(`${root}/pulls?${query.toString()}`);
+      const match = prs.find((pr) => pr.head?.ref === head && ownHead(pr));
       return match ? toPR(match) : null;
+    },
+    async findChange(change) {
+      for (let page = 1; ; page++) {
+        const query = new URLSearchParams({ state: 'open', base, per_page: '100', page: String(page) });
+        const prs = await request<PR[]>(`${root}/pulls?${query.toString()}`);
+        for (const entry of prs) {
+          const head = entry.head?.ref;
+          const sha = entry.head?.sha;
+          if (!ownHead(entry) || !head || !sha || !commitPattern.test(sha) || entry.base?.ref !== base) continue;
+          const pr = toPR(entry);
+          const files = await request<{ filename?: string; status?: string; sha?: string; patch?: string }[]>(`${root}/pulls/${String(pr.number)}/files?per_page=2`);
+          const [file] = files;
+          if (files.length !== 1 || file?.filename !== change.path || file.status !== 'modified') continue;
+          const sameBase = entry.base.sha === change.base;
+          if ((sameBase && file.sha === change.blob) || (change.patch !== '' && file.patch?.replace(/\r?\n$/, '') === change.patch)) {
+            return { pr, head, sha, sameBase };
+          }
+        }
+        if (prs.length < 100) return null;
+      }
     },
     async open(head, title, body) {
       return toPR(await request(`${root}/pulls`, 'POST', { head, base, title, body }));
@@ -171,6 +198,10 @@ function gitActions(runner: Runner, cwd: string, url: string, token?: string) {
       return sha;
     },
     async push(head: string, sha: string) { await git(['push', '--', url, `${sha}:refs/heads/${head}`]); },
+    async fetchHead(head: string, sha: string) {
+      await git(['fetch', '--no-tags', '--', url, `refs/heads/${head}`]);
+      if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== sha) throw new Error('The remote PR branch changed before repair.');
+    },
   };
 }
 

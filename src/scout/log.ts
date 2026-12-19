@@ -21,7 +21,7 @@ export function nightDate(now: number): string {
 export const nightLabel = (date: string, target?: string) => !target || target === 'date-fns' ? date : `${date}-${target}`;
 export const nightLogLock = (stateDir: string, date: string, target: string) => join(stateDir, `night-log-${nightLabel(date, target)}.sqlite`);
 
-export function createNightLog(projectDir: string, priorNight?: string, target?: string) {
+export function createNightLog(projectDir: string, priorNight?: string, target?: string, rehearsal = false) {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });
   const now = Date.now();
@@ -31,17 +31,17 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
   const file = join(dir, `night-${nightLabel(date, target)}.log`);
   let resumed = false;
   try {
-    writeFileSync(file, `Graveyard Shift — night of ${date} (${utc})\n`, { flag: 'wx' });
+    writeFileSync(file, `Graveyard Shift${rehearsal ? ' — Rehearsal' : ''} — night of ${date} (${utc})\n`, { flag: 'wx' });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
     resumed = true;
   }
-  return { date, file, resumed, write(role: Role, message: string, duration?: number) {
+  return { date, file, resumed, write(role: Role | `${CrewRole} → ${CrewRole}`, message: string, duration?: number) {
     const time = new Date(Date.now());
     const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
     const seconds = Math.round((duration ?? 0) / 1000);
     const elapsed = seconds > 0 ? ` (${String(seconds)}s)` : '';
-    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${oneLine(message)}${elapsed}\n`);
+    appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${oneLine(message).replace(/\b(?:[a-f\d]{64}|[a-f\d]{40})\b/gi, (hash) => hash.slice(0, 12))}${elapsed}\n`);
   } };
 }
 

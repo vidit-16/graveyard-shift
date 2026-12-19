@@ -1,5 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { orderCandidates } from '../hunt/order.js';
+import { counted } from '../scout/log.js';
 import { gitRunner } from '../scout/setup.js';
 import type { Runner } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
@@ -43,18 +45,27 @@ export function rank(target: string, sha: string, items: Survivor[], churn: Map<
 }
 
 export async function runAnalyst(options: { stateDir: string; target: string; sha: string; items: Survivor[]; packageDir: string;
-  project?: string; start: number; runner: Runner; log: (message: string) => void; fetcher?: Fetch }): Promise<Analysis> {
+  project?: string; rehearsal?: boolean; start: number; runner: Runner; log: (message: string) => void; fetcher?: Fetch }): Promise<Analysis> {
   const { stateDir, target, sha, items, packageDir, project, start, runner, log } = options;
-  const notes: string[] = [];
+  const notes: string[] = options.rehearsal ? ['Rehearsal.'] : [];
   const sonar = project ? await sonarMetrics(project, packageDir, options.fetcher ?? fetch).catch(() => null) : null;
-  if (!sonar) notes.push(`${project ? 'SonarQube unavailable' : 'No SonarQube project configured'}; ranked using Git churn and mutation kind only.`);
-  else notes.push('Used public SonarQube metrics. Line execution comes from Stryker NoCoverage, not SonarQube.');
+  if (!sonar) notes.push(`${project ? 'Could not reach SonarQube or read its metrics' : 'No SonarQube project configured'}; ranked using Git churn and mutation kind only.`);
+
   const checkout = join(stateDir, 'work', target, 'scout', packageDir);
   const since = new Date(start);
   since.setUTCFullYear(since.getUTCFullYear() - 1);
   const stdout = await gitRunner(runner)(['log', `--since=${since.toISOString()}`, '--format=', '--name-only', '-z', '--relative', sha, '--', 'src'], checkout, true)
     .catch(() => { notes.push('Git churn unavailable; churn contributed no points.'); return ''; });
-  const result = rank(target, sha, items, parseChurn(stdout), sonar, notes.join(' '));
+  const result = rank(target, sha, items, parseChurn(stdout), sonar?.metrics ?? null, '');
+  if (sonar && project) {
+    const { revision, metrics } = sonar;
+    const analysis = revision ? `analysis of ${revision.slice(0, 12)}` : 'analysis commit unavailable';
+    const mismatch = revision && !sha.toLowerCase().startsWith(revision.toLowerCase()) ? `; differs from Scout commit ${sha.slice(0, 12)}` : '';
+    const first = orderCandidates(items.map((item) => ({ item, failures: 0, score: result.survivors[survivorKey(item)] ?? 0 })))[0]?.item.file;
+    const { smells, bugs } = (first && metrics.get(first)) || emptyMetrics();
+    notes.unshift(`ranked ${counted(items.length, 'survivor')} with SonarQube (${project}, ${analysis}${mismatch})${first ? `: first up ${first} (${counted(smells, 'code smell')}, ${counted(bugs, 'bug')})` : ''}.`);
+  }
+  result.note = notes.join(' ');
   const file = join(stateDir, 'analysis.json');
   writeFileSync(`${file}.tmp`, JSON.stringify(result, null, 2) + '\n');
   renameSync(`${file}.tmp`, file);

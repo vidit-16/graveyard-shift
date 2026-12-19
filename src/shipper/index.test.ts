@@ -173,7 +173,8 @@ function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) 
     if (url.pathname === '/api/qualitygates/project_status') {
       expect(url.searchParams.get('projectKey')).toBe(settings.sonarProject);
       expect(new Headers(init?.headers).has('authorization')).toBe(false);
-      return Response.json({ projectStatus: { status: confirmStatus.shift() ?? statuses[pushed.length - 1] ?? 'NONE' } });
+      return Response.json({ projectStatus: { status: confirmStatus.shift() ?? statuses[pushed.length - 1] ?? 'NONE',
+        conditions: [{ status: 'ERROR', metricKey: 'new_coverage', actualValue: '70', errorThreshold: '80' }] } });
     }
     if (url.pathname.startsWith('/api/ce/')) return new Response(null, { status: 401 });
     if (url.pathname === '/api/project_pull_requests/list') {
@@ -260,9 +261,9 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   for (const file of readdirSync(logs)) expect(readFileSync(join(logs, file), 'utf8')).not.toContain(secret);
   const night = readdirSync(logs).find((file) => file.startsWith('night-'));
   const milestones = readFileSync(join(logs, night ?? 'missing'), 'utf8');
-  expect(milestones.match(/handed to shipper/g)).toHaveLength(1);
-  expect(milestones.match(/handed to reporter/g)).toHaveLength(1);
-  expect(milestones.match(/add -> PR #1 opened, SonarQube passed/g)).toHaveLength(1);
+  expect(milestones.match(/reviewer → shipper {2}add/g)).toHaveLength(1);
+  expect(milestones).not.toContain('handed to reporter');
+  expect(milestones.match(/add -> PR #1 reused, SonarQube passed/g)).toHaveLength(1);
   expect(milestones.match(/add -> 1 test combined, 1 survivor killed/g)).toHaveLength(1);
   expect(milestones.match(/add -> pushed graveyard-shift\//g)).toHaveLength(1);
   expect(await ship()).toEqual([]);
@@ -311,6 +312,7 @@ it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis 
   }
   const [result] = await ship();
   expect(result?.gate).toBe(status === 'OK' ? 'passed' : 'failed');
+  if (status === 'ERROR') expect(result?.error).toBe('SonarQube quality gate failed: new_coverage: 70 (threshold 80).');
   expect(result?.sha).toBe(pushed[1]);
   expect(labels).toEqual([status === 'OK' ? 'sonarqube-passed' : 'needs-you']);
   expect(issuesRead).toBe(1);
@@ -412,7 +414,7 @@ it('waits when the public PR analysis and quality gate disagree', async () => {
   expect(issuesRead).toBe(0);
 }, 60_000);
 
-it('ships the newest approval and resumes a numbered batch for later approvals the same night', async () => {
+it.each([true, false])('resumes a later batch with a suffix only if the plain branch exists (%s)', async (occupied) => {
   scout([mutant(1), mutant(2)]);
   await approve(mutant(1), 'test 1\nnewest approval', 'changed-prompt');
   statuses = ['OK', 'OK'];
@@ -421,12 +423,13 @@ it('ships the newest approval and resumes a numbered batch for later approvals t
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect(await git(['show', `${pushed[0] ?? ''}:${testPath}`], worktree)).toContain('newest approval');
   expect(await ship()).toEqual([]);
+  const firstHead = [...openedHeads.keys()][0] ?? '';
+  if (!occupied) { branches.delete(`refs/heads/${firstHead}`); openedHeads.delete(firstHead); }
   await approve(mutant(2), 'test 2');
   await expect(ship((id) => { if (id.startsWith('pushed:')) throw new Error('Stopped after second batch push.'); }))
     .rejects.toThrow('Stopped after second batch push.');
   const [second] = await ship();
-  const firstHead = [...openedHeads.keys()][0];
-  expect(second).toMatchObject({ head: `${firstHead ?? ''}-2`, pr: { number: 2 }, survivors: [survivorKey(mutant(2))] });
+  expect(second).toMatchObject({ head: occupied ? `${firstHead}-2` : firstHead, pr: { number: 2 }, survivors: [survivorKey(mutant(2))] });
   expect(await git(['show', `${pushed[1] ?? ''}:${testPath}`], worktree)).toBe('old\ntest 2\nend\n');
   expect(pushed).toHaveLength(2);
   expect(await ship()).toEqual([]);
@@ -510,11 +513,35 @@ it('reports and seals a local PR without claiming a quality verdict', async () =
   expect(labels).toEqual([]);
 }, 60_000);
 
-it('stops a file rather than overwriting another commit on its branch', async () => {
-  ref = scanned;
-  const [result] = await ship();
-  expect(result?.error).toContain('Conflicting branch');
-  expect(result?.pr).toBeNull();
-  expect(pushed).toEqual([]);
+it('reuses the PR with the same test change instead of opening another', async () => {
+  const repo = join(root, 'repo');
+  const { patch } = await proposal(repo, mutant(1), 'test 1');
+  const otherHead = 'existing-tests';
+  let sameSha = '';
+  fetchOutage = (url, method) => {
+    if (url.pathname.endsWith('/pulls') && method === 'GET' && !url.searchParams.has('head')) {
+      sameSha = ref ?? '';
+      branches.set(`refs/heads/${otherHead}`, sameSha);
+      return Response.json([{ number: 42, base: { ref: 'main', sha: scanned }, head: { ref: otherHead, sha: sameSha, repo: { full_name: settings.repo } } }]);
+    }
+    if (url.pathname.endsWith('/pulls/42/files')) {
+      return Response.json([{ filename: testPath, status: 'modified', patch: patch.slice(patch.indexOf('\n@@ ') + 1).trimEnd() }]);
+    }
+    if (url.pathname === '/api/project_pull_requests/list') {
+      return Response.json({ pullRequests: [{ key: '42', analysisDate: 'now', status: { qualityGateStatus: 'OK' }, commit: { sha: sameSha } }] });
+    }
+  };
+  expect(await ship()).toMatchObject([{ head: otherHead, pr: { number: 42 }, gate: 'passed' }]);
   expect(prs).toBe(0);
+}, 60_000);
+
+it('does not overwrite an occupied branch and skips only occupied suffixes', async () => {
+  const { nightDate } = await import('../scout/log.js');
+  const original = `graveyard-shift/${nightDate(Date.now())}/add`;
+  branches.set(`refs/heads/${original}`, scanned);
+  branches.set(`refs/heads/${original}-2`, scanned);
+  const [result] = await ship();
+  expect(result).toMatchObject({ head: `${original}-3`, pr: { number: 1 } });
+  expect(branches.get(`refs/heads/${original}`)).toBe(scanned);
+  expect(branches.get(`refs/heads/${original}-2`)).toBe(scanned);
 }, 60_000);

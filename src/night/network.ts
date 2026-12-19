@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ScoutJournal } from '../journal.js';
 import { nightStep, type NightServices, type Shift } from './index.js';
 
@@ -33,12 +34,21 @@ export async function trackNetwork(journal: ScoutJournal, services: Pick<NightSe
     return pending;
   }
   const wait = async () => {
-    while (services.now() < shift.deadline) {
-      if (await sample()) return services.now() < shift.deadline;
-      const left = shift.deadline - services.now();
-      if (left > 0) await services.sleep(Math.min(networkInterval, left));
+    let start: number | undefined;
+    try {
+      while (services.now() < shift.deadline) {
+        if (await sample()) return services.now() < shift.deadline;
+        start ??= services.now();
+        const left = shift.deadline - services.now();
+        if (left > 0) await services.sleep(Math.min(networkInterval, left));
+      }
+      return false;
+    } finally {
+      if (start !== undefined) {
+        const span = { start, end: Math.min(shift.deadline, services.now()) };
+        await nightStep(journal, `network-wait:${randomUUID()}`, () => span);
+      }
     }
-    return false;
   };
   return { sample, wait, online: () => online };
 }

@@ -1,3 +1,5 @@
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { ConfigError, loadEnv, parseEffort, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { repoFromTarget } from '../shipper/remote.js';
@@ -24,10 +26,33 @@ function duration(args: readonly string[], hours: string | undefined) {
   return Math.floor(ms);
 }
 
+// The Tirion executable on the operator's PATH is the trust anchor. Compare the
+// executable itself, not its basename, version output, or self-reported identity.
+function executable(command: string, cwd: string, path = process.env.PATH) {
+  const suffix = process.platform === 'win32' && !/\.exe$/i.test(command) ? '.exe' : '';
+  const candidates = /[/\\]/.test(command) ? [resolve(cwd, command + suffix)]
+    : (path ?? '').split(delimiter).filter(isAbsolute).map((dir) => join(dir, command + suffix));
+  for (const file of candidates) {
+    try {
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return realpathSync(file);
+    } catch { /* Try the next PATH entry. */ }
+  }
+}
+
 export function parseNightSettings(env: Env, cwd: string, args: readonly string[] = []) {
   const hunt = parseHuntSettings(env, cwd);
+  const rehearsalTarget = hunt.target.toLowerCase() === 'rehearsal';
+  if (env.GS_SHIP?.trim() === 'github' && rehearsalTarget) throw new ConfigError('Rehearsal targets cannot ship to GitHub.');
+  const trusted = executable('tirion', cwd);
+  const configured = hunt.tirionBin === 'tirion' ? trusted : executable(hunt.tirionBin, cwd);
+  const rehearsal = rehearsalTarget || (hunt.tirionBin !== 'tirion' && (!trusted || configured !== trusted));
   const target = loadTarget(cwd, hunt.target);
   const ship = parseShipSettings(env, cwd, target);
+  if (ship.mode === 'github') {
+    if (rehearsal || !trusted) throw new ConfigError('GitHub shipping requires the real Tirion on PATH, not a stand-in (GS_TIRION_BIN).');
+    hunt.tirionBin = trusted;
+  }
   if (ship.mode === 'github' && repoFromTarget(target.repo)?.toLowerCase() !== ship.repo.toLowerCase()) {
     throw new ConfigError('GS_SHIP_REPO must match the GitHub repository in the target file.');
   }
@@ -39,7 +64,7 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
     reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
   const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
   const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
-  return { hunt, ship, target, plans, reportModel, reportEffort, sonarProject, stateDir: hunt.stateDir, name: hunt.target,
+  return { hunt, ship, target, rehearsal, plans, reportModel, reportEffort, sonarProject, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }

@@ -32,17 +32,20 @@ it('uses Sonar measures and findings without inventing coverage for automatic an
   const fetcher = vi.fn((url: URL | Request | string) => {
     const path = new URL(url instanceof Request ? url.url : url).pathname;
     if (path === '/api/measures/component_tree') return Promise.resolve(Response.json({ components: [
-      { key: component, path: `pkgs/core/${item.file}`, measures: [{ metric: 'cognitive_complexity', value: '41' }] },
+      { key: component, path: `pkgs/core/${item.file}`, measures: [{ metric: 'cognitive_complexity', value: '41' }, { metric: 'code_smells', value: '4' }] },
     ] }));
+    if (path === '/api/project_analyses/search') return Promise.resolve(Response.json({ analyses: [{ revision: 'a9739fb0123456789' }] }));
     if (path === '/api/issues/search') return Promise.resolve(Response.json({ issues: [{ component }, { component }] }));
     return Promise.resolve(Response.json({ hotspots: [{ component }] }));
   });
   try {
+    const log = vi.fn();
     await runAnalyst({ stateDir, target: 'test', sha: 'abc', items: [item], packageDir: 'pkgs/core', start, runner: { run: () => Promise.resolve('') },
-      project: 'demo', log: vi.fn(), fetcher });
+      project: 'demo', log, fetcher });
+    expect(log).toHaveBeenCalledExactlyOnceWith(`ranked 1 survivor with SonarQube (demo, analysis of a9739fb01234; differs from Scout commit abc): first up ${item.file} (4 code smells, 2 bugs).`);
     const analysis = readFileSync(join(stateDir, 'analysis.json'), 'utf8');
     expect(analysis).toContain('complexity 41, changed 0 times this year, 2 open bugs, 1 open hotspots, no SonarQube coverage data');
     expect(analysisScores(stateDir, 'test', 'abc')[survivorKey(item)]).toBe(73);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   } finally { rmSync(stateDir, { recursive: true, force: true }); }
 });

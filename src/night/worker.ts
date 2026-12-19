@@ -20,6 +20,7 @@ import { pauseHistory, planCalls } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
 import { checkModelHealth, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
+import { prepareNightFacts, type Timing } from './time.js';
 import { accountTracker, modelAttention, remoteAttention, remoteAttentionMarker, type AccountSignal, type RemoteAccount } from './attention.js';
 
 const checkParent = () => process.kill(Number(process.argv[3]), 0);
@@ -73,7 +74,8 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
     await nightStep(journal, `${remoteAttentionMarker}${randomUUID()}`, () => signal);
     observe(signal);
   };
-  return { ...plan, history, onAccess };
+  const recordTime = async (sample: Timing) => { await nightStep(journal, `time:${randomUUID()}`, () => sample); };
+  return { ...plan, history, onAccess, recordTime };
 }
 
 async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job, sha: string) {
@@ -83,7 +85,7 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
-    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority, onResult: queue.onResult });
+    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority, onResult: queue.onResult, recordTime: plan.recordTime });
   const remaining = unfinished.filter(({ key }) => queue.eligible(key)).length;
   if (!remaining || Date.now() >= job.shift.deadline) {
     try { await plan.wait(); }
@@ -104,25 +106,29 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
       return scout?.sha ? huntRound(cwd, settings, journal, job, scout.sha) : { note: 'No completed Scout scan to hunt.' };
     }
     case 'ship': {
-      const { onAccess } = await configurePlan(cwd, settings, journal, job);
+      const { onAccess, recordTime } = await configurePlan(cwd, settings, journal, job);
       const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
       const deferred = new Set<string>();
       for (;;) {
         const before = deferred.size;
         await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior,
-          onAccess, skipBatches: deferred, onDeferred: (epoch) => { deferred.add(epoch); } });
+          onAccess, recordTime, skipBatches: deferred, onDeferred: (epoch) => { deferred.add(epoch); } });
         if (deferred.size === before) break;
       }
       return {};
     }
-    case 'reporter': await runReporter(cwd, settings, journal, job.shift); return {};
+    case 'reporter': {
+      await prepareNightFacts(cwd, settings.name, journal, job.shift);
+      await runReporter(cwd, settings, journal, job.shift);
+      return {};
+    }
     case 'analyst': {
       const scout = await journal.completedResult('scout') as PhaseResult | undefined;
       if (!scout?.sha) return { note: 'No completed Scout scan to rank.' };
       const { survivors } = loadCandidates(settings.stateDir, settings.name);
       const log = createNightLog(cwd, job.shift.date, settings.name);
       const result = await runAnalyst({ stateDir: settings.stateDir, target: settings.name, sha: scout.sha, items: survivors,
-        packageDir: settings.target.packageDir, start: job.shift.start, runner: createRunner(settings.stateDir),
+        packageDir: settings.target.packageDir, rehearsal: job.shift.rehearsal ?? false, start: job.shift.start, runner: createRunner(settings.stateDir),
         ...(settings.sonarProject ? { project: settings.sonarProject } : {}), log: (message) => { log.write('analyst', message); } });
       return { note: result.note };
     }

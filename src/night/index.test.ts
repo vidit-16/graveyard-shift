@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { journalRecords } from '../journal.js';
+import { journalRecords, openScoutJournal } from '../journal.js';
 import { ModelInterruption } from '../tirion.js';
 import { planCalls } from './limits.js';
-import { runNight, type Job, type NightOptions, type NightServices } from './index.js';
+import { nightStep, runNight, type Job, type NightOptions, type NightServices } from './index.js';
 
 const start = new Date(2026, 6, 11, 20).getTime();
 
@@ -46,6 +46,32 @@ describe('night shift', () => {
     expect(await journalRecords(options.stateDir, 'night:demo')).toEqual([]);
     expect(jobs).toEqual([]);
     expect(connected).not.toHaveBeenCalled();
+  });
+
+  it('summarizes journal timings by role and credits shared shipping time only once globally', async () => {
+    const normal = services.execute;
+    services.execute = async (job) => {
+      if (job.phase === 'hunt') {
+        const journal = await openScoutJournal(options.stateDir, 'night-phase:demo', job.shift.date);
+        try {
+          await nightStep(journal, 'time:writer', () => ({ role: 'writer', keys: ['a'], elapsedMs: 30_000 }));
+          await nightStep(journal, 'time:verifier', () => ({ role: 'verifier', keys: ['a'], elapsedMs: 60_000 }));
+          await nightStep(journal, 'time:reviewer', () => ({ role: 'reviewer', keys: ['a'], elapsedMs: 90_000 }));
+          await nightStep(journal, 'time:combine', () => ({ role: 'shipping', delivery: 'delivery', keys: ['a', 'b'], elapsedMs: 60_000 }));
+          await nightStep(journal, 'time:gate', () => ({ role: 'shipping', delivery: 'delivery', keys: ['a', 'b'], elapsedMs: 120_000 }));
+          await nightStep(journal, 'provider-pause:1', () => ({ start, end: start + 120_000 }));
+        } finally { journal.close(); }
+        now += 360_000;
+      }
+      return normal(job);
+    };
+    await runNight(options, services);
+    expect(jobs.at(-1)?.shift.timeSpent).toEqual({
+      roles: { writer: { minutes: 0.5, count: 1 }, verifier: { minutes: 1, count: 1 }, reviewer: { minutes: 1.5, count: 1 }, shipping: { minutes: 3, count: 1 } },
+      survivors: { a: { writer: 0.5, verifier: 1, reviewer: 1.5, shipping: 3 }, b: { writer: 0, verifier: 0, reviewer: 0, shipping: 3 } },
+      pausedMinutes: 2, networkWaitMinutes: 0,
+    });
+    expect(messages).toContain('shipping time: 3 min (1 delivery)');
   });
 
   it('ships each round and limits the last round to the remaining survivor budget', async () => {
@@ -142,6 +168,8 @@ describe('night shift', () => {
     expect(jobs.map(({ id }) => id)).toEqual(['reporter']);
     expect(now).toBe(start + options.duration);
     expect(messages).toContain('network unavailable; waiting');
+    expect(messages).toContain('paused: 0 min; network wait: 0.42 min');
+    expect(jobs.at(-1)?.shift.timeSpent?.networkWaitMinutes).toBe(0.42);
   });
 
   it('waits out a network outage and skips a phase after five failures without progress', async () => {

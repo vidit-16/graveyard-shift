@@ -110,7 +110,7 @@ export async function changedTestProblem(git: ReturnType<typeof gitRunner>, cwd:
 }
 
 export async function verify(runner: Runner, packageDir: string, testCommand: string, survivor: Survivor,
-  reportFile: string, baseline: readonly string[], others: readonly Survivor[] = [], requireAll = false): Promise<Verification> {
+  reportFile: string, baseline: readonly string[], others: readonly Survivor[] = [], requireAll = false, onPassingTests?: (passed: string[]) => void): Promise<Verification> {
   const git = gitRunner(runner);
   const cwd = packageDir;
   const testFile = testFileFor(survivor.file);
@@ -162,9 +162,16 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const killed = siblings.filter((item) => statusFor(mutationReport, item) === 'Killed').map(survivorKey);
   if (requireAll && killed.length !== others.length) return reject('mutant', 'Not all claimed survivors were Killed.');
 
+  const originalNames = onPassingTests ? [...passed].sort() : [];
   for (let run = 1; run <= 20; run++) {
     const repeat = await checkTests(test, cwd, testFile);
     if (repeat.failure) return reject('repeat', `Run ${String(run)}/20 failed:\n${repeat.failure}`);
+    if (run === 20) {
+      // Reuse only a consistent passing-test list. If discovery varies, the
+      // caller still takes a fresh inventory after full verification.
+      const names = [...repeat.passed].sort();
+      if (names.length === passed.length && names.every((name, index) => name === originalNames[index])) onPassingTests?.(repeat.passed);
+    }
   }
   const suite = await checkTests(test, cwd);
   if (suite.failure) return reject('suite', suite.failure);

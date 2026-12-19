@@ -100,7 +100,7 @@ it.each([true, false])('uses the deadline reviewer probe and ships only if it su
       expect(url && existsSync(fileURLToPath(url))).toBe(true);
     } else {
       expect(modelCalls).toEqual(['writer', 'reviewer']);
-      expect(logs.at(-1)).toContain('night deadline reached');
+      expect(logs).toContainEqual(expect.stringContaining('night deadline reached'));
       expect(unfinished).toEqual(["Reviewer still unavailable at the deadline: Claude Code's sign-in has expired"]);
       expect(shipped).toEqual([]);
     }

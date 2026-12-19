@@ -56,7 +56,7 @@ async function preflight(cwd: string, settings: NightSettings) {
 export function createServices(cwd: string, settings: NightSettings): NightServices {
   const { name, stateDir } = settings;
   const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
-  const log = (date: string, message: string) => { createNightLog(cwd, date, name).write('system', message); };
+  const log = (date: string, message: string) => { createNightLog(cwd, date, name, settings.rehearsal).write('system', message); };
   const task = (phase: string, epoch?: string) => journalRecords(stateDir, `${phase}:${name}`, epoch);
   const connected = (timeoutMs?: number) => probeNetwork(settings.target.repo, timeoutMs);
   const { writer, reviewer } = settings.plans;
@@ -83,7 +83,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
     async progress(job: Job) {
       const own = await task('night-phase', job.shift.date);
       const inner = ['scout', 'hunt', 'ship'].includes(job.phase) ? await task(job.phase) : [];
-      const meaningful = own.filter(({ stepId }) => !['call:', 'call-started:', 'plan-event:', 'provider-pause:', 'connection:'].some((prefix) => stepId.startsWith(prefix)));
+      const meaningful = own.filter(({ stepId }) => !['call:', 'call-started:', 'plan-event:', 'provider-pause:', 'connection:', 'network-wait:', 'time:'].some((prefix) => stepId.startsWith(prefix)));
       return [...meaningful, ...inner].filter(({ status }) => status === 'succeeded').length;
     },
     monitor(date, probe) {

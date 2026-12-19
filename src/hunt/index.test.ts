@@ -204,7 +204,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(connected).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('finishes one review at the deadline (claim: %s)', async (claim) => {
+  it.each([[false, false], [true, false], [true, true]])('records the review across cutoff (claim: %s, grace: %s)', async (claim, grace) => {
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
     if (claim) {
       failUntil = Infinity;
@@ -218,9 +218,13 @@ describe('Hunt', { timeout: 15_000 }, () => {
       connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true), pause: () => Promise.resolve(),
       record: () => Promise.resolve(), raw: () => {}, claimGrace, health: () => Promise.reject(new Error('unexpected health check')),
     });
-    settings.plan = (role, ...args) => {
-      if (role === 'reviewer') now = deadline;
-      return call(role, ...args);
+    settings.plan = (role, primary, run, ...args) => {
+      if (role === 'reviewer') now = deadline - (grace ? 0 : 1000);
+      return call(role, primary, async (model) => {
+        const result = await run(model);
+        if (role === 'reviewer') now = deadline + 7000;
+        return result;
+      }, ...args);
     };
     settings.plan.checkWriter = () => call.checkWriter?.() ?? Promise.resolve();
     const outcomes = await runHunt(root, settings, 2, runner, undefined, { admit: (key) => Promise.resolve(key === survivor.key || now < deadline) });
@@ -228,7 +232,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
       : [{ key: survivor.key, verdict: 'approved' }, { key: sibling.key, verdict: 'covered', explanation: 'Covered by the test for add 10:4.' }]);
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
-    expect(claimGrace).toHaveBeenCalledOnce();
+    expect(claimGrace).toHaveBeenCalledTimes(grace ? 1 : 0);
   });
 
   it('retries a verified survivor in the next round without writing or verifying again', async () => {
@@ -292,18 +296,17 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const files = readdirSync(runs);
     const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n').slice(1);
     expect(lines).toEqual([
-      '02:14:07  scout     add 10:4 -> handed to verifier',
+      '02:14:07  scout → verifier  add 10:4',
       '02:14:07  verifier  add 10:4 -> baseline captured',
-      '02:14:07  verifier  add 10:4 -> handed to writer',
-      '02:14:07  scout     add 10:4 -> handed to writer',
+      '02:14:07  verifier → writer  add 10:4',
+      '02:14:07  scout → writer  add 10:4',
       '02:14:07  writer    add 10:4 -> started',
       '02:14:07  writer    add 10:4 -> test written',
-      '02:14:07  writer    add 10:4 -> handed to verifier',
+      '02:14:07  writer → verifier  add 10:4',
       '02:14:07  verifier  add 10:4 -> accepted',
-      '02:14:07  verifier  add 10:4 -> handed to reviewer',
+      '02:14:07  verifier → reviewer  add 10:4',
       '02:14:07  reviewer  add 10:4 -> started',
       '02:14:07  reviewer  add 10:4 -> approve',
-      '02:14:07  reviewer  add 10:4 -> handed to reporter',
       expect.stringMatching(/^02:14:07 {2}system {4}add 10:4 -> approved: First line\. Extra context.{1,105}…$/),
       expect.stringContaining('proof ledger: 1 entries;'),
       expect.stringMatching(/system +picked up again, \d+ finished steps kept$/),
@@ -329,7 +332,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
     expect(reviews()).toHaveLength(3);
     expect(prompts()).toHaveLength(1);
-    expect(readFileSync(join(runs, file), 'utf8').match(/handed to reviewer/g)).toHaveLength(2);
+    expect(readFileSync(join(runs, file), 'utf8').match(/verifier → reviewer/g)).toHaveLength(2);
   });
 
   it.each(['writer', 'reviewer'] as const)('logs a survivor left unfinished at the deadline once (%s)', async (role) => {
