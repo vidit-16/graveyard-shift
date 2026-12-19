@@ -209,7 +209,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           }
           const started = Date.now();
           const label = labelFor(item);
-          const readable = { roleFailed: false };
+          const readable = { roleFailed: false, roleLeftUnfinished: false };
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;
             if (completed) {
@@ -247,6 +247,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               if (event === 'started' && role !== 'writer' && role !== 'reviewer') return;
               const unfinished = event === 'infrastructure failure';
               if (unfinished) readable.roleFailed = true;
+              if (event === 'left unfinished') readable.roleLeftUnfinished = true;
               night.write(role, withReason(`${label} -> ${event}${unfinished ? '; left unfinished' : ''}`, error), duration);
             };
             const decisionId = `decision:${identity}`;
@@ -292,7 +293,9 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               needsReset = false;
               const reason = error.kind === 'timeout' ? 'timed out' : error.message;
               unfinished.set(key, { key, error: reason });
-              night.write('system', `${label} -> unfinished: ${reason}`);
+              if (error.kind !== 'deadline' || !readable.roleLeftUnfinished) {
+                night.write('system', `${label} -> unfinished: ${reason}`);
+              }
               await options.onResult?.(key, error.kind, reason, error.role === 'reporter' ? undefined : error.role, error.message);
               if (error.kind === 'deadline') break;
               continue;

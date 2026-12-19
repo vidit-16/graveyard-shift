@@ -61,8 +61,9 @@ describe('morning report', () => {
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {
-    const start = Date.now() - 10 * 60_000;
-    const shift = { date: '2026-07-11', start, deadline: start + 5 * 60_000, roundSize: 2, max: null };
+    const min = 60_000;
+    const start = new Date(2026, 6, 11, 13, 25, 50).getTime();
+    const shift = { date: '2026-07-11', start, deadline: start + 150 * min, roundSize: 2, max: null };
     mkdirSync(join(cwd, 'targets'));
     writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
     const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
@@ -75,15 +76,36 @@ describe('morning report', () => {
       const key = 'src/example/index.ts:1:2';
       await nightStep(journal, `hunt:1:admitted:${key}`, () => true);
       await nightStep(journal, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'timeout', reason: 'timed out' }));
-      await nightStep(journal, 'provider-pause:1', () => ({ start: shift.start, end: null, step: 0, until: shift.deadline, role: 'writer', reason: 'HTTP 503: upstream unavailable' }));
+      const reason = "Claude Code isn't signed in · sign in with claude auth login";
+      const pause = { start, end: null, step: 0, until: start + 5 * min, role: 'reviewer', reason };
+      await nightStep(journal, 'provider-pause:1', () => pause);
+      await nightStep(journal, 'provider-pause:2', () => ({ ...pause, step: 1, until: start + 15 * min }));
+      await nightStep(journal, 'provider-pause:3', () => ({ ...pause, step: 2, until: start + 35 * min }));
+      await nightStep(journal, 'provider-pause:4', () => ({ ...pause, step: 2, end: start + 36 * min + 10_000 }));
+      const other = { ...pause, start: start + 75 * min, reason: 'Unavailable' };
+      await nightStep(journal, 'provider-pause:5', () => other);
+      await nightStep(journal, 'provider-pause:6', () => ({ ...other, step: 1, reason: 'Rate limited' }));
+      await nightStep(journal, 'provider-pause:7', () => ({ ...other, step: 2, reason: 'Also failed' }));
+      await nightStep(journal, 'provider-pause:8', () => ({ ...other, step: 2, end: shift.deadline }));
+      await nightStep(journal, 'call:fixture', () => ({ role: 'reviewer', profile: 'p', model: 'r', started: start, elapsed: 75 * min,
+        status: 'completed', tokens: null, blockedUntil: null, reason: null }));
       await nightStep(night, 'restart:fixture', () => 'night restarted at 03:03:45');
       await runReporter(cwd, settings, journal, shift, { capture, run: () => Promise.reject(new Error('No measurement expected')) });
       const path = join(cwd, 'runs', `report-${nightLabel(shift.date, settings.name)}`);
       const text = readFileSync(`${path}.md`, 'utf8');
-      expect(text).toContain('1 survivors started, 0 finished, 1 left unfinished');
+      expect(text).toContain('1 survivor started, 0 finished, 1 left unfinished');
       expect(text).toContain(`${key}: unfinished: timed out`);
       expect(text).toContain('night restarted at 03:03:45');
-      expect(text).toContain(`→ ${new Date(shift.deadline).toISOString()} (300000 ms); writer: HTTP 503: upstream unavailable`);
+      const incidents = text.split('## What went wrong')[1]?.split('## Time and proof')[0];
+      expect(incidents?.trim().split('\n')).toEqual([
+        `- 13:25 to 14:02 (36 min): reviewer, ${reason}; 3 tries`,
+        '- 14:40 to 15:55 (1 hour 15 min): reviewer, Unavailable; Rate limited; 3 tries',
+        `- ${key}: unfinished: timed out`,
+        '- night restarted at 03:03:45',
+        '- Report wording call failed; used the plain template.',
+      ]);
+      expect(text).toContain('p/r: 1 call, 1 hour 15 min');
+      expect(text).not.toMatch(/\d+ (?:ms|s)\b/);
       expect(text).toContain('Report wording call failed; used the plain template.');
       expect(capture).toHaveBeenCalledOnce();
     } finally { journal.close(); night.close(); }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
-import { callTirion, parseTirionResult } from '../tirion.js';
+import { callTirion, parseTirionResult, safeModelError } from '../tirion.js';
 import { nightStep } from './index.js';
 import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError } from './limits.js';
 
@@ -66,6 +66,38 @@ describe('provider pauses', () => {
     expect(logs).toEqual([expect.stringMatching(/^paused: writer provider failed .*next try in 5 min$/), 'pause ended after 5 min, carrying on']);
   });
 
+  it.each([
+    [result(envelope('failed', "Claude Code isn't signed in · sign in with claude auth login (session id: session-123)"), 1,
+      'tirion: progress\nerror: stderr disagrees\nwarning: retry'), "Claude Code isn't signed in · sign in with claude auth login"],
+    [result(JSON.stringify({ error: 'The provider refused the request' }), 1, 'error: stderr disagrees'), 'The provider refused the request'],
+    [result('{truncated', 1, 'error: earlier\r\n  error: last error (workspace_id=workspace-123)\r\ntrace\r\nwarning: noisy'), 'last error'],
+    [result('', 1, 'first line\n provider unavailable \n\nworkspace id: workspace-123\nsession: session-123\ntirion: done\nwarning: noisy'), 'provider unavailable'],
+    [result('', 1, 'tirion: done\nworkspace id: workspace-123\nwarning: noisy'), 'Tirion returned no parseable result JSON. (exit 1)'],
+  ])('uses only the short diagnostic while keeping raw output (%#)', async (failure, reason) => {
+    const { capture, services, models, logs, pauses, raw } = setup();
+    capture.mockResolvedValueOnce(failure);
+    const invoke = (selected: ReturnType<typeof model>) => callTirion({ capture }, 'fake-tirion', 'reviewer', selected, 'medium', cwd, join(cwd, 'attempt'), 'same call');
+    await planCalls(models, undefined, services).call('reviewer', models.reviewer.primary, invoke);
+    expect(logs[0]).toBe(`paused: reviewer provider failed (${reason}); next try in 5 min`);
+    expect(pauses[0]?.reason).toBe(reason);
+    expect(raw[0]).toMatchObject({ code: failure.code, stderr: failure.stderr, stdout: failure.stdout });
+  });
+
+  it('redacts only whole named secrets and recognizable token formats', () => {
+    vi.stubEnv('GS_TIRION_ENV', 'DISPLAY_MODE');
+    vi.stubEnv('DISPLAY_MODE', 'production');
+    vi.stubEnv('PROVIDER_TOKEN', '1');
+    vi.stubEnv('SHORT_API_KEY', 'failed');
+    vi.stubEnv('PROVIDER_PASSWORD', 'a.b+c=d?');
+    vi.stubEnv('SAMPLE_SECRET', 'test-value');
+    const text = 'failed after 21s, exit 1; production; token: disabled; a.b+c=d?; pre-test-value test-value test-values';
+    expect(safeModelError(text)).toBe('failed after 21s, exit 1; production; token: disabled; [redacted]; pre-test-value [redacted] test-values');
+    const formatted = ['sk-ant-Example012345', 'ghp_Example0123456789', 'github_pat_Example0123456789',
+      'xoxb-Example0123456789', 'eyJexample.payload.signature'];
+    expect(safeModelError(`(${formatted.join(', ')}) Authorization: bearer opaqueValue123`))
+      .toBe('([redacted], [redacted], [redacted], [redacted], [redacted]) Authorization: bearer [redacted]');
+  });
+
   it('keeps raw diagnostics, redacts log text, and keeps retrying past 20 failures', async () => {
     const { capture, invoke, services, models, waits, raw, logs } = setup();
     vi.stubEnv('CUSTOM_PROVIDER_TOKEN', 'do-not-log-this');
@@ -77,7 +109,7 @@ describe('provider pauses', () => {
     expect(raw).toHaveLength(20);
     expect(raw[1]?.stderr).toContain('do-not-log-this');
     expect(logs.join('\n')).not.toContain('do-not-log-this');
-    expect(logs[1]).toMatch(/^still paused: .*new error Bearer \[redacted\]; next try in 10 min$/);
+    expect(logs[1]).toBe('still paused: Bearer [redacted]; next try in 10 min');
     capture.mockResolvedValueOnce(result('', 1));
     await call('writer', models.writer.primary, invoke);
     expect(waits.at(-1)).toBe(5 * min);

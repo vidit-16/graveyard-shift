@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
 import type { Effort, ModelSettings } from './config.js';
 import { TIRION_TIMEOUT_SECONDS, type PlanRole, type TirionRole } from './crew.js';
+import { oneLine } from './scout/log.js';
 import type { CaptureRunner } from './scout/runner.js';
 
 export type TirionReply = {
@@ -41,15 +42,14 @@ export class ModelInterruption extends Error {
 }
 
 export function safeModelError(message: string): string {
-  let text = message;
-  const optedIn = new Set(process.env.GS_TIRION_ENV?.toLowerCase().split(',').map((name) => name.trim()));
   const secrets = Object.entries(process.env).flatMap(([name, value]) =>
-    value && (optedIn.has(name.toLowerCase()) || /token|secret|password|credential|key|auth/i.test(name)) ? [value] : []);
-  for (const value of secrets.sort((a, b) => b.length - a.length)) text = text.replaceAll(value, '[redacted]');
-  return text.replace(/(\b(?:Bearer|Basic)\s+)[^\s,;"']+/gi, '$1[redacted]')
-    .replace(/(\b(?:[\w-]*(?:token|secret|password|credential|api[_-]?key)|authorization)["']?\s*[=:]\s*["']?)[^\s,;"'&]+/gi, '$1[redacted]')
-    .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
-    .replace(/\b(?:sk-[\w-]+|gh[pousr]_[\w]+|github_pat_[\w]+)\b/g, '[redacted]');
+    value && value.length >= 8 && /token|key|secret|password/i.test(name) ? [value] : []);
+  const literals = [...new Set(secrets)].sort((a, b) => b.length - a.length)
+    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const formats = /(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]{12,}|xox[baprs]-[\w-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/.source;
+  const wholeSecret = `(?<![\\w-])(?:${[...literals, formats].join('|')})(?![\\w-])`;
+  return message.replace(new RegExp(wholeSecret, 'g'), '[redacted]')
+    .replace(/(\b(?:Bearer|Basic)[ \t]+)[\w.+/~=-]{8,}/gi, '$1[redacted]');
 }
 
 export type PlanCall = (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
@@ -79,13 +79,19 @@ function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
   return { reason: typeof reason === 'string' ? reason : 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) ?? resetInText(text) };
 }
 
-export function parseTirionResult(stdout: string, execution?: { code: number | null; elapsedMs: number }): TirionRun {
+function parseEnvelope(stdout: string): ResultEnvelope | null {
   const start = stdout.indexOf('{');
   if (start === -1) throw new Error('Tirion returned no parseable result JSON.');
-  let result: ResultEnvelope | null;
-  try { result = JSON.parse(stdout.slice(start)) as ResultEnvelope | null; } catch (error) {
+  try { return JSON.parse(stdout.slice(start)) as ResultEnvelope | null; } catch (error) {
     throw new Error('Tirion returned no parseable result JSON.', { cause: error });
   }
+}
+
+export function parseTirionResult(stdout: string, execution?: { code: number | null; elapsedMs: number }): TirionRun {
+  return interpretResult(parseEnvelope(stdout), execution);
+}
+
+function interpretResult(result: ResultEnvelope | null, execution?: { code: number | null; elapsedMs: number }): TirionRun {
   const outcome = result?.outcome;
   const status = outcome?.status;
   if (!result || !outcome || typeof status !== 'string' || status === '') throw new Error('Tirion result JSON has no outcome status.');
@@ -111,6 +117,20 @@ export function parseTirionResult(stdout: string, execution?: { code: number | n
   };
 }
 
+function reasonLines(text: string): string[] {
+  return text.split(/\r\n?|\n/).map((line) => line.trim())
+    .filter((line) => !/^(?:(?:tirion|warning):|(?:session|workspace)\s*[:=]\s*\S+$)/i.test(line))
+    .map((line) => line.replace(/\s*(?:[,(;·]\s*)?["']?\b(?:session|workspace)[ _-]*id["']?(?:\s*[:=]\s*|\s+)["']?[^\s,;)\]"']+["']?\)?/gi, '').trim())
+    .filter(Boolean);
+}
+
+function shortError(error: unknown, stderr: string): string | undefined {
+  const lines = reasonLines(stderr);
+  const labeled = lines.filter((line) => /^error:/i.test(line)).map((line) => line.slice(6).trim()).filter(Boolean);
+  const json = typeof error === 'string' ? oneLine(reasonLines(error).map((line) => line.replace(/^error:\s*/i, '')).join(' ')) : '';
+  return json || labeled.at(-1) || lines.filter((line) => !/^error:\s*$/i.test(line)).at(-1);
+}
+
 export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command: string, role: TirionRole,
   model: ModelSettings, effort: Effort, cwd: string, outputDir: string, prompt: string): Promise<TirionRun> {
   mkdirSync(outputDir, { recursive: true });
@@ -134,14 +154,20 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   writeFileSync(join(outputDir, 'stdout.json'), stdout);
   writeFileSync(join(outputDir, 'stderr.log'), stderr);
   const details = { code, stdout: stdout.slice(-65536), stderr: stderr.slice(-65536) };
-  const interrupted = (kind: 'provider' | 'timeout', reason: string) => new ModelInterruption(kind,
-    safeModelError([reason, signal ?? (code === 0 ? '' : `exit ${String(code)}`), stderr.trim()].filter(Boolean).join(': ')), details, role);
+  let envelope: ResultEnvelope | null = null;
+  const interrupted = (kind: 'provider' | 'timeout', reason: string) => {
+    const exit = signal ?? (code && `exit ${String(code)}`);
+    const message = shortError(envelope?.error, stderr) ?? `${reason}${exit ? ` (${exit})` : ''}`;
+    return new ModelInterruption(kind, oneLine(safeModelError(message)), details, role);
+  };
   const cutOff = workerCutOff || signal !== null || [124, 130, 137, 143].includes(code ?? 0);
   let result: TirionRun;
-  try { result = parseTirionResult(stdout, { code, elapsedMs }); }
-  catch (error) {
+  try {
+    envelope = parseEnvelope(stdout);
+    result = interpretResult(envelope, { code, elapsedMs });
+  } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw interrupted(workerCutOff || (code !== 75 && cutOff) ? 'timeout' : 'provider', [message, stdout.trim()].filter(Boolean).join(': '));
+    throw interrupted(workerCutOff || (code !== 75 && cutOff) ? 'timeout' : 'provider', message);
   }
   if (code !== 75 && result.limit === '--max-model-requests') return result;
   if (workerCutOff) throw interrupted('timeout', result.diagnostic);

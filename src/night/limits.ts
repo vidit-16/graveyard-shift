@@ -46,8 +46,9 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     const now = services.now();
     const step = active ? active.step + 1 : 0;
     const delay = backoff(step);
-    const state: Pause = { start: active?.start ?? now, step, until: now + delay, reason, role, end: null, ...(trigger ? { trigger } : {}) };
-    const error = oneLine(reason).slice(0, 500);
+    const line = oneLine(safeModelError(reason));
+    const error = line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line;
+    const state: Pause = { start: active?.start ?? now, step, until: now + delay, reason: error, role, end: null, ...(trigger ? { trigger } : {}) };
     await services.pause(state, `${active ? `still paused: ${error}` : `paused: ${role} provider failed (${error})`}; next try in ${String(delay / 60_000)} min`);
     active = state;
   }

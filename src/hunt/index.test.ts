@@ -9,6 +9,7 @@ import { openProofLedger, verifyLedger } from '../ledger.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
+import { ModelInterruption } from '../tirion.js';
 import { runHunt, type Unfinished } from './index.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Outcome } from './results.js';
 
@@ -26,7 +27,7 @@ const bugExplanation = 'The docs say “returns the sum”.\n```ts\nadd(1, 2); /
 type Captured = Awaited<ReturnType<CaptureRunner['capture']>>;
 
 function response(data: Record<string, unknown>, code = 0): Captured {
-  return { stdout: JSON.stringify(data), stderr: 'progress\n', code, signal: null };
+  return { stdout: JSON.stringify(data), stderr: 'tirion: progress\n', code, signal: null };
 }
 
 // Exercise the real SQLite journal and filesystem, but never launch Tirion, Git, Vitest, or Stryker.
@@ -224,6 +225,22 @@ describe('Hunt', () => {
     expect(reviews()).toHaveLength(3);
     expect(prompts()).toHaveLength(1);
     expect(readFileSync(join(runs, file), 'utf8').match(/handed to reviewer/g)).toHaveLength(2);
+  });
+
+  it.each(['writer', 'reviewer'] as const)('logs a survivor left unfinished at the deadline once (%s)', async (role) => {
+    settings.plan = async (current, model, run) => {
+      if (current === role) throw new ModelInterruption('deadline', 'night deadline reached');
+      return run(model);
+    };
+    const report = vi.fn<(items: Unfinished[]) => void>();
+    const onResult = vi.fn(() => Promise.resolve());
+    expect(await runHunt(root, settings, 1, runner, report, { onResult })).toEqual([]);
+    const runs = join(root, 'runs');
+    const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
+    const notes = readFileSync(join(runs, file), 'utf8').split('\n').filter((line) => line.includes('night deadline reached'));
+    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add line 10 -> left unfinished: night deadline reached`)]);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ key: survivor.key, error: 'night deadline reached' }]);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, 'deadline', 'night deadline reached', undefined, 'night deadline reached');
   });
 
   it('logs the Verifier result with its failure reason', async () => {
@@ -445,7 +462,7 @@ describe('Hunt', () => {
     expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
     expect(prompts()[1]).toContain('failed the writer check');
     expect(prompts()[1]).toContain('without changing files or providing a claim');
-    expect(readFileSync(join(attemptDirectory(settings.stateDir, identity(), 2), 'stderr.log'), 'utf8')).toBe('progress\n');
+    expect(readFileSync(join(attemptDirectory(settings.stateDir, identity(), 2), 'stderr.log'), 'utf8')).toBe('tirion: progress\n');
     expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
     await hunt();
     expect(prompts()).toHaveLength(2);
