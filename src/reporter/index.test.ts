@@ -117,8 +117,8 @@ describe('morning report', () => {
       expect(text).toContain('night restarted at 03:03:45');
       const incidents = text.split('## What went wrong')[1]?.split('## Time and proof')[0];
       expect(incidents?.trim().split('\n').map((item) => item.replace(/^- \d{2}:\d{2} — /, '- '))).toEqual([
-        `- 13:25 to 14:02 (36 min): reviewer, ${reason}; 3 tries`,
-        '- 14:40 to 15:55 (1 hour 15 min): reviewer, Unavailable; Rate limited; 3 tries',
+        "- 13:25 to 14:02 (36 min): the reviewer could not run: Claude Code isn't signed in (3 tries).",
+        '- 14:40 to 15:55 (1 hour 15 min): the reviewer could not run: Unavailable; Rate limited (3 tries).',
         `- example 1:2 (${key}): unfinished: timed out`,
         '- night restarted at 03:03:45',
         '- Report wording call failed; used the plain template.',

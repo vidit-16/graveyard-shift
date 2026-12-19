@@ -38,10 +38,23 @@ describe('report page', () => {
   });
 
   it('reports sign-in and unfinished work without inventing PRs, and gives a timeline text alternative', () => {
-    const html = renderPage(fixture('bad'));
-    expect(html).toContain('<h1>A sign-in problem, and no pull requests. A long pause slowed the night.</h1>');
-    expect(html).toContain('That stretch took 43 min.');
-    expect(html).toContain('1 tested survivor is waiting for review');
+    const facts = fixture('bad');
+    const html = renderPage(facts);
+    const headline = 'Nobody could sign in, so nothing was buried.';
+    const lede = 'Claude was signed out from 19:12, and 1 tested survivor is still waiting for review.';
+    expect(html).toContain(`<h1>${headline}</h1><p class="lede">${lede}</p>`);
+    expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to Claude: run claude auth login.');
+    expect(html).toContain('Claude has been signed out since 19:12.');
+    expect(html).toContain('19:12 to 19:55 (43 min): the reviewer could not run: Claude Code isn&#39;t signed in (1 try).');
+    const md = renderReport(facts);
+    expect(md.startsWith(`# ${headline}\n\n${lede}\n\n## Results`)).toBe(true);
+    expect(md).toContain('## Needs you\n\n- Sign in to Claude: run claude auth login.');
+    expect(md).toContain('Claude has been signed out since 19:12.');
+    expect(md).toContain("19:12 to 19:55 (43 min): the reviewer could not run: Claude Code isn't signed in (1 try).");
+    for (const report of [html, md]) {
+      expect(report.match(/claude auth login/g)).toHaveLength(1);
+      expect(report).not.toMatch(/That stretch took|could not run:[^\n<]*\.;/);
+    }
     expect(html).toContain('2 never reached');
     expect(html).toContain('1 unfinished');
     expect(html).not.toMatch(/<h2>Obituaries|None recorded|model work was blocked/);
@@ -60,9 +73,16 @@ describe('report page', () => {
     const quiet = { ...bad, pauses: [], waits: [], leftUnfinished: [], accountIssues: [] };
     expect(frontStory(quiet)).toEqual({ headline: 'A quiet shift. No pull requests opened.', lede: 'There are no test changes to review.' });
     expect(frontStory({ ...quiet, incidents: [{ time: bad.shift.start, text: 'A phase failed.' }] }).headline).toBe('A rough shift. No pull requests opened.');
-    expect(frontStory({ ...quiet, accountIssues: [issue] }).headline).toBe('A sign-in problem, and no pull requests.');
+    expect(frontStory({ ...quiet, accountIssues: [issue] }).headline).toBe('Nobody could sign in, so nothing was buried.');
+    expect(frontStory({ ...quiet, accountIssues: [{ ...issue, reviews: [] }] }).lede).toBe('Claude has been signed out since 19:12.');
+    expect(frontStory({ ...quiet, accountIssues: [{ ...issue, state: 'Sign-in expired' }] }).headline).toBe('Nobody could sign in, so nothing was buried.');
     expect(frontStory({ ...quiet, accountIssues: [{ ...issue, state: 'Token refused' }] }).headline).toBe('An account needs attention. No pull requests opened.');
-    expect(frontStory({ ...quiet, accountIssues: [{ ...issue, end: bad.finished }] }).headline).toBe('A rough shift. No pull requests opened.');
+    const recovered = { ...quiet, accountIssues: [{ ...issue, end: bad.finished }] };
+    expect(frontStory(recovered).headline).toBe('A rough shift. No pull requests opened.');
+    for (const render of [renderPage, renderReport]) {
+      expect(render(recovered)).toContain('Claude was signed out from 19:12 to 20:00.');
+      expect(render(recovered)).not.toContain('claude auth login');
+    }
     expect(frontStory({ ...good, counts: { ...good.counts, killed: 0 } }).headline).toBe('12 test PRs opened.');
     expect(frontStory({ ...good, counts: { ...good.counts, killed: 1 } }).headline).toBe('1 mutant buried.');
     expect(frontStory(good).headline).toBe('24 mutants buried.');
@@ -73,6 +93,11 @@ describe('report page', () => {
     expect(frontStory({ ...quiet, waits: [wait] }).headline).not.toContain('long network wait');
     expect(frontStory({ ...quiet, waits: [{ ...wait, end: wait.end + 1 }] }).headline).toContain('A long network wait slowed the night.');
     expect(frontStory({ ...quiet, waits: [{ ...wait, end: wait.end + 1, phase: 'retry' }] }).headline).toContain('A long wait before retrying');
+    expect(frontStory({ ...bad, waits: [{ ...wait, end: wait.end + 1 }] }).headline)
+      .toBe('Nobody could sign in, so nothing was buried. A long network wait slowed the night.');
+    const pauses = bad.pauses.map((pause) => ({ ...pause, failures: pause.failures.map((failure) => ({ ...failure, reason: 'Service unavailable.' })) }));
+    expect(frontStory({ ...bad, pauses }).headline)
+      .toBe('Nobody could sign in, so nothing was buried. A long pause slowed the night.');
   });
 
   it('escapes facts and validated wording, rejects invented model numbers and blocks non-fact links', () => {

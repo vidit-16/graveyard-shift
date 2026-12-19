@@ -1,3 +1,4 @@
+import { humanFix } from '../night/attention.js';
 import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
@@ -72,9 +73,10 @@ function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number
   const different = failures.find(({ reason }) => reason !== first?.reason);
   const range = `${clock.format(start)} to ${end === null ? 'still open' : clock.format(end)}`;
   const elapsed = lengthMs === null ? '' : ` (${duration(lengthMs)})`;
-  const reasons = first ? `${first.role}, ${first.reason}` : 'provider';
-  const next = different ? `; ${different.role === first?.role ? '' : `${different.role}, `}${different.reason}` : '';
-  return `${range}${elapsed}: ${reasons}${next}; ${counted(failures.length, 'try', 'tries')}`;
+  const diagnostic = (reason: string) => reason.replace(/\s*·\s*sign in with `?claude auth login`?\.?$/i, '').trimEnd().replace(/\.$/, '');
+  const reasons = first ? `the ${first.role} could not run: ${diagnostic(first.reason)}` : 'the provider was unavailable';
+  const next = different ? `; ${different.role === first?.role ? '' : `the ${different.role} could not run: `}${diagnostic(different.reason)}` : '';
+  return `${range}${elapsed}: ${reasons}${next} (${counted(failures.length, 'try', 'tries')}).`;
 }
 
 export function shipmentSentence(facts: Facts, index: number, wording: Wording | null): string {
@@ -163,13 +165,58 @@ export function letGo(facts: Facts) {
   });
 }
 
+type AccountIssue = Facts['accountIssues'][number];
+
+function accountStatus({ service, state, start, end }: AccountIssue, clock: Intl.DateTimeFormat) {
+  const when = end === null ? `since ${clock.format(start)}` : `from ${clock.format(start)} to ${clock.format(end)}`;
+  const status = state === 'Signed out' ? `${end === null ? 'has been' : 'was'} signed out` : `reported ${state.toLowerCase()}`;
+  return `${service} ${status} ${when}`;
+}
+
+export function frontStory(facts: Facts) {
+  const n = facts.shipping.length;
+  const openAccounts = n ? [] : facts.accountIssues.filter(({ end }) => end === null);
+  const signedOut = openAccounts.find(({ state }) => state === 'Signed out' || state === 'Sign-in expired');
+  const account = signedOut ?? openAccounts[0];
+  const killed = facts.counts.killed;
+  const hasProblems = problems(facts).length > 0;
+  const headline = n ? killed ? `${counted(killed, 'mutant')} buried.` : `${counted(n, 'test PR')} opened.`
+    : signedOut ? 'Nobody could sign in, so nothing was buried.'
+      : account ? 'An account needs attention. No pull requests opened.'
+        : hasProblems ? 'A rough shift. No pull requests opened.' : 'A quiet shift. No pull requests opened.';
+  const pauses = facts.pauses.filter(({ start, failures }) => !account || start < account.start || !failures.length ||
+    !failures.every(({ reason }) => {
+      const fix = humanFix(reason);
+      return fix?.service === account.service && fix.state === account.state;
+    }));
+  const shiftMs = facts.finished - facts.shift.start;
+  const long = [...pauses.map(({ start, end }) => ({ start, end, phase: 'pause' })), ...facts.waits]
+    .map(({ start, end, phase }) => ({ phase, ms: Math.min(end ?? facts.finished, facts.finished) - Math.max(start, facts.shift.start) }))
+    .filter(({ ms }) => ms > 0 && ms > shiftMs / 4).sort((a, b) => b.ms - a.ms)[0];
+  const slow = long?.phase === 'pause' ? ' A long pause slowed the night.'
+    : long?.phase === 'network' ? ' A long network wait slowed the night.'
+      : long?.phase === 'retry' ? ' A long wait before retrying slowed the night.' : '';
+  const lede = n ? `${counted(n, 'pull request')} ${n === 1 ? 'is' : 'are'} ready for you to look at.`
+    : account ? accountLede(account, clockFor(facts))
+      : hasProblems ? 'See what interrupted the work below.' : 'There are no test changes to review.';
+  return { headline: headline + slow, lede: lede + (long ? ` That stretch took ${minutes(long.ms)}.` : '') };
+}
+
+function accountLede(account: AccountIssue, clock: Intl.DateTimeFormat) {
+  const reviews = (['test', 'claim'] as const).flatMap((kind) => {
+    const count = account.reviews.filter((review) => review.kind === kind).length;
+    return count ? [`${counted(count, kind === 'test' ? 'tested survivor' : 'checked claim')} ${count === 1 ? 'is' : 'are'} still waiting for review`] : [];
+  });
+  const status = account.state === 'Signed out' && reviews.length ? `${account.service} was signed out from ${clock.format(account.start)}`
+    : accountStatus(account, clock);
+  return `${status}${reviews.map((review) => `, and ${review}`).join('')}.`;
+}
+
 export function problems(facts: Facts) {
   const clock = clockFor(facts);
   const at = (time: number | undefined) => Number.isFinite(time) ? `${clock.format(time)} — ` : '';
   return [
-    ...facts.accountIssues.map(({ service, state, start, end }) => ({ time: start,
-      text: `${service} ${state === 'Signed out' ? 'was signed out' : `reported ${state.toLowerCase()}`} ${end === null
-        ? `since ${clock.format(start)}.` : `from ${clock.format(start)} to ${clock.format(end)}.`}` })),
+    ...facts.accountIssues.map((issue) => ({ time: issue.start, text: `${accountStatus(issue, clock)}.` })),
     ...facts.pauses.map((pause) => ({ time: pause.start, text: pauseSummary(pause, clock) })),
     ...facts.waits.map(({ start, end, lengthMs, reason }) => ({ time: start, text: `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}` })),
     ...facts.leftUnfinished.map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
@@ -186,12 +233,13 @@ export function reportWording(facts: Facts) {
 
 export function renderReport(facts: Facts, wording = reportWording(facts)): string {
   const { counts, measurement, shift, ledger } = facts;
-  const headline = counts.prs ? wording?.headline ?? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.';
+  const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
+  const headline = accountStory?.headline ?? (counts.prs ? wording?.headline ?? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const bugs = possibleBugs(facts);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
-  return [`# ${headline}`, wording?.opening ?? '',
+  return [`# ${headline}`, accountStory?.lede ?? wording?.opening ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,

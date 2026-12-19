@@ -1,8 +1,10 @@
 import { counted } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
-import { accountActions, clockFor, gateLabel, letGo, numberOrUnknown, otherActions, possibleBugs, problems, reportWording, shipmentSentence } from './render.js';
+import { accountActions, clockFor, frontStory, gateLabel, letGo, numberOrUnknown, otherActions, possibleBugs, problems, reportWording, shipmentSentence } from './render.js';
 import { minutes, phaseNames, timelineTotals } from './timeline.js';
+
+export { frontStory } from './render.js';
 
 const css = `
 :root{color-scheme:light;--paper:#e7eae4;--ink:#181e1b;--muted:#48544c;--stone:#ced6cc;--grass:#396344;--amber:#f1dfc6}
@@ -64,37 +66,11 @@ function logLink(name: string | undefined) {
   if (!name || name === '.' || name === '..' || /[\\/:\p{Cc}\p{Surrogate}]/u.test(name)) return 'not recorded';
   return `<a href="./${e(encodeURIComponent(name))}">${e(name)}</a>`;
 }
-const plural = (n: number, singular: string, pluralForm: string) => n === 1 ? singular : pluralForm;
-
 function link(url: string, label: string, allowFile = false) {
   const parsed = URL.canParse(url) ? new URL(url) : null;
   const safe = /^(?:https?:\/\/|file:\/\/\/)/i.test(url) &&
     (parsed?.protocol === 'http:' || parsed?.protocol === 'https:' || (allowFile && parsed?.protocol === 'file:' && !parsed.host));
   return safe ? `<a href="${e(url)}">${e(label)}</a>` : e(label);
-}
-
-export function frontStory(facts: Facts) {
-  const n = facts.shipping.length;
-  const openAccounts = facts.accountIssues.filter(({ end }) => end === null);
-  const signedOut = openAccounts.find(({ state }) => state === 'Signed out' || state === 'Sign-in expired');
-  const account = signedOut ?? openAccounts[0];
-  const killed = facts.counts.killed;
-  const hasProblems = problems(facts).length > 0;
-  const headline = n ? killed ? `${counted(killed, 'mutant')} buried.` : `${counted(n, 'test PR')} opened.`
-    : signedOut ? 'A sign-in problem, and no pull requests.'
-      : account ? 'An account needs attention. No pull requests opened.'
-        : hasProblems ? 'A rough shift. No pull requests opened.' : 'A quiet shift. No pull requests opened.';
-  const shiftMs = facts.finished - facts.shift.start;
-  const long = [...facts.pauses.map(({ start, end }) => ({ start, end, phase: 'pause' })), ...facts.waits]
-    .map(({ start, end, phase }) => ({ phase, ms: Math.min(end ?? facts.finished, facts.finished) - Math.max(start, facts.shift.start) }))
-    .filter(({ ms }) => ms > 0 && ms > shiftMs / 4).sort((a, b) => b.ms - a.ms)[0];
-  const slow = long?.phase === 'pause' ? ' A long pause slowed the night.'
-    : long?.phase === 'network' ? ' A long network wait slowed the night.'
-      : long?.phase === 'retry' ? ' A long wait before retrying slowed the night.' : '';
-  const lede = n ? `${counted(n, 'pull request')} ${plural(n, 'is', 'are')} ready for you to look at.`
-    : account ? `${account.title}: ${account.action}.`
-      : hasProblems ? 'See what interrupted the work below.' : 'There are no test changes to review.';
-  return { headline: headline + slow, lede: lede + (long ? ` That stretch took ${minutes(long.ms)}.` : '') };
 }
 
 function needs(facts: Facts) {
