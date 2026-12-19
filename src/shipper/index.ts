@@ -229,7 +229,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               });
               if (!agent) result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.';
               else {
-                const ctx = { runner, git, projectDir, worktree, target, combined, settings: agent,
+                const planCall = options.agentSettings?.().plan;
+                const ctx = { runner, git, projectDir, worktree, target, combined, settings: planCall ? { ...agent, plan: planCall } : agent,
                   artifactDir: join(stateDir, 'repairs', name, epoch, shortHash(file)) };
                 const repair = await step(at('repair-written'), async () => {
                   await handoff('shipper', 'writer', at('gate-issues'), at('repair-written'));
@@ -237,7 +238,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
                 });
                 if (repair.patch) {
                   const patch = repair.patch;
-                  const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }));
+                  const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }, repair.model));
                   if (!revised) return false;
                   if (revised.sha) {
                     const revision = revised.sha;

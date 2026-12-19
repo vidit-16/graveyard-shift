@@ -8,6 +8,7 @@ import { createPromotionLedger, createPromotionLedgerSqliteStore, verifyPromotio
 import type { ModelSettings } from './config.js';
 import { crew } from './crew.js';
 import { approvedPatch, type Attempt, type Outcome } from './hunt/results.js';
+import type { ModelCall } from './night/limits.js';
 import type { ShipResult } from './shipper/index.js';
 import { verifierChecks } from './verifier/index.js';
 
@@ -61,6 +62,15 @@ export function verifyLedger(stateDir: string): { count: number; latestHash: str
   } finally { store.close?.(); }
 }
 
+export function recordModelCall(stateDir: string, target: string, night: string, id: string, call: ModelCall) {
+  const ledger = openProofLedger(stateDir);
+  try {
+    if (requireIntact(ledger).entries.some(({ decision }) => decision.id === id)) return;
+    ledger.record(createPromotionDecision({ id, subject: { kind: 'graveyard-shift-model-call', id, ref: night },
+      decision: 'oracle_insufficient', decidedBy: call.role, reason: `Model call: ${call.status}.`, metadata: { target, ...call } }));
+  } finally { ledger.close?.(); }
+}
+
 /** Hunt holds its state-owner lock across the idempotency check and append. */
 export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: string | null,
   writer: ModelSettings, reviewer: ModelSettings): { count: number; latestHash: string | null } {
@@ -81,6 +91,7 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
     metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
       number, writerModel, writer: writer.tokens, reviewerModel: review?.model ?? null,
       reviewer: review?.calls.map(({ reply }) => reply?.tokens ?? null) ?? [],
+      reviewerModels: review?.calls.map((call) => call.model ?? review.model) ?? [],
     })) },
   });
   const action = actions[outcome.verdict];

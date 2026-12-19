@@ -1,11 +1,28 @@
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { runHunt } from '../hunt/index.js';
-import { openScoutJournal, type ScoutJournal } from '../journal.js';
+import { journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
+import { recordModelCall } from '../ledger.js';
+import { createNightLog } from '../scout/log.js';
 import { runScout } from '../scout/index.js';
 import { waitForLock } from '../scout/lock.js';
 import { runShip } from '../shipper/index.js';
 import { nightStep, type Job, type PhaseResult } from './index.js';
 import { parseNightSettings, type NightSettings } from './settings.js';
+import { planCalls, type ModelCall } from './limits.js';
+
+async function configurePlan(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job) {
+  const records = await journalRecords(settings.stateDir, `night-phase:${settings.name}`);
+  const history = records.filter(({ status, stepId }) => status === 'succeeded' && stepId.startsWith('call:'));
+  const log = createNightLog(cwd, job.shift.date, settings.name);
+  settings.hunt.plan = planCalls(settings.plans, history.map(({ result }) => result as ModelCall), {
+    now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log: (message) => { log.write('system', message); },
+    async record(id, call) {
+      await nightStep(journal, id, () => call);
+      if (id.startsWith('call:')) recordModelCall(settings.stateDir, settings.name, job.shift.date, id, call);
+    },
+  });
+}
 
 async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job) {
   const prefix = `${job.id}:admitted:`;
@@ -26,10 +43,11 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
 }
 
 async function execute(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job): Promise<PhaseResult> {
+  if (job.phase === 'hunt' || job.phase === 'ship') await configurePlan(cwd, settings, journal, job);
   switch (job.phase) {
     case 'scout': await runScout(cwd, settings.hunt); return {};
     case 'hunt': return await journal.completedResult('scout') === undefined ? { started: 0, remaining: 0 } : huntRound(cwd, settings, journal, job);
-    case 'ship': await runShip(cwd, settings.ship, { night: job.shift.date }); return {};
+    case 'ship': await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt }); return {};
     case 'analyst': case 'reporter': return {};
   }
 }

@@ -10,7 +10,7 @@ import { callTirion, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
-export type ReviewCall = { reply: TirionReply | null; error: string | null };
+export type ReviewCall = { reply: TirionReply | null; error: string | null; model?: string };
 export type Review = (Decision | { decision: 'unreviewed'; reason: string }) & {
   model: string;
   promptHash: string;
@@ -82,7 +82,7 @@ export async function copyTrackedFiles(git: Git, worktree: string, copy: string)
 }
 
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
-  packagePath: string, outputDir: string, prompt: string, bug: boolean): Promise<ReviewCall & { decision: Decision | null }> {
+  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
   try {
@@ -90,18 +90,24 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
     const cwd = join(copy, packagePath);
     mkdirSync(cwd, { recursive: true });
     const before = snapshot(copy);
-    const result = await callTirion(runner, settings.tirionBin, 'reviewer', settings.reviewer,
+    const call = (model: HuntSettings['reviewer']) => callTirion(runner, settings.tirionBin, 'reviewer', model,
       bug ? settings.bugEffort : settings.effort, cwd, outputDir, prompt);
+    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, async () => {
+      rmSync(copy, { recursive: true, force: true });
+      await copyTrackedFiles(git, worktree, copy);
+      mkdirSync(cwd, { recursive: true });
+    }) : call(settings.reviewer));
     const { reply, status, limit, diagnostic } = result;
-    if (limit) return { decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
+    const actual = result.model === undefined ? {} : { model: result.model };
+    if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
     if (status !== 'completed') throw new Error(`Reviewer did not complete: ${diagnostic}`);
     if (snapshot(copy) !== before) {
-      return { decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
+      return { ...actual, decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
     }
     try {
-      return { decision: parseDecision(reply.answer), reply, error: null };
+      return { ...actual, decision: parseDecision(reply.answer), reply, error: null };
     } catch (error) {
-      return { decision: null, reply, error: error instanceof Error ? error.message : String(error) };
+      return { ...actual, decision: null, reply, error: error instanceof Error ? error.message : String(error) };
     }
   } finally {
     rmSync(copy, { recursive: true, force: true });

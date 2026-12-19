@@ -65,6 +65,7 @@ export function parseWriterResult(stdout: string, execution?: { code: number | n
 }
 
 export async function writeTest(runner: Pick<CaptureRunner, 'capture'>, settings: HuntSettings, packageDir: string,
-  attemptDir: string, prompt: string): Promise<WriterRun> {
-  return asWriter(await callTirion(runner, settings.tirionBin, 'writer', settings.writer, settings.effort, packageDir, attemptDir, prompt));
+  attemptDir: string, prompt: string, reset?: () => Promise<void>): Promise<WriterRun> {
+  const call = (model: HuntSettings['writer']) => callTirion(runner, settings.tirionBin, 'writer', model, settings.effort, packageDir, attemptDir, prompt);
+  return asWriter(await (settings.plan ? settings.plan('writer', settings.writer, call, undefined, reset) : call(settings.writer)));
 }

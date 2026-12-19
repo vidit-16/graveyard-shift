@@ -49,7 +49,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     if (attempt.verification?.verdict === 'rejected') return null;
     const promptHash = shortHash(reviewInput(result).prompt);
     const model = settings.reviewer.model;
-    if (attempt.writerModel.trim().toLowerCase() === model.trim().toLowerCase()) {
+    if (!settings.plan && attempt.writerModel.trim().toLowerCase() === model.trim().toLowerCase()) {
       throw new Error('GS_REVIEWER_MODEL must differ from the model that wrote this journaled attempt.');
     }
     const reviewId = `${promptHash}:${shortHash(model)}`;
@@ -63,7 +63,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         log('reviewer', 'started', 0);
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
         try {
-          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug);
+          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel);
           log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
           return response;
         } catch (error) {
@@ -73,9 +73,9 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
       });
       const { decision, ...details } = result.result;
       calls.push(details);
-      if (decision) return { stepId, review: { ...decision, model, promptHash, calls } };
+      if (decision) return { stepId, review: { ...decision, model: details.model ?? model, promptHash, calls } };
     }
-    return { stepId, review: { decision: 'unreviewed', reason: calls.map(({ error }) => error).join('; '), model, promptHash, calls } };
+    return { stepId, review: { decision: 'unreviewed', reason: calls.map(({ error }) => error).join('; '), model: calls.at(-1)?.model ?? model, promptHash, calls } };
   }
   const finish = (verdict: Outcome['verdict'], diff?: string, explanation?: string) => ({
     verdict, attempts, review, diff, ...(explanation === undefined ? {} : { explanation }),

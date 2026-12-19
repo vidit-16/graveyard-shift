@@ -19,6 +19,8 @@ type ResultEnvelope = {
   error?: string;
   usage?: { session?: JsonObject };
   subscription_covered_usd_micros?: number;
+  usage_limit?: { reason?: string; reset_at?: string | number };
+  reset_at?: string | number;
 };
 
 export type TirionRun = {
@@ -26,7 +28,26 @@ export type TirionRun = {
   status: string;
   limit: '--timeout' | '--max-model-requests' | null;
   diagnostic: string;
+  model?: string;
+  usageLimit?: { reason: string; resetAt: number | null };
 };
+
+export type PlanCall = (role: TirionRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
+  forbidden?: string, reset?: () => Promise<void>) => Promise<TirionRun>;
+
+const planReasons = new Set(['usage_limit', 'usage_limit_exceeded', 'subscription_limit', 'plan_limit', 'quota_exceeded', 'rate_limit', 'rate_limited']);
+
+function resetTime(value: string | number | undefined): number | null {
+  const timestamp = typeof value === 'number' ? (value < 1e12 ? value * 1000 : value) : Date.parse(value ?? '');
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+export function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
+  const text = [result.error, ...reasons].filter(Boolean).join(' ').toLowerCase();
+  if (!result.usage_limit && !reasons.some((reason) => planReasons.has(reason ?? '')) &&
+      !['usage limit', 'subscription limit', 'plan limit', 'quota exceeded', 'rate limit exceeded'].some((phrase) => text.includes(phrase))) return undefined;
+  return { reason: result.usage_limit?.reason ?? 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) };
+}
 
 export function parseTirionResult(stdout: string, execution?: { code: number | null; elapsedMs: number }): TirionRun {
   const start = stdout.indexOf('{');
@@ -47,7 +68,9 @@ export function parseTirionResult(stdout: string, execution?: { code: number | n
     : reasons.some((reason) => reason === 'step_limit' || reason === 'max_model_requests' || reason === 'max_turn_requests')
       ? '--max-model-requests' : null;
   const covered = tokens?.subscription_covered_usd_micros;
+  const usage = usageLimit(result, reasons);
   return {
+    ...(usage ? { usageLimit: usage } : {}),
     reply: {
       answer: typeof result.final_text === 'string' ? result.final_text : null,
       tokens,
@@ -75,10 +98,13 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   const elapsedMs = performance.now() - started;
   writeFileSync(join(outputDir, 'stdout.json'), stdout);
   writeFileSync(join(outputDir, 'stderr.log'), stderr);
-  if (code === 75) throw new Error('Tirion lost its provider connection (exit 75); this attempt can be resumed.');
+  const disconnected = () => new Error('Tirion lost its provider connection (exit 75); this attempt can be resumed.');
   try {
-    return parseTirionResult(stdout, { code, elapsedMs });
+    const result = parseTirionResult(stdout, { code, elapsedMs });
+    if (code === 75 && !result.usageLimit) throw disconnected();
+    return result;
   } catch (error) {
+    if (code === 75) throw disconnected();
     const message = error instanceof Error ? error.message : String(error);
     const detail = stderr.trim().slice(-1000);
     throw new Error(`${message}${detail ? ` ${detail}` : ''}`, { cause: error });

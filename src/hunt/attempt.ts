@@ -102,7 +102,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
     } else await handoff('scout', 'writer', survivorKeyRef(survivor), writeId);
     const before = await snapshot(git, packageDir);
     return timed('writer', async () => {
-      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry));
+      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), () => resetPackage(git, packageDir, true));
       const changed = await snapshot(git, packageDir) !== before;
       if (!changed && result.status !== 'completed' && !result.limit) {
         throw new Error(`Tirion did not complete and changed no files (${result.diagnostic}); this attempt can be resumed.`);
@@ -110,7 +110,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
       const patch = changed && !problem
         ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;
-      return { writerModel: settings.writer.model, baseline, changed, result, problem, patch };
+      return { writerModel: result.model ?? settings.writer.model, baseline, changed, result, problem, patch };
     }, ({ changed }) => changed ? 'test written' : 'no edit');
   });
   const verified = await step<JournaledAttempt>(stepId, async () => {

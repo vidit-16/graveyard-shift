@@ -1,6 +1,7 @@
 import { ConfigError, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { parseShipSettings } from '../shipper/settings.js';
+import { parseModel, type PlanModels } from './limits.js';
 
 function positive(value: string | undefined, name: string, fallback: number, integer = true) {
   if (value === undefined) return fallback;
@@ -27,7 +28,11 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   const ship = parseShipSettings(env, cwd);
   const target = loadTarget(cwd, hunt.target);
   if (hunt.writer.model.toLowerCase() === hunt.reviewer.model.toLowerCase()) throw new ConfigError('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
-  return { hunt, ship, target, stateDir: hunt.stateDir, name: hunt.target,
+  const writer = parseModel(env.GS_WRITER_FALLBACK, 'GS_WRITER_FALLBACK');
+  const reviewer = parseModel(env.GS_REVIEWER_FALLBACK, 'GS_REVIEWER_FALLBACK');
+  const plans: PlanModels = { writer: { primary: hunt.writer, ...(writer ? { fallback: writer } : {}) },
+    reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
+  return { hunt, ship, target, plans, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }

@@ -17,6 +17,7 @@ export interface ScoutSettings {
 export interface HuntSettings extends Config {
   bugEffort: Effort;
   tirionBin: string;
+  plan?: import('./tirion.js').PlanCall;
 }
 
 export interface Config extends ScoutSettings {

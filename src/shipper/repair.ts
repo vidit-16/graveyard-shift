@@ -13,7 +13,7 @@ import { restoreCombined, testDiff, type Combined } from './combine.js';
 import { reproducibleCommit, type CommitMetadata } from './delivery.js';
 import type { SonarIssue } from './sonar.js';
 
-export type Repair = { patch: string | null; error: string | null };
+export type Repair = { patch: string | null; error: string | null; model?: string };
 export type RepairContext = { runner: CaptureRunner; git: Git; projectDir: string; worktree: string; target: Target;
   settings: HuntSettings; artifactDir: string; combined: Combined };
 
@@ -40,16 +40,21 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
       JSON.stringify({ proposedAdditions: combined.patch, issues, mutations: combined.claims }),
     ].join('\n');
     mkdirSync(artifactDir, { recursive: true });
-    try { writeFileSync(join(artifactDir, 'writer-started'), '', { flag: 'wx' }); }
+    try { if (!settings.plan) writeFileSync(join(artifactDir, 'writer-started'), '', { flag: 'wx' }); }
     catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
         return { patch: null, error: 'The one allowed repair was interrupted before its result was saved.' };
       }
       throw error;
     }
+    let model: string | undefined;
     try {
-      const written = await writeTest(runner, settings, cwd, join(artifactDir, 'writer'), prompt);
+      const written = await writeTest(runner, settings, cwd, join(artifactDir, 'writer'), prompt, () => {
+        rmSync(copy, { recursive: true, force: true });
+        return copyTrackedFiles(git, worktree, copy);
+      });
       if (written.status !== 'completed' || written.limit) return { patch: null, error: 'The repair Writer did not complete.' };
+      model = written.model;
     } catch { return { patch: null, error: 'The repair Writer could not run.' }; }
     const after = lstatSync(path, { throwIfNoEntry: false });
     if (!after?.isFile() || after.mode !== stat.mode || snapshot(copy, path) !== before) {
@@ -59,11 +64,11 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
     if (revised === original) return { patch: null, error: 'The repair did not change the test file.' };
     const relative = posix.join(target.packageDir.replaceAll('\\', '/'), test);
     writeFileSync(join(worktree, relative), revised);
-    return { patch: await testDiff(git, worktree, relative), error: null };
+    return { patch: await testDiff(git, worktree, relative), error: null, ...(model ? { model } : {}) };
   } finally { rmSync(copy, { recursive: true, force: true }); }
 }
 
-export async function reviewRepair(ctx: RepairContext, patch: string, parent: string, metadata: CommitMetadata) {
+export async function reviewRepair(ctx: RepairContext, patch: string, parent: string, metadata: CommitMetadata, writerModel?: string) {
   const { runner, git, projectDir, worktree, target, combined, artifactDir, settings } = ctx;
   const [primary, ...others] = combined.claims;
   if (!primary) throw new Error('No survivor to repair.');
@@ -76,7 +81,7 @@ export async function reviewRepair(ctx: RepairContext, patch: string, parent: st
   if (settings.writer.model.trim().toLowerCase() === settings.reviewer.model.trim().toLowerCase()) {
     return { sha: null, error: 'The repair Reviewer must use a different model from the Writer.' };
   }
-  const reviewed = await reviewCall(runner, git, settings, worktree, target.packageDir, join(artifactDir, 'reviewer'), prompt, false);
+  const reviewed = await reviewCall(runner, git, settings, worktree, target.packageDir, join(artifactDir, 'reviewer'), prompt, false, writerModel);
   if (reviewed.decision?.decision !== 'approve') return { sha: null, error: 'The revised test did not receive Reviewer approval.' };
   const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(primary.file));
   const sha = await reproducibleCommit(runner, worktree, path, parent, metadata);
