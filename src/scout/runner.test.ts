@@ -65,6 +65,13 @@ describe('runner', () => {
     await expect(pending).resolves.toEqual({ stdout, stderr, code: 143, signal: null });
   });
 
+  it('preserves Omega cancellation separately from the reported exit code and streams', async () => {
+    const pending = createRunner(stateDir).capture({ ...request, tirionRole: 'writer' });
+    child.emit('message', 'tirion-cut-off');
+    child.emit('close', 1, null);
+    await expect(pending).resolves.toEqual({ stdout: '', stderr: '', code: 1, signal: null, cutOff: true });
+  });
+
   it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
     vi.stubEnv('GH_TOKEN', 'not for Tirion');
@@ -94,15 +101,15 @@ describe('runner', () => {
     }
   });
 
-  it('loads shipping tokens from a temporary .env without leaking them to workers', async () => {
+  it('loads shipping tokens from a temporary settings file without leaking them to workers', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'gs-ship-settings-'));
     const vars = { GS_SHIP: 'github', GS_SHIP_REPO: 'alice/project', GS_SONAR_PROJECT: 'test',
       GS_GITHUB_TOKEN: 'file-github-secret', GS_SONAR_TOKEN: 'file-sonar-secret' };
     for (const key of [...Object.keys(vars), 'GS_TIRION_ENV']) vi.stubEnv(key, undefined);
     try {
-      writeFileSync(join(tmp, '.env'), Object.entries(vars).map(([name, value]) => `${name}=${value}`).join('\n'));
-      const settings = loadShipSettings('.env', tmp);
-      if (settings.mode !== 'github') throw new Error('Expected settings from .env.');
+      writeFileSync(join(tmp, 'settings.fixture'), Object.entries(vars).map(([name, value]) => `${name}=${value}`).join('\n'));
+      const settings = loadShipSettings('settings.fixture', tmp);
+      if (settings.mode !== 'github') throw new Error('Expected file-based settings.');
       expect(settings).toMatchObject({ token: vars.GS_GITHUB_TOKEN, sonarToken: vars.GS_SONAR_TOKEN });
       const fetcher: Fetch = (url) => Promise.resolve(Response.json(url instanceof URL && url.pathname === '/user' ? { login: 'alice' }
         : { full_name: 'alice/project', fork: true, parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } }));

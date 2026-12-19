@@ -3,18 +3,27 @@ import { nightStep, type NightServices, type Shift } from './index.js';
 
 export const networkInterval = 10_000;
 
-export async function trackNetwork(journal: ScoutJournal, services: NightServices, shift: Shift) {
+export async function probeNetwork(repo: string, timeoutMs = 5000) {
+  const url = URL.canParse(repo) ? new URL(repo) : null;
+  if (url?.protocol !== 'https:' && url?.protocol !== 'http:') return true;
+  try { await fetch(url.origin, { method: 'HEAD', signal: AbortSignal.timeout(timeoutMs) }); return true; }
+  catch { return false; }
+}
+
+export async function trackNetwork(journal: ScoutJournal, services: Pick<NightServices, 'now' | 'sleep' | 'connected' | 'log' | 'afterStep'>, shift: Shift) {
   let sequence = (await journal.completedSteps()).filter((id) => id.startsWith('connection:')).length;
   let online = sequence % 2 === 0;
   let pending: Promise<boolean> | undefined;
   function sample() {
     pending ??= (async () => {
-      const observed = await services.connected();
+      const left = shift.deadline - services.now();
+      if (left <= 0) return online;
+      const observed = await services.connected(Math.min(5000, Math.max(1, Math.ceil(left))));
       if (online !== observed) {
         const message = observed ? 'network restored' : 'network unavailable; waiting';
         await nightStep(journal, `connection:${String(sequence + 1)}`, () => {
           services.log(shift.date, message);
-          return message;
+          return { time: services.now(), online: observed, message };
         }, services.afterStep);
         sequence++;
         online = observed;
@@ -23,6 +32,13 @@ export async function trackNetwork(journal: ScoutJournal, services: NightService
     })().finally(() => { pending = undefined; });
     return pending;
   }
-  const wait = async () => { while (!await sample()) await services.sleep(networkInterval); };
-  return { sample, wait };
+  const wait = async () => {
+    while (services.now() < shift.deadline) {
+      if (await sample()) return services.now() < shift.deadline;
+      const left = shift.deadline - services.now();
+      if (left > 0) await services.sleep(Math.min(networkInterval, left));
+    }
+    return false;
+  };
+  return { sample, wait, online: () => online };
 }

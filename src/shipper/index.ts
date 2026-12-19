@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
@@ -11,6 +12,7 @@ import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runn
 import { survivorKey } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
+import { ModelInterruption } from '../tirion.js';
 import { testFileFor } from '../writer/index.js';
 import { combine, restoreCombined } from './combine.js';
 import { fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
@@ -27,6 +29,7 @@ export type ShipResult = { file: string; head: string; sha: string | null; pr: P
   survivors: string[]; dropped: { key: string; reason: string }[]; error?: string };
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
   clock?: GateClock; agentSettings?: () => HuntSettings; night?: string;
+  skipBatches?: ReadonlySet<string>; onDeferred?: (epoch: string) => void;
   prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> } };
 
 export class ShipTempFailure extends Error {
@@ -42,9 +45,17 @@ const nightPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function shipSteps(journal: ScoutJournal, afterStep?: ShipOptions['afterStep']) {
   return async <T extends JsonValue>(id: string, run: () => T | Promise<T>): Promise<T> => {
-    const [step] = (await journal.run([activity(id, async () => ({ result: await run() }))]).catch((cause: unknown) => {
-      throw new ShipStepFailure(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    let interruption: ModelInterruption | undefined;
+    const [step] = (await journal.run([activity(id, async () => {
+      try { return { result: await run() }; }
+      catch (error) {
+        if (error instanceof ModelInterruption) interruption = error;
+        throw error;
+      }
+    })]).catch((cause: unknown) => {
+      throw interruption ?? new ShipStepFailure(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     })).steps;
+    if (interruption) throw interruption;
     if (step?.status !== 'succeeded') throw new ShipStepFailure(`${id}: ${step?.error ?? step?.status ?? 'missing journal result'}`);
     if (!step.replayed) afterStep?.(id);
     return step.result as T;
@@ -70,8 +81,9 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
     const pending = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : undefined;
     if (pending !== undefined && !nightPattern.test(pending)) throw new Error('Invalid pending shipping night.');
     let log = createNightLog(projectDir, pending ?? options.night, options.night ? name : undefined);
-    let batch = await nextBatch(stateDir, name, log.date, destination);
-    if (pending && !batch.plan) {
+    const keepPending = Boolean(options.skipBatches?.size);
+    let batch = await nextBatch(stateDir, name, log.date, destination, options.skipBatches);
+    if (pending && !batch.plan && !keepPending) {
       // A process may have stopped after recording finished but before clearing the pointer.
       const today = createNightLog(projectDir, options.night, options.night ? name : undefined);
       if (today.date !== pending) {
@@ -89,7 +101,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         throw new Error('Resume this shipping batch with its original target, destination and SonarCloud project.');
       }
       const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted, options.prior);
-      if (!inputs.files.length) { rmSync(pointer, { force: true }); return []; }
+      if (!inputs.files.length) { if (!keepPending) rmSync(pointer, { force: true }); return []; }
       const github = settings.mode === 'github' ? await githubAccess(settings, target.repo, fetcher) : undefined;
       const events = createLog(projectDir, 'ship');
       const night = log.date;
@@ -110,6 +122,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
       const failures: string[] = [];
       const failedSteps = new Set((await journal.failedSteps()).map(({ stepId }) => stepId));
       let consecutive = 0;
+      const deferred: string[] = [];
       for (const { file, proposals, title, repairTitle } of files) {
         if (consecutive >= 3) break;
         const head = headFor(night, file, batchNumber);
@@ -130,6 +143,13 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               }
             });
           } catch (error) {
+            if (error instanceof ModelInterruption) {
+              const reason = `${label}: repair unfinished (${error.kind === 'timeout' ? 'timed out' : error.message})`;
+              deferred.push(reason);
+              await step(`repair-deferred:${randomUUID()}`, () => reason);
+              log.write('shipper', reason);
+              return undefined;
+            }
             if (!(error instanceof ShipStepFailure)) throw error;
             if (refusal) throw new Error(`${stepId}: ${refusal.message}`, { cause: error });
             consecutive++;
@@ -240,10 +260,11 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
                 const planCall = options.agentSettings?.().plan;
                 const ctx = { runner, git, projectDir, worktree, target, combined, settings: planCall ? { ...agent, plan: planCall } : agent,
                   artifactDir: join(stateDir, 'repairs', name, epoch, shortHash(file)) };
-                const repair = await step(at('repair-written'), async () => {
+                const repair = await check('repair-written', async () => {
                   await handoff('shipper', 'writer', at('gate-issues'), at('repair-written'));
                   return revise(ctx, feedback.issues);
                 });
+                if (!repair) return false;
                 if (repair.patch) {
                   const patch = repair.patch;
                   const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }, repair.model));
@@ -289,8 +310,9 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         });
       }
       if (failures.length) throw new ShipTempFailure(results, failures);
+      if (deferred.length) { options.onDeferred?.(epoch); return results; }
       const finished = await step('finished', () => results);
-      rmSync(pointer, { force: true });
+      if (!keepPending) rmSync(pointer, { force: true });
       return finished;
     } finally { journal.close(); }
   } finally { unlock(); }

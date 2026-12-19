@@ -1,66 +1,141 @@
-import { describe, expect, it, vi } from 'vitest';
-import { parseTirionResult, type TirionRun } from '../tirion.js';
-import { quarterHour } from './index.js';
-import { parseModel, planCalls, type ModelCall, type PlanModels } from './limits.js';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { journalRecords, openScoutJournal } from '../journal.js';
+import { callTirion, parseTirionResult } from '../tirion.js';
+import { nightStep } from './index.js';
+import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError } from './limits.js';
 
 const model = (name: string) => ({ profile: 'plan', model: name });
-const ok: TirionRun = { status: 'completed', limit: null, diagnostic: '', reply: { answer: 'ok', tokens: null, subscription_covered_usd_micros: null } };
-const limited = (resetAt: number | null): TirionRun => ({ ...ok, status: 'incomplete', usageLimit: { reason: 'plan quota', resetAt } });
+const envelope = (status: string, error?: string) => JSON.stringify({ outcome: { status }, error });
+const good = JSON.stringify({ outcome: { status: 'completed' }, final_text: 'ok' });
+const result = (stdout: string, code = 0, stderr = '') => ({ stdout, code, stderr, signal: null });
+const min = 60_000;
 
-function setup(fallback = 'writer-alt') {
+let cwd: string;
+beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-provider-')); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); });
+
+function setup(fallback?: string) {
   let now = 1000;
-  const history: ModelCall[] = [];
   const waits: number[] = [];
   const logs: string[] = [];
-  const models: PlanModels = { writer: { primary: model('writer'), fallback: model(fallback) },
-    reviewer: { primary: model('reviewer'), fallback: model('reviewer-alt') } };
-  const services = { now: () => now, sleep: (ms: number) => { waits.push(ms); now += ms; return Promise.resolve(); },
-    record: (_id: string, call: ModelCall) => { if (call.status !== 'started') history.push(call); return Promise.resolve(); },
-    log: (message: string) => { logs.push(message); } };
-  return { call: planCalls(models, history, services), services, models, history, waits, logs };
+  const pauses: Pause[] = [];
+  const raw: ProviderError[] = [];
+  const models: PlanModels = { writer: { primary: model('writer'), ...(fallback ? { fallback: model(fallback) } : {}) },
+    reviewer: { primary: model('reviewer') } };
+  const services: PlanServices = { now: () => now, deadline: Infinity, sleep: (ms) => { waits.push(ms); now += ms; return Promise.resolve(); },
+    connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
+    record: () => Promise.resolve(), raw: (error) => { raw.push(error); },
+    pause: (state, message) => { pauses.push(state); logs.push(message); return Promise.resolve(); } };
+  const capture = vi.fn(() => Promise.resolve(result(good)));
+  const invoke = (selected: ReturnType<typeof model>) => callTirion({ capture }, 'fake-tirion', 'writer', selected, 'medium', cwd, join(cwd, 'attempt'), 'same call');
+  return { services, models, capture, invoke, waits, logs, pauses, raw };
 }
 
-describe('plan usage limits', () => {
-  it('reads a provider limit separately from the per-request limit', () => {
+describe('provider pauses', () => {
+  it('parses model settings and distinguishes a usage limit from a model-request cap', () => {
     const reset = '2026-07-11T22:00:00Z';
-    const result = parseTirionResult(JSON.stringify({ outcome: { status: 'incomplete', reason: 'usage_limit' }, usage_limit: { reset_at: reset } }));
-    expect(result.usageLimit?.resetAt).toBe(Date.parse(reset));
-    expect(result.limit).toBeNull();
+    const reply = parseTirionResult(JSON.stringify({ outcome: { status: 'incomplete', reason: 'usage_limit' }, usage_limit: { reset_at: reset } }));
+    expect(reply.usageLimit?.resetAt).toBe(Date.parse(reset));
+    expect(reply.limit).toBeNull();
     expect(parseModel('profile/provider/model', 'TEST')).toEqual({ profile: 'profile', model: 'provider/model' });
     expect(() => parseModel('wrong', 'TEST')).toThrow('profile/model');
   });
 
-  it('switches the affected role and keeps the fallback after a restart', async () => {
-    const { call, models, services, history, waits } = setup();
-    const invoke = vi.fn(() => Promise.resolve(ok)).mockResolvedValueOnce(limited(2000));
+  it.each([
+    ['usage limit', result(JSON.stringify({ outcome: { status: 'incomplete' }, usage_limit: { reason: 'usage limit reached' } }), 1)],
+    ['rate limit', result(envelope('failed', 'rate limit reached'), 1)],
+    ['login', result('', 1, 'login failed')], ['refresh', result('', 1, 'token refresh failed')],
+    ['HTTP 5xx', result(envelope('failed', 'HTTP 503'), 1)], ['overload', result(envelope('failed', 'overloaded'), 1)],
+    ['connection', result(envelope('cancelled'), 75, 'connection lost')],
+    ['exit 75 with malformed output', result('bad JSON', 75)], ['unparseable', result('{truncated')],
+    ['unknown', result(envelope('mysterious', 'unknown failure'), 12)], ['empty stdout', result('')],
+    ['empty answer', result(envelope('completed'))], ['nonzero exit with answer', result(good, 1)],
+  ])('pauses and replays the same call for %s', async (_kind, failure) => {
+    const { capture, invoke, services, models, waits, raw, logs } = setup();
+    capture.mockResolvedValueOnce(failure);
     const reset = vi.fn(() => Promise.resolve());
-    expect((await call('writer', models.writer.primary, invoke, undefined, reset)).model).toBe('writer-alt');
+    const { call } = planCalls(models, undefined, services);
+    expect((await call('writer', models.writer.primary, invoke, undefined, reset)).status).toBe('completed');
+    expect(waits).toEqual([5 * min]);
+    expect(capture.mock.calls[0]).toEqual(capture.mock.calls[1]);
     expect(reset).toHaveBeenCalledTimes(1);
-    const resume = planCalls(models, history, services);
-    expect((await resume('writer', models.writer.primary, invoke)).model).toBe('writer-alt');
-    expect((await resume('reviewer', models.reviewer.primary, invoke, 'writer-alt')).model).toBe('reviewer');
-    expect(history.map(({ model, status }) => `${model}:${status}`)).toEqual([
-      'writer:usage-limit', 'writer-alt:completed', 'writer-alt:completed', 'reviewer:completed',
-    ]);
-    expect(waits).toEqual([]);
+    expect(raw[0]).toMatchObject({ role: 'writer', profile: 'plan', model: 'writer', code: failure.code, stdout: failure.stdout, stderr: failure.stderr });
+    expect(logs).toEqual([expect.stringMatching(/^paused: writer provider failed .*next try in 5 min$/), 'pause ended after 5 min, carrying on']);
   });
 
-  it('waits for a reset if both plans are limited and uses 15 minutes without reset data', async () => {
-    const { call, models, waits, logs } = setup();
-    const invoke = vi.fn(() => Promise.resolve(ok)).mockResolvedValueOnce(limited(null)).mockResolvedValueOnce(limited(null));
-    expect((await call('writer', models.writer.primary, invoke)).model).toBe('writer');
-    expect(waits).toEqual([quarterHour]);
-    expect(logs.join(' ')).toContain('paused');
-    expect(logs.join(' ')).toContain('resumed');
+  it('keeps raw diagnostics, redacts log text, and keeps retrying past 20 failures', async () => {
+    const { capture, invoke, services, models, waits, raw, logs } = setup();
+    vi.stubEnv('CUSTOM_PROVIDER_TOKEN', 'do-not-log-this');
+    capture.mockImplementationOnce(() => { throw new Error('could not launch'); });
+    for (let i = 1; i < 20; i++) capture.mockResolvedValueOnce(result('', 77, 'new error\nBearer do-not-log-this'));
+    const { call } = planCalls(models, undefined, services);
+    await call('writer', models.writer.primary, invoke);
+    expect(waits.map((ms) => ms / min)).toEqual([5, 10, 20, ...Array<number>(17).fill(30)]);
+    expect(raw).toHaveLength(20);
+    expect(raw[1]?.stderr).toContain('do-not-log-this');
+    expect(logs.join('\n')).not.toContain('do-not-log-this');
+    expect(logs[1]).toMatch(/^still paused: .*new error Bearer \[redacted\]; next try in 10 min$/);
+    capture.mockResolvedValueOnce(result('', 1));
+    await call('writer', models.writer.primary, invoke);
+    expect(waits.at(-1)).toBe(5 * min);
+    expect(capture).toHaveBeenCalledTimes(23);
   });
 
-  it('does not use a peer model or a model that wrote the proposal', async () => {
-    const { call, models, waits } = setup('REVIEWER');
-    const invoke = vi.fn(() => Promise.resolve(ok)).mockResolvedValueOnce(limited(2000));
-    expect((await call('writer', models.writer.primary, invoke)).model).toBe('writer');
-    expect(waits).toEqual([1000]);
-    invoke.mockResolvedValueOnce(limited(3000));
-    expect((await call('reviewer', models.reviewer.primary, invoke, 'reviewer-alt')).model).toBe('reviewer');
-    expect(waits).toEqual([1000, 1000]);
+  it('uses only an explicit, independent fallback and does not pause if it succeeds', async () => {
+    const valid = setup('writer-alt');
+    valid.capture.mockResolvedValueOnce(result('', 75));
+    expect((await planCalls(valid.models, undefined, valid.services).call('writer', valid.models.writer.primary, valid.invoke)).model).toBe('writer-alt');
+    expect(valid.waits).toEqual([]);
+    const invalid = setup('REVIEWER');
+    invalid.capture.mockResolvedValueOnce(result('', 75));
+    expect((await planCalls(invalid.models, undefined, invalid.services).call('writer', invalid.models.writer.primary, invalid.invoke)).model).toBe('writer');
+    expect(invalid.waits).toEqual([5 * min]);
+  });
+
+  it('reopens the durable journal after a kill during a wait and uses only the remaining wait', async () => {
+    const { capture, invoke, services, models, waits } = setup();
+    const dir = join(cwd, 'state');
+    mkdirSync(dir);
+    let journal = await openScoutJournal(dir, 'night', 'episode');
+    let sequence = 0;
+    services.pause = async (state) => { await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state); };
+    capture.mockResolvedValueOnce(result('', 75));
+    const sleep = services.sleep;
+    services.sleep = async () => { await sleep(2 * min); throw new Error('killed'); };
+    try {
+      await expect(planCalls(models, undefined, services).call('writer', models.writer.primary, invoke)).rejects.toThrow('killed');
+    } finally { journal.close(); }
+    services.sleep = sleep;
+    journal = await openScoutJournal(dir, 'night', 'episode');
+    try {
+      const saved = pauseHistory(await journalRecords(dir, 'night', 'episode')).at(-1);
+      expect(saved).toMatchObject({ start: 1000, step: 0, until: 1000 + 5 * min, end: null });
+      await planCalls(models, saved, services).call('writer', models.writer.primary, invoke);
+      expect(waits).toEqual([2 * min, 3 * min]);
+    } finally { journal.close(); }
+  });
+
+  it('ends at the deadline without trying the call again', async () => {
+    const { capture, invoke, services, models, waits, pauses } = setup();
+    services.deadline = 1000 + 2 * min;
+    capture.mockResolvedValueOnce(result('', 75));
+    await expect(planCalls(models, undefined, services).call('writer', models.writer.primary, invoke)).rejects.toMatchObject({ kind: 'deadline' });
+    expect(waits).toEqual([2 * min]);
+    expect(pauses.at(-1)?.end).toBe(services.deadline);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a cancelled call when the network is down without charging a survivor timeout', async () => {
+    const { capture, invoke, services, models, waits, pauses } = setup();
+    services.connected = () => Promise.resolve(false);
+    services.waitForNetwork = async () => { await services.sleep(10_000); return true; };
+    capture.mockResolvedValueOnce(result(envelope('cancelled'), 143));
+    await planCalls(models, undefined, services).call('writer', models.writer.primary, invoke);
+    expect(waits).toEqual([10_000]);
+    expect(pauses).toEqual([]);
+    expect(capture).toHaveBeenCalledTimes(2);
   });
 });

@@ -21,6 +21,7 @@ try {
     });
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
+    if (result.timedOut || result.cancelled) process.send?.('tirion-cut-off');
     process.exitCode = result.exitCode;
   } finally {
     await sandbox.dispose();

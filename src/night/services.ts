@@ -10,10 +10,14 @@ import { createNightLog, nightLogLock, oneLine } from '../scout/log.js';
 import type { ShipResult } from '../shipper/index.js';
 import { quarterHour, type Job, type NightServices, type PhaseResult } from './index.js';
 import { unattendedEnv, type NightSettings } from './settings.js';
-import { networkInterval } from './network.js';
+import { networkInterval, probeNetwork } from './network.js';
 
 async function command(file: string, args: string[], cwd: string, timeout?: number, verbatim = false): Promise<void> {
-  const child = spawn(file, args, { cwd, env: { ...process.env, ...unattendedEnv }, timeout,
+  // Only the trusted phase worker needs delivery settings, not preflight executables.
+  const inherited = timeout === undefined ? process.env : Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => !/^(?:GS_(?:GITHUB|SONAR)_TOKEN|GITHUB_TOKEN|GH_TOKEN|SONAR_TOKEN)$/i.test(key)));
+  const env = { ...inherited, ...unattendedEnv };
+  const child = spawn(file, args, { cwd, env, timeout,
     detached: timeout === undefined && process.platform !== 'win32', windowsVerbatimArguments: verbatim,
     stdio: ['ignore', 'ignore', 'pipe'] });
   let diagnostic = '';
@@ -47,12 +51,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
   const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
   const log = (date: string, message: string) => { createNightLog(cwd, date, name).write('system', message); };
   const task = (phase: string, epoch?: string) => journalRecords(stateDir, `${phase}:${name}`, epoch);
-  const connected = async () => {
-    const repo = URL.canParse(settings.target.repo) ? new URL(settings.target.repo) : null;
-    if (repo?.protocol !== 'https:' && repo?.protocol !== 'http:') return true;
-    try { await fetch(repo.origin, { method: 'HEAD', signal: AbortSignal.timeout(5000) }); return true; }
-    catch { return false; }
-  };
+  const connected = (timeoutMs?: number) => probeNetwork(settings.target.repo, timeoutMs);
   return {
     now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log, connected,
     preflight: () => preflight(cwd, settings),
@@ -69,7 +68,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
     async progress(job: Job) {
       const own = await task('night-phase', job.shift.date);
       const inner = ['scout', 'hunt', 'ship'].includes(job.phase) ? await task(job.phase) : [];
-      const meaningful = own.filter(({ stepId }) => !['call:', 'call-started:', 'plan-event:'].some((prefix) => stepId.startsWith(prefix)));
+      const meaningful = own.filter(({ stepId }) => !['call:', 'call-started:', 'plan-event:', 'provider-pause:', 'connection:'].some((prefix) => stepId.startsWith(prefix)));
       return [...meaningful, ...inner].filter(({ status }) => status === 'succeeded').length;
     },
     monitor(date, probe) {

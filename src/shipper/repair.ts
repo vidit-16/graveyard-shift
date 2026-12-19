@@ -8,6 +8,7 @@ import type { CaptureRunner } from '../scout/runner.js';
 import { readTemplate } from '../scout/setup.js';
 import type { Target } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
+import { ModelInterruption } from '../tirion.js';
 import { testFileFor, writeTest } from '../writer/index.js';
 import { restoreCombined, testDiff, type Combined } from './combine.js';
 import { reproducibleCommit, type CommitMetadata } from './delivery.js';
@@ -40,7 +41,8 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
       JSON.stringify({ proposedAdditions: combined.patch, issues, mutations: combined.claims }),
     ].join('\n');
     mkdirSync(artifactDir, { recursive: true });
-    try { if (!settings.plan) writeFileSync(join(artifactDir, 'writer-started'), '', { flag: 'wx' }); }
+    const marker = join(artifactDir, 'writer-started');
+    try { if (!settings.plan) writeFileSync(marker, '', { flag: 'wx' }); }
     catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
         return { patch: null, error: 'The one allowed repair was interrupted before its result was saved.' };
@@ -55,7 +57,11 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
       });
       if (written.status !== 'completed' || written.limit) return { patch: null, error: 'The repair Writer did not complete.' };
       model = written.model;
-    } catch { return { patch: null, error: 'The repair Writer could not run.' }; }
+    } catch (error) {
+      if (!(error instanceof ModelInterruption)) throw error;
+      if (!settings.plan) rmSync(marker, { force: true });
+      throw error;
+    }
     const after = lstatSync(path, { throwIfNoEntry: false });
     if (!after?.isFile() || after.mode !== stat.mode || snapshot(copy, path) !== before) {
       return { patch: null, error: 'The repair must edit only the existing test file.' };

@@ -77,12 +77,19 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${String(counts.approvedTests)} tests approved in ${String(counts.approvals)} proposals; ${String(counts.prs)} PRs opened. SonarQube: ${gateCounts.join(', ')}.`,
+    `${String(counts.started)} survivors started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${String(counts.coveredByPriorPR)} survivors already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     '## Holes closed', holes(facts, wording), '## Possible bugs found',
     bugs.length ? bugs.map(({ label, reason }) => `### ${label}\n\n${quote(reason)}`).join('\n\n') : 'None reported.',
     '## Needs you', attention(facts), '## Couldn’t close', unclosed(facts), '## What went wrong',
-    list([...facts.incidents, ...facts.outcomes.flatMap(({ label, rejections }) => rejections.map((reason) => `${label}: ${reason}`))]),
+    list([...facts.pauses.map(({ start, end, lengthMs, failures }) =>
+      `Provider pause: ${new Date(start).toISOString()} → ${end === null ? 'still open' : `${new Date(end).toISOString()} (${String(lengthMs)} ms)`}; ${
+        failures.map(({ role, reason }) => `${role}: ${reason}`).join('; ')}`),
+    ...facts.waits.map(({ start, end, lengthMs, reason }) =>
+      `Pause: ${new Date(start).toISOString()} → ${new Date(end).toISOString()} (${String(lengthMs)} ms); ${reason}`),
+    ...facts.leftUnfinished.map(({ key, reason }) => `${key}: unfinished: ${reason}`),
+    ...facts.incidents, ...facts.outcomes.flatMap(({ label, rejections }) => rejections.map((reason) => `${label}: ${reason}`))]),
     '## Time and proof', `${new Date(shift.start).toISOString()} to ${new Date(facts.finished).toISOString()} (${String(Math.round((facts.finished - shift.start) / 1000))} s).`,
     list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${String(calls)} calls, ${String(elapsedMs)} ms, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
     `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ?? 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, and night log.`,

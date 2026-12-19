@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScoutJournal } from '../journal.js';
 import { verifyLedger } from '../ledger.js';
-import { runNight, type NightServices } from '../night/index.js';
+import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { parseNightSettings } from '../night/settings.js';
 import { nightLabel } from '../scout/log.js';
 import type { CaptureRunner } from '../scout/runner.js';
@@ -58,6 +58,35 @@ describe('morning report', () => {
     expect(facts.models).toMatchObject([{ name: 'p/report', calls: 1, tokens: { input_tokens: 28, output_tokens: 9 } }]);
     expect(facts.measurement.after).toBeNull();
     expect(verifyLedger(settings.stateDir).count).toBe(2);
+  });
+
+  it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {
+    const start = Date.now() - 10 * 60_000;
+    const shift = { date: '2026-07-11', start, deadline: start + 5 * 60_000, roundSize: 2, max: null };
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_REPORT_MODEL: 'p/report' }, cwd);
+    mkdirSync(settings.stateDir);
+    const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+    const night = await openScoutJournal(settings.stateDir, 'night:demo', shift.date);
+    const capture = vi.fn(() => Promise.resolve({ stdout: '', stderr: 'report service unavailable', code: 75, signal: null }));
+    try {
+      const key = 'src/example/index.ts:1:2';
+      await nightStep(journal, `hunt:1:admitted:${key}`, () => true);
+      await nightStep(journal, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'timeout', reason: 'timed out' }));
+      await nightStep(journal, 'provider-pause:1', () => ({ start: shift.start, end: null, step: 0, until: shift.deadline, role: 'writer', reason: 'HTTP 503: upstream unavailable' }));
+      await nightStep(night, 'restart:fixture', () => 'night restarted at 03:03:45');
+      await runReporter(cwd, settings, journal, shift, { capture, run: () => Promise.reject(new Error('No measurement expected')) });
+      const path = join(cwd, 'runs', `report-${nightLabel(shift.date, settings.name)}`);
+      const text = readFileSync(`${path}.md`, 'utf8');
+      expect(text).toContain('1 survivors started, 0 finished, 1 left unfinished');
+      expect(text).toContain(`${key}: unfinished: timed out`);
+      expect(text).toContain('night restarted at 03:03:45');
+      expect(text).toContain(`→ ${new Date(shift.deadline).toISOString()} (300000 ms); writer: HTTP 503: upstream unavailable`);
+      expect(text).toContain('Report wording call failed; used the plain template.');
+      expect(capture).toHaveBeenCalledOnce();
+    } finally { journal.close(); night.close(); }
   });
 
   it('compares measured scores only over identical scored mutant identities', () => {

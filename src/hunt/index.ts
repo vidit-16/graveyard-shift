@@ -14,6 +14,7 @@ import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runn
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
 import { mutationExcerpt, survivorKey, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
+import { ModelInterruption } from '../tirion.js';
 import { requireStep, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
@@ -90,7 +91,10 @@ export class HuntTempFailure extends Error {
 }
 
 export type Unfinished = { key: string; error?: string };
-export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string> };
+export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
+  priority?: (key: string) => number;
+  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline', reason?: string, role?: 'writer' | 'reviewer', detail?: string) => Promise<void>;
+};
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
   runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
@@ -139,7 +143,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         const completedSteps = new Set(await journal.completedSteps());
         for (const step of [...await journal.failedSteps()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
           const identity = candidateIdentity(step.stepId);
-          if (!identity) continue;
+          if (!identity || step.error?.startsWith('Model call deferred:')) continue;
           const failures = (history.get(identity)?.failures ?? 0) + 1;
           history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
         }
@@ -160,7 +164,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
-        }));
+        })).sort((a, b) => (options.priority?.(a.key) ?? 0) - (options.priority?.(b.key) ?? 0));
         if (night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
@@ -211,6 +215,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (completed) {
               log(identity, 'replayed', 0);
               outcomes.set(key, completed);
+              await options.onResult?.(key, 'finished');
               continue;
             }
             if (needsReset) await resetPackage(git, packageDir, true);
@@ -218,9 +223,21 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             const survivor = key === item.key ? item : { ...item, key,
               ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {
-              const [record] = await runSteps(journal, log, [logged(id, async () => ({ result: await action() }))]);
-              if (!record) throw new Error(`Missing journal result for ${id}.`);
-              return { result: record.result as T, replayed: record.replayed };
+              let interruption: ModelInterruption | undefined;
+              try {
+                const [record] = await runSteps(journal, log, [logged(id, async () => {
+                  try { return { result: await action() }; }
+                  catch (error) {
+                    if (error instanceof ModelInterruption) {
+                      interruption = error;
+                      if (error.kind !== 'provider') throw new Error(`Model call deferred: ${error.kind}`, { cause: error });
+                    }
+                    throw error;
+                  }
+                })]);
+                if (!record) throw new Error(`Missing journal result for ${id}.`);
+                return { result: record.result as T, replayed: record.replayed };
+              } catch (error) { throw interruption ?? error; }
             };
             const read: ReadStep = async <T extends JsonValue>(id: string) => await journal.completedResult(id) as T | undefined;
             const handoff = huntMailbox(stateDir, name, sha, identity, (id, event) => { log(id, event, 0); },
@@ -266,14 +283,26 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             completedSteps.add(identity);
             await cover(outcome);
             unfinished.delete(key);
+            await options.onResult?.(key, 'finished');
             failures = 0;
             needsReset = false;
           } catch (error) {
+            if (completedSteps.has(identity)) throw error;
+            if (error instanceof ModelInterruption && error.kind !== 'provider') {
+              needsReset = false;
+              const reason = error.kind === 'timeout' ? 'timed out' : error.message;
+              unfinished.set(key, { key, error: reason });
+              night.write('system', `${label} -> unfinished: ${reason}`);
+              await options.onResult?.(key, error.kind, reason, error.role === 'reporter' ? undefined : error.role, error.message);
+              if (error.kind === 'deadline') break;
+              continue;
+            }
             failures++;
             needsReset = true;
             const message = error instanceof Error ? error.message : String(error);
             unfinished.set(key, { key, error: message });
-            if (!(error instanceof FailedStep)) {
+            await options.onResult?.(key, 'technical', message);
+            if (!(error instanceof FailedStep) && !(error instanceof ModelInterruption)) {
               await journal.run([activity(`infrastructure:${identity}`, () => { throw new Error(message); })]);
             }
             const event = 'infrastructure failure; left unfinished';

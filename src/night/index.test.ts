@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ModelInterruption } from '../tirion.js';
+import { planCalls } from './limits.js';
 import { runNight, type Job, type NightOptions, type NightServices } from './index.js';
 
 const start = new Date(2026, 6, 11, 20).getTime();
@@ -36,7 +38,7 @@ describe('night shift', () => {
 
   it('ships each round and limits the last round to the remaining survivor budget', async () => {
     options.max = 3;
-    services.execute = (job) => { jobs.push(job); return Promise.resolve(job.phase === 'hunt' ? { started: job.limit, remaining: 20 } : {}); };
+    services.execute = (job) => { jobs.push(job); return Promise.resolve(job.phase === 'hunt' ? { started: job.limit, remaining: job.limit === 1 ? 0 : 20 } : {}); };
     await runNight(options, services);
     expect(jobs.map(({ id, limit }) => [id, limit])).toEqual([
       ['scout', 0], ['analyst', 0], ['hunt:1', 2], ['ship:1', 0], ['hunt:2', 1], ['ship:2', 0], ['reporter', 0],
@@ -65,6 +67,68 @@ describe('night shift', () => {
     await runNight({ ...options, duration: 100_000_000 }, services);
     expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'ship', 'reporter']);
     expect(jobs.at(-1)?.shift.deadline).toBe(start + options.duration);
+  });
+
+  it('ships the last planned round after a restart at the deadline', async () => {
+    const normal = services.execute;
+    services.execute = (job) => {
+      if (job.phase !== 'hunt') return normal(job);
+      jobs.push(job);
+      return Promise.resolve({ started: 1, remaining: 2 });
+    };
+    services.afterStep = (id) => { if (id === 'hunt:2') throw new Error('interrupted before shipping'); };
+    await expect(runNight(options, services)).rejects.toThrow('interrupted before shipping');
+    delete services.afterStep;
+    now = start + options.duration;
+    await runNight(options, services);
+    expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1', 'hunt:2', 'ship:2', 'reporter']);
+  });
+
+  it('ships after a failed Hunt phase, then resumes hunting with growing round delays', async () => {
+    options.duration = 60 * 60_000;
+    const normal = services.execute;
+    services.execute = (job) => {
+      if (job.id === 'hunt:1' || job.id === 'hunt:2') { jobs.push(job); return Promise.reject(new Error('technical failure')); }
+      return normal(job);
+    };
+    await runNight(options, services);
+    expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', ...Array<string>(5).fill('hunt:1'), 'ship:1',
+      ...Array<string>(5).fill('hunt:2'), 'ship:2', 'hunt:3', 'ship:3', 'reporter']);
+    expect(pauses.filter((ms) => ms >= 300_000)).toEqual([300_000, 600_000]);
+    expect(messages.filter((line) => line.includes('shipped what was ready'))).toHaveLength(2);
+  });
+
+  it('ships and reports when a provider wait reaches the deadline without a phase failure', async () => {
+    options.duration = 2 * 60_000;
+    const writer = { profile: 'fake', model: 'writer' };
+    const normal = services.execute;
+    const invoke = vi.fn(() => Promise.reject(new ModelInterruption('provider', 'unrecognized error')));
+    services.execute = async (job) => {
+      if (job.phase !== 'hunt') return normal(job);
+      jobs.push(job);
+      const plan = planCalls({ writer: { primary: writer }, reviewer: { primary: { profile: 'fake', model: 'reviewer' } } }, undefined, {
+        now: () => services.now(), sleep: (ms) => services.sleep(ms), deadline: job.shift.deadline,
+        connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
+        record: () => Promise.resolve(), raw: () => {}, pause: (_state, message) => { messages.push(message); return Promise.resolve(); },
+      });
+      await expect(plan.call('writer', writer, invoke)).rejects.toMatchObject({ kind: 'deadline' });
+      return { started: 1, remaining: 1 };
+    };
+    expect(await runNight(options, services)).toBe('finished');
+    expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
+    expect(messages.some((message) => message.includes('hunt:1 stopped'))).toBe(false);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(now).toBe(start + options.duration);
+  });
+
+  it('ends a network wait exactly at the deadline and still writes the report', async () => {
+    options.duration = 25_000;
+    services.connected = () => Promise.resolve(false);
+    await runNight(options, services);
+    expect(pauses).toEqual([10_000, 10_000, 5_000]);
+    expect(jobs.map(({ id }) => id)).toEqual(['reporter']);
+    expect(now).toBe(start + options.duration);
+    expect(messages).toContain('network unavailable; waiting');
   });
 
   it('waits out a network outage and skips a phase after five failures without progress', async () => {

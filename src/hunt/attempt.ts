@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
 import type { HuntSettings } from '../config.js';
 import type { Handoff } from '../mailbox.js';
@@ -10,6 +10,7 @@ import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { Role } from '../scout/log.js';
 import { capturePassingTests, changedTestProblem, verify } from '../verifier/index.js';
 import { testFileFor, writeTest, type Failure, type WriterRun } from '../writer/index.js';
+import { ModelInterruption } from '../tirion.js';
 import { hasCodeExample } from './code-example.js';
 import type { Attempt, Claim } from './results.js';
 
@@ -44,6 +45,32 @@ async function snapshot(git: Git, packageDir: string): Promise<string> {
   return JSON.stringify([tracked, status, contents]);
 }
 
+async function writerCheckpoint(git: Git, worktree: string, packageDir: string, attemptDir: string) {
+  const paths = ['.', ':(exclude,glob)**/.env*', ':(exclude,glob)**/.env*/**'];
+  const patch = await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', ...paths], worktree, true);
+  const files = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...paths], worktree, true))
+    .split('\0').filter(Boolean).map((relative) => {
+      const path = join(worktree, relative);
+      const stat = lstatSync(path);
+      return { path, mode: stat.mode, content: stat.isFile() ? readFileSync(path) : null, link: stat.isSymbolicLink() ? readlinkSync(path) : null };
+    });
+  return async () => {
+    await resetPackage(git, packageDir, true);
+    await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths], worktree);
+    await git(['clean', '-fd', '-e', '.env*', '--', '.'], worktree);
+    if (patch) {
+      const path = join(attemptDir, 'writer-baseline.patch');
+      writeFileSync(path, patch);
+      await git(['apply', '--whitespace=nowarn', '--', path], worktree);
+    }
+    for (const { path, mode, content, link } of files) {
+      mkdirSync(dirname(path), { recursive: true });
+      if (content) writeFileSync(path, content, { mode });
+      else if (link !== null) symlinkSync(link, path);
+    }
+  };
+}
+
 function readClaim(answer: string | null): Claim | { problem: string } | undefined {
   const text = answer?.trim() ?? '';
   const marker = (['EQUIVALENT:', 'UNREALISTIC:', 'POSSIBLE BUG:'] as const).find((prefix) => text.startsWith(prefix));
@@ -71,7 +98,8 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       log(role, outcome(result), Date.now() - start, failureReason?.(result));
       return result;
     } catch (error) {
-      log(role, 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
+      log(role, error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
+        Date.now() - start, error instanceof Error ? error.message : String(error));
       throw error;
     }
   };
@@ -101,12 +129,13 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       if (!retry) throw new Error(`Missing retry feedback in ${ref}.`);
     } else await handoff('scout', 'writer', survivorKeyRef(survivor), writeId);
     const before = await snapshot(git, packageDir);
+    const reset = await writerCheckpoint(git, worktree, packageDir, attemptDir);
     return timed('writer', async () => {
-      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), () => resetPackage(git, packageDir, true));
+      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset).catch(async (error: unknown) => {
+        if (!settings.plan && error instanceof ModelInterruption) await reset();
+        throw error;
+      });
       const changed = await snapshot(git, packageDir) !== before;
-      if (!changed && result.status !== 'completed' && !result.limit) {
-        throw new Error(`Tirion did not complete and changed no files (${result.diagnostic}); this attempt can be resumed.`);
-      }
       const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
       const patch = changed && !problem
         ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;

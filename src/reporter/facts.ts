@@ -3,7 +3,8 @@ import type { Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
 import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
-import type { ModelCall } from '../night/limits.js';
+import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
+import { admissionMarker, resultMarker, type SurvivorResult } from '../night/queue.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { ShipResult } from '../shipper/index.js';
@@ -70,6 +71,19 @@ export function summarizeCalls(calls: ModelCall[]) {
   return [...summaries.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function networkPauses(rows: Row[], shift: Shift) {
+  const outages: { start: number; end: number; reason: string }[] = [];
+  const events = rows.filter(({ stepId }) => stepId.startsWith('connection:')).map(({ result }) => result)
+    .filter((event): event is { time: number; online: boolean; message: string } => typeof event === 'object' && event !== null && 'time' in event)
+    .sort((a, b) => a.time - b.time);
+  for (const { time, online, message } of events) {
+    const active = outages.at(-1);
+    if (online) { if (active && active.end > time) active.end = time; }
+    else if (time < shift.deadline && (!active || active.end <= time)) outages.push({ start: time, end: shift.deadline, reason: message });
+  }
+  return outages;
+}
+
 function describeOutcome(outcome: Outcome) {
   const attempt = outcome.attempts.at(-1);
   const verification = attempt?.verification;
@@ -100,15 +114,43 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const unfinished = childSteps.filter(({ stepId }) => stepId.startsWith('call-started:') && !completedIds.has(stepId.slice('call-started:'.length)));
   const calls = [...completedCalls, ...unfinished].map(({ stepId, result }) => ({ ...(result as ModelCall), id: stepId.replace('call-started:', 'call:'),
     ...(stepId.startsWith('call-started:') ? { status: 'interrupted' } : {}) }));
+  const pauseGroups: { start: number; end: number | null; lengthMs: number | null; failures: Pause[] }[] = [];
+  for (const pause of pauseHistory(child)) {
+    const current = pauseGroups.at(-1);
+    if (!current || current.end !== null) pauseGroups.push({ start: pause.start, end: pause.end, lengthMs: null, failures: [pause] });
+    else if (pause.end === null) current.failures.push(pause);
+    else { current.end = pause.end; current.lengthMs = pause.end - current.start; }
+  }
+  const admitted = new Set(childSteps.flatMap(({ stepId }) => {
+    const marker = stepId.indexOf(admissionMarker);
+    return marker < 0 ? [] : [stepId.slice(marker + admissionMarker.length)];
+  }));
+  const recent = new Map<string, SurvivorResult>();
+  for (const { stepId, result } of childSteps) {
+    if (!stepId.includes(resultMarker)) continue;
+    const row = result as SurvivorResult;
+    if ((recent.get(row.key)?.index ?? -1) < row.index) recent.set(row.key, row);
+  }
+  const judged = new Set(outcomes.map(({ key }) => key));
+  const leftUnfinished = [...admitted].filter((key) => !judged.has(key)).map((key) => ({ key,
+    reason: recent.get(key)?.reason ?? 'interrupted before a verdict' }));
+  const waits = [
+    ...networkPauses([...successful(night), ...childSteps], shift),
+    ...successful(night).flatMap(({ stepId, result }) => {
+      if (!stepId.endsWith(':backoff')) return [];
+      const { start, until, reason } = result as { start: number; until: number; reason: string };
+      return [{ start, end: until, reason }];
+    }),
+  ].map((wait) => ({ ...wait, lengthMs: wait.end - wait.start }));
   const incidents = [
     ...successful(night).flatMap(({ stepId, result }) => {
       if (stepId.endsWith(':failure')) return [`${stepId}: ${(result as { reason: string }).reason}`];
-      if (stepId.startsWith('connection:') && typeof result === 'string') return [result];
+      if ((stepId.startsWith('restart:') || stepId.startsWith('connection:')) && typeof result === 'string') return [result];
       return [];
     }),
-    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:') || stepId === 'prior-coverage-warning').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
-    ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
-    ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status }) => status === 'failed').map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
+    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:') || stepId.startsWith('connection:') || stepId === 'prior-coverage-warning').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
+    ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait' || stepId.startsWith('repair-deferred:')).flatMap(({ result }) => typeof result === 'string' ? [result] : []),
+    ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status, error }) => status === 'failed' && !error?.startsWith('Model call deferred:')).map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
   ];
   const shipping = shipments(ship, shift);
   const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
@@ -126,6 +168,8 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
-    counts: { judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
+    pauses: pauseGroups, waits, leftUnfinished,
+    counts: { started: admitted.size, finished: admitted.size - leftUnfinished.length, unfinished: leftUnfinished.length,
+      judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
       coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

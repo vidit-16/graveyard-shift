@@ -32,6 +32,26 @@ export type TirionRun = {
   usageLimit?: { reason: string; resetAt: number | null };
 };
 
+export type TirionErrorDetails = { code: number | null; stdout: string; stderr: string };
+
+export class ModelInterruption extends Error {
+  constructor(readonly kind: 'provider' | 'timeout' | 'deadline', message: string, readonly details?: TirionErrorDetails, readonly role?: TirionRole) {
+    super(message);
+  }
+}
+
+export function safeModelError(message: string): string {
+  let text = message;
+  const optedIn = new Set(process.env.GS_TIRION_ENV?.toLowerCase().split(',').map((name) => name.trim()));
+  const secrets = Object.entries(process.env).flatMap(([name, value]) =>
+    value && (optedIn.has(name.toLowerCase()) || /token|secret|password|credential|key|auth/i.test(name)) ? [value] : []);
+  for (const value of secrets.sort((a, b) => b.length - a.length)) text = text.replaceAll(value, '[redacted]');
+  return text.replace(/(\b(?:Bearer|Basic)\s+)[^\s,;"']+/gi, '$1[redacted]')
+    .replace(/(\b(?:[\w-]*(?:token|secret|password|credential|api[_-]?key)|authorization)["']?\s*[=:]\s*["']?)[^\s,;"'&]+/gi, '$1[redacted]')
+    .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
+    .replace(/\b(?:sk-[\w-]+|gh[pousr]_[\w]+|github_pat_[\w]+)\b/g, '[redacted]');
+}
+
 export type PlanCall = (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
   forbidden?: string, reset?: () => Promise<void>) => Promise<TirionRun>;
 
@@ -55,7 +75,8 @@ function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
   const text = [result.error, ...reasons].filter(Boolean).join(' ').toLowerCase();
   if (!result.usage_limit && !reasons.some((reason) => planReasons.has(reason ?? '')) &&
       !['usage limit', 'subscription limit', 'plan limit', 'quota exceeded', 'rate limit exceeded'].some((phrase) => text.includes(phrase))) return undefined;
-  return { reason: result.usage_limit?.reason ?? 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) ?? resetInText(text) };
+  const reason = result.usage_limit?.reason;
+  return { reason: typeof reason === 'string' ? reason : 'provider usage limit', resetAt: resetTime(result.usage_limit?.reset_at ?? result.reset_at) ?? resetInText(text) };
 }
 
 export function parseTirionResult(stdout: string, execution?: { code: number | null; elapsedMs: number }): TirionRun {
@@ -86,7 +107,7 @@ export function parseTirionResult(stdout: string, execution?: { code: number | n
       subscription_covered_usd_micros: typeof covered === 'number' ? covered : result.subscription_covered_usd_micros ?? null,
     },
     status, limit,
-    diagnostic: [status, ...new Set(reasons.filter(Boolean)), result.error].filter(Boolean).join(': ').slice(0, 1000),
+    diagnostic: [status, ...new Set(reasons.filter(Boolean)), result.error].filter(Boolean).join(': '),
   };
 }
 
@@ -94,32 +115,40 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   model: ModelSettings, effort: Effort, cwd: string, outputDir: string, prompt: string): Promise<TirionRun> {
   mkdirSync(outputDir, { recursive: true });
   const started = performance.now();
-  const { stdout, stderr, code } = await runner.capture({
-    command, tirionRole: role,
-    args: ['-p', prompt, '--build-provider-profile', model.profile, '--build-base-model', model.model,
-      '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
-      ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual']),
-      '--timeout', String(TIRION_TIMEOUT_SECONDS), '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', cwd],
-    cwd,
-  }).catch((error: unknown) => {
-    throw new Error(`Could not start Tirion (${command}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-  });
+  let execution: Awaited<ReturnType<CaptureRunner['capture']>>;
+  try {
+    execution = await runner.capture({
+      command, tirionRole: role,
+      args: ['-p', prompt, '--build-provider-profile', model.profile, '--build-base-model', model.model,
+        '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
+        ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual']),
+        '--timeout', String(TIRION_TIMEOUT_SECONDS), '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', cwd],
+      cwd,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ModelInterruption('provider', safeModelError(`Could not start Tirion (${command}): ${message}`), { code: null, stdout: '', stderr: message }, role);
+  }
+  const { stdout, stderr, code, signal, cutOff: workerCutOff } = execution;
   const elapsedMs = performance.now() - started;
   writeFileSync(join(outputDir, 'stdout.json'), stdout);
   writeFileSync(join(outputDir, 'stderr.log'), stderr);
-  const disconnected = () => new Error('Tirion lost its provider connection (exit 75); this attempt can be resumed.');
-  try {
-    const result = parseTirionResult(stdout, { code, elapsedMs });
-    const inferred = result.status !== 'completed' ? usageLimit({ error: stderr }, []) : undefined;
-    if (code === 75 && !result.usageLimit && !inferred) throw disconnected();
-    return inferred && !result.usageLimit ? { ...result, usageLimit: inferred } : result;
-  } catch (error) {
-    const inferred = usageLimit({ error: stderr }, []);
-    if (inferred) return { status: 'incomplete', reply: { answer: null, tokens: null, subscription_covered_usd_micros: null },
-      diagnostic: inferred.reason, limit: null, usageLimit: inferred };
-    if (code === 75) throw disconnected();
+  const details = { code, stdout: stdout.slice(-65536), stderr: stderr.slice(-65536) };
+  const interrupted = (kind: 'provider' | 'timeout', reason: string) => new ModelInterruption(kind,
+    safeModelError([reason, signal ?? (code === 0 ? '' : `exit ${String(code)}`), stderr.trim()].filter(Boolean).join(': ')), details, role);
+  const cutOff = workerCutOff || signal !== null || [124, 130, 137, 143].includes(code ?? 0);
+  let result: TirionRun;
+  try { result = parseTirionResult(stdout, { code, elapsedMs }); }
+  catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const detail = stderr.trim().slice(-1000);
-    throw new Error(`${message}${detail ? ` ${detail}` : ''}`, { cause: error });
+    throw interrupted(workerCutOff || (code !== 75 && cutOff) ? 'timeout' : 'provider', [message, stdout.trim()].filter(Boolean).join(': '));
   }
+  if (code !== 75 && result.limit === '--max-model-requests') return result;
+  if (workerCutOff) throw interrupted('timeout', result.diagnostic);
+  if (code === 75 || result.usageLimit) throw interrupted('provider', [result.diagnostic, result.usageLimit?.reason].filter(Boolean).join(': '));
+  if (result.status === 'cancelled' || result.limit === '--timeout' || cutOff) throw interrupted('timeout', result.diagnostic);
+  if (code !== 0 || result.status !== 'completed' || !result.reply.answer?.trim()) {
+    throw interrupted('provider', result.status === 'completed' && !result.reply.answer?.trim() ? 'Tirion returned an empty answer' : result.diagnostic);
+  }
+  return result;
 }

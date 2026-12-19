@@ -1,11 +1,11 @@
 import { oneLine } from '../scout/log.js';
 import { runNight } from './index.js';
 import { createServices } from './services.js';
-import { parseNightSettings } from './settings.js';
+import { loadNightSettings } from './settings.js';
 
 try {
   const cwd = process.cwd();
-  const settings = parseNightSettings(process.env, cwd, process.argv.slice(2));
+  const settings = loadNightSettings(cwd, process.argv.slice(2));
   const status = await runNight({ ...settings, target: settings.name }, createServices(cwd, settings));
   if (status === 'already finished') console.log('This target already finished tonight.');
   if (status === 'report unavailable') {

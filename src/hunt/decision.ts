@@ -6,6 +6,7 @@ import { shortHash } from '../scout/batches.js';
 import { resetPackage, type Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
+import { ModelInterruption } from '../tirion.js';
 import { buildPrompt } from '../writer/index.js';
 import { requireStep, runAttempt, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import { attemptDirectory, type Attempt, type Claim, type Outcome } from './results.js';
@@ -67,7 +68,8 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
           log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
           return response;
         } catch (error) {
-          log('reviewer', 'infrastructure failure', Date.now() - start, error instanceof Error ? error.message : String(error));
+          log('reviewer', error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
+            Date.now() - start, error instanceof Error ? error.message : String(error));
           throw error;
         }
       });

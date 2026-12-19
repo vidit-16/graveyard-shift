@@ -1,4 +1,4 @@
-import { ConfigError, parseEffort, parseHuntSettings, type Env } from '../config.js';
+import { ConfigError, loadEnv, parseEffort, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { repoFromTarget } from '../shipper/remote.js';
 import { parseShipSettings } from '../shipper/settings.js';
@@ -42,6 +42,11 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   return { hunt, ship, target, plans, reportModel, reportEffort, sonarProject, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
+}
+
+export function loadNightSettings(cwd: string, args?: readonly string[]) {
+  loadEnv('.env', cwd);
+  return parseNightSettings(process.env, cwd, args);
 }
 
 export type NightSettings = ReturnType<typeof parseNightSettings>;

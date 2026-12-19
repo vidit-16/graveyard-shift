@@ -102,44 +102,44 @@ describe('loadConfig', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('loads settings from a .env file', () => {
+  it('loads settings from a file', () => {
     const lines = Object.entries(validEnv).map(([key, value]) => `${key}=${value ?? ''}`);
-    writeFileSync(join(dir, '.env'), lines.join('\n'));
+    writeFileSync(join(dir, 'settings.fixture'), lines.join('\n'));
 
-    const config = loadConfig('.env', dir);
+    const config = loadConfig('settings.fixture', dir);
     expect(config.writer.profile).toBe('writer-profile');
     expect(config.effort).toBe('high');
   });
 
-  it('uses process.env when no .env file exists', () => {
+  it('uses process.env when no settings file exists', () => {
     for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
 
-    expect(loadConfig('.env', dir).writer.profile).toBe('writer-profile');
+    expect(loadConfig('settings.fixture', dir).writer.profile).toBe('writer-profile');
   });
 
   it('loads Scout settings without requiring agent settings', () => {
-    writeFileSync(join(dir, '.env'), 'GS_STATE_DIR=state\nGS_TARGET=other\n');
-    expect(loadScoutSettings('.env', dir)).toEqual({ stateDir: join(dir, 'state'), target: 'other' });
+    writeFileSync(join(dir, 'settings.fixture'), 'GS_STATE_DIR=state\nGS_TARGET=other\n');
+    expect(loadScoutSettings('settings.fixture', dir)).toEqual({ stateDir: join(dir, 'state'), target: 'other' });
   });
 
   it('loads both models for Hunt and defaults possible bug effort and the binary', () => {
     for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
-    expect(loadHuntSettings('.env', dir)).toEqual({ ...parseConfig(validEnv, dir), bugEffort: 'high', tirionBin: 'tirion' });
+    expect(loadHuntSettings('settings.fixture', dir)).toEqual({ ...parseConfig(validEnv, dir), bugEffort: 'high', tirionBin: 'tirion' });
     vi.stubEnv('GS_TIRION_BIN', ' custom-tirion ');
     vi.stubEnv('GS_BUG_EFFORT', 'low');
-    expect(loadHuntSettings('.env', dir)).toMatchObject({ tirionBin: 'custom-tirion', bugEffort: 'low' });
+    expect(loadHuntSettings('settings.fixture', dir)).toMatchObject({ tirionBin: 'custom-tirion', bugEffort: 'low' });
     vi.stubEnv('GS_BUG_EFFORT', 'extreme');
-    expect(() => loadHuntSettings('.env', dir)).toThrow('GS_BUG_EFFORT');
+    expect(() => loadHuntSettings('settings.fixture', dir)).toThrow('GS_BUG_EFFORT');
   });
 
   it.each(['GITHUB_TOKEN', 'gh_token', 'Sonar_Token', 'gs_writer_model', 'NpM_config_cache'])('refuses to start with blocked Tirion env name %s', (name) => {
     for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
     vi.stubEnv('GS_TIRION_ENV', ` ANTHROPIC_API_KEY, ${name} `);
     vi.stubEnv(name, 'do not print this');
-    expect(() => loadHuntSettings('.env', dir)).toThrow(`GS_TIRION_ENV must not include ${name}`);
+    expect(() => loadHuntSettings('settings.fixture', dir)).toThrow(`GS_TIRION_ENV must not include ${name}`);
   });
 
   it('reports missing settings when nothing is configured', () => {
-    expect(() => loadConfig('.env', dir)).toThrow('Missing required setting GS_WRITER_PROFILE.');
+    expect(() => loadConfig('settings.fixture', dir)).toThrow('Missing required setting GS_WRITER_PROFILE.');
   });
 });

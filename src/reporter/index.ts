@@ -5,7 +5,7 @@ import { journalRecords, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordModelCall, recordReport, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
 import { nightStep, type Shift } from '../night/index.js';
-import type { ModelCall } from '../night/limits.js';
+import { pauseEnd, pauseHistory, type ModelCall } from '../night/limits.js';
 import type { NightSettings } from '../night/settings.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createNightLog, nightLabel, nightLogLock } from '../scout/log.js';
@@ -54,6 +54,15 @@ async function wordingCall(journal: ScoutJournal, settings: NightSettings, shift
 
 async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner) {
   const { stateDir, name } = settings;
+  const history = pauseHistory(await journalRecords(stateDir, `night-phase:${name}`, shift.date));
+  const active = history.at(-1);
+  if (active?.end === null) {
+    const end = Math.max(active.start, Math.min(Date.now(), shift.deadline));
+    await nightStep(journal, `provider-pause:${String(history.length + 1)}`, () => {
+      createNightLog(cwd, shift.date, name).write('system', pauseEnd(active, end, 'night finished'));
+      return { ...active, end };
+    });
+  }
   const evidence = await nightStep(journal, 'report-evidence', () => collectEvidence(stateDir, name, shift));
   const measurement = await nightStep(journal, 'report-measurement', () => measure(cwd, settings, runner, shift.date, evidence.sha, evidence.batchIds, evidence.shipping));
   for (const { id, ...call } of evidence.calls) recordModelCall(stateDir, name, shift.date, id, call);
@@ -79,8 +88,11 @@ async function writeReport(cwd: string, { stateDir, name }: NightSettings, journ
   const reports = join(cwd, 'runs', `report-${nightLabel(shift.date, name)}`);
   const night = createNightLog(cwd, shift.date, name);
   await nightStep(journal, 'report-sealed', async () => {
-    const retries = (await journalRecords(stateDir, `night:${name}`, shift.date)).flatMap(({ stepId, status, result }) =>
-      status === 'succeeded' && stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [`${stepId}: ${(result as { reason: string }).reason}`] : []);
+    const retries = (await journalRecords(stateDir, `night:${name}`, shift.date)).flatMap(({ stepId, status, result }) => {
+      if (status !== 'succeeded') return [];
+      if (stepId.startsWith('restart:') && typeof result === 'string') return [result];
+      return stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [`${stepId}: ${(result as { reason: string }).reason}`] : [];
+    });
     const final = { ...facts, incidents: [...new Set([...facts.incidents, ...retries])] };
     const reportJson = publish(`${reports}.json`, json(final));
     const reportMarkdown = publish(`${reports}.md`, renderReport(final, wording));

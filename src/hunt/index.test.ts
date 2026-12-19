@@ -118,12 +118,12 @@ describe('Hunt', () => {
         const call = prompts().length;
         edited = call > failUntil;
         return captureOverride?.(call) ?? response({ final_text: 'Checks negative inputs.',
-          outcome: { status: edited ? 'incomplete' : 'completed' },
+          outcome: { status: 'completed' },
           usage: { session: { output_tokens: 12, subscription_covered_usd_micros: 42 } } });
       }),
     };
   });
-  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+  afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
 
   it('publishes an approved patch with metadata, resets src, and replays an outcome without more agent calls', async () => {
     const [outcome] = await hunt();
@@ -170,7 +170,7 @@ describe('Hunt', () => {
       expect(outcomes).toMatchObject([{ verdict: 'rejected-by-reviewer' }]);
       expect(verifyLedger(settings.stateDir).count).toBe(1);
     }
-  });
+  }, 20_000);
 
   it('logs only the shift milestones in order and keeps full details in JSON', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15, 2, 14, 7).getTime());
@@ -309,24 +309,29 @@ describe('Hunt', () => {
     expect(await run()).toMatchObject(survivors.map(({ key }) => ({ key, verdict: 'equivalent' })));
     expect(reviews()).toHaveLength(6);
     expect(prompts()).toHaveLength(3);
+  }, 20_000);
+
+  it('retries the Reviewer request cap, then records unreviewed', async () => {
+    reviewOverride = () => response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
+    const [outcome] = await hunt();
+    expect(outcome?.verdict).toBe('unreviewed');
+    expect(outcome?.review?.reason).toContain('--max-model-requests');
+    expect(reviews()).toHaveLength(2);
+    expect(prompts()).toHaveLength(1);
   });
 
-  it.each(['--timeout', '--max-model-requests'])('retries Reviewer calls that hit %s, then records unreviewed', async (limit) => {
-    vi.useFakeTimers({ toFake: ['performance'] });
-    try {
-      reviewOverride = () => {
-        if (limit === '--max-model-requests') return response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
-        vi.advanceTimersByTime(180_000);
-        return response({ outcome: { status: 'cancelled' } }, 143);
-      };
-      const [outcome] = await hunt();
-      expect(outcome?.verdict).toBe('unreviewed');
-      expect(outcome?.review?.reason).toContain(limit);
-      expect(reviews()).toHaveLength(2);
-      expect(prompts()).toHaveLength(1);
-    } finally {
-      vi.useRealTimers();
-    }
+  it('defers the timed-out Reviewer and repeats only that call', async () => {
+    reviewOverride = () => response({ outcome: { status: 'cancelled' } }, 143);
+    const report = vi.fn<(items: Unfinished[]) => void>();
+    expect(await runHunt(root, settings, 1, runner, report)).toEqual([]);
+    expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: 'timed out' }]);
+    expect(reviews()).toHaveLength(1);
+    expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+    reviewOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(reviews()).toHaveLength(2);
+    expect(prompts()).toHaveLength(1);
+    expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
   });
 
   it('copies only safe regular files tracked at HEAD into the Reviewer checkout', async () => {
@@ -482,7 +487,7 @@ describe('Hunt', () => {
 
   it('keeps a completed first attempt when the retry hits an infrastructure error', async () => {
     failUntil = 2;
-    captureOverride = (call) => call === 1 ? response({ outcome: { status: 'completed' } })
+    captureOverride = (call) => call === 1 ? response({ outcome: { status: 'completed' }, final_text: 'No changes made.' })
       : response({ outcome: { status: 'cancelled' } }, 75);
     expect(await hunt()).toEqual([]);
     captureOverride = undefined;
@@ -494,17 +499,25 @@ describe('Hunt', () => {
 
   const cancelled = { outcome: { status: 'cancelled' }, incomplete: { reason: 'cancelled' }, exit_classification: 'cancelled' };
 
-  it('counts a cancellation at 95% of the timeout with exit 143 as a failed attempt', async () => {
+  it.each([true, false])('defers a timed-out Writer (partial edits: %s) without recording an attempt', async (partial) => {
     vi.useFakeTimers({ toFake: ['performance'] });
     try {
-      failUntil = 2;
+      failUntil = partial ? 0 : 1;
       captureOverride = () => {
-        vi.advanceTimersByTime(171_000);
+        vi.advanceTimersByTime(180_000);
         return response(cancelled, 143);
       };
-      expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
+      const report = vi.fn<(items: Unfinished[]) => void>();
+      expect(await runHunt(root, settings, 1, runner, report)).toEqual([]);
+      expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: 'timed out' }]);
+      expect(prompts()).toHaveLength(1);
+      expect(edited).toBe(false);
+      expect(reviews()).toHaveLength(0);
+      expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+      captureOverride = undefined;
+      expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
       expect(prompts()).toHaveLength(2);
-      expect(prompts()[1]).toContain('reached --timeout');
+      expect(prompts()[1]).toBe(prompts()[0]);
     } finally {
       vi.useRealTimers();
     }

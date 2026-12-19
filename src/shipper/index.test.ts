@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { publishOutcome, type Outcome } from '../hunt/results.js';
 import { openProofLedger, recordVerdict, verifyLedger } from '../ledger.js';
+import { planCalls } from '../night/limits.js';
+import type { PlanCall } from '../tirion.js';
 import type { Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
@@ -32,6 +34,7 @@ let loseLabel: boolean;
 let stale: boolean;
 let elapsed: number;
 let writerCalls: number;
+let writerFailure: 'provider' | 'timeout' | undefined;
 let outOfScope: boolean;
 let reviewerCalls: number;
 let issuesRead: number;
@@ -90,6 +93,7 @@ beforeEach(async () => {
   stale = false;
   elapsed = 0;
   writerCalls = 0;
+  writerFailure = undefined;
   outOfScope = false;
   reviewerCalls = 0;
   issuesRead = 0;
@@ -101,7 +105,7 @@ function mailboxLogs() {
   return readdirSync(dir).flatMap((night) => readdirSync(join(dir, night)).map((file) => readFileSync(join(dir, night, file), 'utf8'))).join('\n');
 }
 
-function ship(afterStep?: (id: string) => void, local = false) {
+function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) {
   const runner = fixtureRunner();
   const run = async (request: Command) => {
     const { args, cwd } = request;
@@ -192,7 +196,14 @@ function ship(afterStep?: (id: string) => void, local = false) {
       expect(args.join(' ')).toContain('Clean up this test.');
       expect(args.join(' ')).not.toContain(secret);
       const path = join(cwd, testPath);
-      writeFileSync(path, readFileSync(path, 'utf8').replace('test 1\n', 'test 1\nquality repair\n'));
+      const text = readFileSync(path, 'utf8');
+      expect(text).not.toContain('partial edit');
+      if (writerFailure && writerCalls === 1) {
+        writeFileSync(path, `${text}\npartial edit`);
+        return writerFailure === 'provider' ? { code: 75, signal: null, stderr: 'unknown provider error', stdout: '' }
+          : { code: 143, signal: null, stderr: '', stdout: '{"outcome":{"status":"cancelled"}}' };
+      }
+      writeFileSync(path, text.replace('test 1\n', 'test 1\nquality repair\n'));
       if (outOfScope) writeFileSync(join(cwd, source), 'Out of scope.\n');
     } else if (tirionRole === 'reviewer') {
       reviewerCalls++;
@@ -204,7 +215,7 @@ function ship(afterStep?: (id: string) => void, local = false) {
   };
   const clock = { now: () => elapsed, wait: (ms: number) => { elapsed += ms; return Promise.resolve(); } };
   const agentSettings = () => ({ stateDir: settings.stateDir, target: settings.target, writer: model, reviewer,
-    effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion' } as const);
+    effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion', ...(plan ? { plan } : {}) } as const);
   const delivery = local ? { mode: 'local', target: settings.target, stateDir: settings.stateDir } as const : settings;
   return runShip(root, delivery, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
 }
@@ -261,6 +272,34 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
     const receipt = ledger.list().at(-1)?.decision.metadata?.evidenceProofReceipt;
     expect(receipt).toMatchObject({ metadata: { sha: ref, url: 'https://github.com/alice/project/pull/1', gate: 'passed' } });
   } finally { ledger.close?.(); }
+}, 60_000);
+
+it('pauses on a repair provider failure and retries with the original combined patch', async () => {
+  statuses = ['ERROR', 'OK'];
+  writerFailure = 'provider';
+  const waits: number[] = [];
+  const { call } = planCalls({ writer: { primary: model }, reviewer: { primary: reviewer } }, undefined, {
+    deadline: Infinity, now: () => elapsed, sleep: (ms) => { waits.push(ms); elapsed += ms; return Promise.resolve(); },
+    connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
+    pause: () => Promise.resolve(), raw: () => {}, record: () => Promise.resolve(),
+  });
+  expect(await ship(undefined, false, call)).toMatchObject([{ gate: 'passed' }]);
+  expect(waits).toEqual([300_000]);
+  expect(writerCalls).toBe(2);
+  expect(reviewerCalls).toBe(1);
+  expect(pushed).toHaveLength(2);
+}, 60_000);
+
+it('does not spend the single allowed repair on a timeout', async () => {
+  statuses = ['ERROR', 'OK'];
+  writerFailure = 'timeout';
+  expect(await ship()).toEqual([]);
+  expect(pushed).toHaveLength(1);
+  expect(reviewerCalls).toBe(0);
+  expect(await ship()).toMatchObject([{ gate: 'passed' }]);
+  expect(writerCalls).toBe(2);
+  expect(reviewerCalls).toBe(1);
+  expect(pushed).toHaveLength(2);
 }, 60_000);
 
 it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis (%s)', async (status) => {

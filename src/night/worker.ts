@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { runAnalyst } from '../analyst/index.js';
-import { loadCandidates, runHunt } from '../hunt/index.js';
+import { loadCandidates, runHunt, type Unfinished } from '../hunt/index.js';
 import { journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { recordModelCall } from '../ledger.js';
 import { runReporter } from '../reporter/index.js';
@@ -13,46 +13,66 @@ import { waitForLock } from '../scout/lock.js';
 import { runShip } from '../shipper/index.js';
 import { priorCoverage } from './coverage.js';
 import { nightStep, type Job, type PhaseResult } from './index.js';
-import { parseNightSettings, type NightSettings } from './settings.js';
-import { planCalls, type ModelCall } from './limits.js';
+import { loadNightSettings, type NightSettings } from './settings.js';
+import { pauseHistory, planCalls } from './limits.js';
+import { networkInterval, probeNetwork, trackNetwork } from './network.js';
+import { ModelInterruption } from '../tirion.js';
+import { roundQueue } from './queue.js';
+
+const checkParent = () => process.kill(Number(process.argv[3]), 0);
+
+// A detached phase must release its locks promptly if its owner dies during a wait.
+async function sleep(ms: number) {
+  const until = Date.now() + ms;
+  for (;;) {
+    checkParent();
+    const remaining = until - Date.now();
+    if (remaining <= 0) return;
+    await setTimeout(Math.min(networkInterval, remaining));
+  }
+}
 
 async function configurePlan(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job) {
-  const records = await journalRecords(settings.stateDir, `night-phase:${settings.name}`);
-  const history = records.filter(({ status, stepId }) => status === 'succeeded' && stepId.startsWith('call:'));
+  const records = await journalRecords(settings.stateDir, `night-phase:${settings.name}`, job.shift.date);
+  const history = pauseHistory(records);
+  let sequence = history.length;
   const log = createNightLog(cwd, job.shift.date, settings.name);
-  settings.hunt.plan = planCalls(settings.plans, history.map(({ result }) => result as ModelCall), {
-    now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, async log(message) {
-      await nightStep(journal, `plan-event:${randomUUID()}`, () => message);
+  const network = await trackNetwork(journal, { now: Date.now, sleep, connected: (timeoutMs) => probeNetwork(settings.target.repo, timeoutMs),
+    log: (_date, message) => { log.write('system', message); } }, job.shift);
+  const plan = planCalls(settings.plans, history.at(-1), {
+    now: Date.now, sleep, deadline: job.shift.deadline, connected: network.sample, waitForNetwork: network.wait,
+    async pause(state, message) {
+      await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state);
       log.write('system', message);
     },
+    raw(error) { appendFileSync(join(settings.stateDir, 'provider-errors.jsonl'), `${JSON.stringify(error)}\n`, { mode: 0o600 }); },
     async record(id, call) {
       await nightStep(journal, id, () => call);
       if (id.startsWith('call:')) recordModelCall(settings.stateDir, settings.name, job.shift.date, id, call);
     },
   });
+  settings.hunt.plan = plan.call;
+  return { ...plan, history };
 }
 
 async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job, sha: string) {
-  const prefix = `${job.id}:admitted:`;
-  const admitted = new Set((await journal.completedSteps()).filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)));
-  const used = new Set((await journal.completedSteps()).filter((id) => id.includes(':admitted:')).map((id) => id.split(':admitted:')[1]));
+  const plan = await configurePlan(cwd, settings, journal, job);
+  const queue = await roundQueue(journal, job, Date.now, plan);
+  try { await plan.wait(); }
+  catch (error) {
+    if (error instanceof ModelInterruption && error.kind === 'deadline') return { started: queue.started() };
+    throw error;
+  }
   const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
-  let remaining = 0;
-  await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => {
-    remaining = items.filter(({ key }) => !used.has(key)).length;
-  }, { night: job.shift.date, sha, excluded: prior.excluded, async admit(key) {
-    if (admitted.has(key)) return true;
-    if (used.has(key) || admitted.size >= job.limit || Date.now() >= job.shift.deadline) return false;
-    await nightStep(journal, `${prefix}${key}`, () => true);
-    admitted.add(key);
-    used.add(key);
-    return true;
-  } });
-  return { started: admitted.size, remaining };
+  let unfinished: Unfinished[] = [];
+  await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
+    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority, onResult: queue.onResult });
+  try { await plan.wait(); }
+  catch (error) { if (!(error instanceof ModelInterruption && error.kind === 'deadline')) throw error; }
+  return { started: queue.started(), remaining: unfinished.filter(({ key }) => queue.eligible(key)).length };
 }
 
 async function execute(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job): Promise<PhaseResult> {
-  if (job.phase === 'hunt' || job.phase === 'ship') await configurePlan(cwd, settings, journal, job);
   switch (job.phase) {
     case 'scout': {
       await runScout(cwd, settings.hunt, undefined, (head) => nightStep(journal, 'scout-commit', head));
@@ -64,8 +84,15 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
       return scout?.sha ? huntRound(cwd, settings, journal, job, scout.sha) : { note: 'No completed Scout scan to hunt.' };
     }
     case 'ship': {
+      await configurePlan(cwd, settings, journal, job);
       const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
-      await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior });
+      const deferred = new Set<string>();
+      for (;;) {
+        const before = deferred.size;
+        await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt, prior,
+          skipBatches: deferred, onDeferred: (epoch) => { deferred.add(epoch); } });
+        if (deferred.size === before) break;
+      }
       return {};
     }
     case 'reporter': await runReporter(cwd, settings, journal, job.shift); return {};
@@ -84,12 +111,12 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
 
 try {
   const cwd = process.cwd();
-  const settings = parseNightSettings(process.env, cwd);
+  const settings = loadNightSettings(cwd);
   const job = JSON.parse(process.argv[2] ?? '') as Job;
   // The orphan (if any) can finish, but another child cannot touch its phase state at the same time.
   const release = await waitForLock(join(settings.stateDir, 'night-child.sqlite'));
   try {
-    process.kill(Number(process.argv[3]), 0);
+    checkParent();
     const journal = await openScoutJournal(settings.stateDir, `night-phase:${settings.name}`, job.shift.date);
     try {
       // Run nested activities outside the wrapper so a crash replays their steps, not their effects.

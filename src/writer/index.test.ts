@@ -62,7 +62,7 @@ describe('Writer', () => {
       .toBe('{{unknown}} {{constructor}} {{}} {{broken} {{{{file}} src/add/index.ts {{unfinished');
   });
 
-  it('uses the exact headless invocation and keeps raw streams and usage even for an incomplete result', async () => {
+  it('uses the exact headless invocation and keeps raw streams for an incomplete result', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'gs-writer-'));
     try {
       const attemptDir = join(dir, 'attempts', 'key', '1');
@@ -72,7 +72,8 @@ describe('Writer', () => {
       const stdout = 'diagnostic prefix\n' + JSON.stringify({ outcome: { status: 'incomplete', reason: 'other' },
         final_text: 'Adds negative input coverage.', answer: 'Not used', usage: { session: tokens } });
       const capture = vi.fn().mockResolvedValue({ stdout, stderr: 'progress\n', code: 1, signal: null });
-      const result = await writeTest({ capture }, settings, dir, attemptDir, 'the prompt');
+      await expect(writeTest({ capture }, settings, dir, attemptDir, 'the prompt')).rejects.toMatchObject({ kind: 'provider',
+        details: { code: 1, stdout, stderr: 'progress\n' } });
       expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, tirionRole: 'writer', args: [
         '-p', 'the prompt', '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
         '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
@@ -80,8 +81,7 @@ describe('Writer', () => {
       ] });
       expect(readFileSync(join(attemptDir, 'stdout.json'), 'utf8')).toBe(stdout);
       expect(readFileSync(join(attemptDir, 'stderr.log'), 'utf8')).toBe('progress\n');
-      expect(result).toEqual({ status: 'incomplete', limit: null, diagnostic: 'incomplete: other',
-        writer: { answer: 'Adds negative input coverage.', tokens, subscription_covered_usd_micros: 41 } });
+      expect(parseWriterResult(stdout).writer).toEqual({ answer: 'Adds negative input coverage.', tokens, subscription_covered_usd_micros: 41 });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

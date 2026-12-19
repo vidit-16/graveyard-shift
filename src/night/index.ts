@@ -1,10 +1,13 @@
 import type { JsonValue } from '@future-agi/omega-core';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { activity, journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { acquireLock } from '../scout/lock.js';
 import { nightDate } from '../scout/log.js';
 import { trackNetwork } from './network.js';
+import { backoff } from './limits.js';
+import { safeModelError } from '../tirion.js';
 
 export const quarterHour = 15 * 60_000;
 export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null };
@@ -15,7 +18,7 @@ export type NightOptions = { stateDir: string; target: string; duration: number;
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
   preflight(): Promise<void>;
-  connected(): Promise<boolean>;
+  connected(timeoutMs?: number): Promise<boolean>;
   progress(job: Job): Promise<number>;
   execute: (job: Job) => Promise<PhaseResult>;
   log(date: string, message: string): void;
@@ -33,7 +36,7 @@ export async function nightStep<T extends JsonValue>(journal: ScoutJournal, id: 
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift, waitForNetwork: () => Promise<void>) {
+function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift, network: Awaited<ReturnType<typeof trackNetwork>>) {
   const save = <T extends JsonValue>(id: string, action: () => T | Promise<T>) => nightStep(journal, id, action, services.afterStep);
   const log = (message: string) => { services.log(shift.date, message); };
   return async (phase: Phase, id: string = phase, limit = 0): Promise<PhaseResult | null> => {
@@ -44,9 +47,17 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
     for (let attempt = 1; ; attempt++) {
       const key = `${id}:attempt:${String(attempt)}`;
       const prior = await journal.completedResult(`${key}:failure`) as { streak: number; until: number } | undefined;
-      if (prior) { streak = prior.streak; if (streak >= 5) break; await services.sleep(Math.max(0, prior.until - services.now())); continue; }
-      // Report collection is local; its optional wording call must not block it offline.
-      if (phase !== 'reporter') await waitForNetwork();
+      const sleepUntil = async (until: number) => {
+        const end = phase === 'reporter' ? until : Math.min(shift.deadline, until);
+        if (end > services.now()) await services.sleep(end - services.now());
+      };
+      if (prior) { streak = prior.streak; if (streak >= 5) break; await sleepUntil(prior.until); continue; }
+      if (phase !== 'reporter') {
+        if (services.now() >= shift.deadline) {
+          if (phase !== 'ship' || attempt > 1 || !network.online()) break;
+        } else if (!await network.wait() && (phase !== 'ship' || !network.online())) break;
+        if (phase !== 'ship' && services.now() >= shift.deadline) break;
+      }
       const before = await save(key, () => services.progress(job));
       let result: PhaseResult;
       try { result = await services.execute(job); }
@@ -55,11 +66,12 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         const delay = Math.min(300_000, 10_000 * 2 ** Math.min(5, attempt - 1));
         const until = services.now() + delay;
         await save(`${key}:failure`, () => {
-          log(`${id} stopped: ${errorMessage(error)}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`);
-          return { streak, until, reason: errorMessage(error) };
+          const reason = safeModelError(errorMessage(error));
+          log(`${id} stopped: ${reason}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`);
+          return { streak, until, reason };
         });
         if (streak >= 5) break;
-        await services.sleep(Math.max(0, until - services.now()));
+        await sleepUntil(until);
         continue;
       }
       return save(id, () => result);
@@ -70,18 +82,37 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
 
 async function rounds(journal: ScoutJournal, services: NightServices, shift: Shift, phase: ReturnType<typeof phaseRunner>) {
   let started = 0;
+  let stalled = 0;
   for (let round = 1; ; round++) {
     const id = String(round);
     const limit = Math.min(shift.roundSize, shift.max === null ? shift.roundSize : shift.max - started);
-    const planned = await nightStep(journal, `round:${id}`, () => ({ hunt: limit > 0 && services.now() < shift.deadline }), services.afterStep);
+    const planned = await nightStep(journal, `round:${id}`, () => ({ hunt: services.now() < shift.deadline }), services.afterStep);
     const hunted = planned.hunt ? await phase('hunt', `hunt:${id}`, limit) : null;
     if (hunted?.remaining === 0) {
       await nightStep(journal, 'exhausted', () => { services.log(shift.date, 'no survivors left to hunt'); return true; }, services.afterStep);
     }
     await phase('ship', `ship:${id}`);
-    if (!hunted?.started || hunted.remaining === 0) return;
-    started += hunted.started;
-    if (shift.max === started) return;
+    if (!planned.hunt || hunted?.remaining === 0) return;
+    started += hunted?.started ?? 0;
+    if (services.now() >= shift.deadline) {
+      // Replay through the last planned round: a later Hunt may already have approvals to ship.
+      if (!await journal.completedResult(`round:${String(round + 1)}`)) return;
+      continue;
+    }
+    if (hunted?.remaining !== undefined) { stalled = 0; continue; }
+    const delay = backoff(stalled++);
+    const { until } = await nightStep(journal, `round:${id}:backoff`, async () => {
+      const prefix = `hunt:${id}:attempt:`;
+      const failures = (await journal.completedSteps()).filter((step) => step.startsWith(prefix) && step.endsWith(':failure'));
+      const last = failures.reduce((a, b) => Number(a.slice(prefix.length, -8)) > Number(b.slice(prefix.length, -8)) ? a : b, '');
+      const failure = last ? await journal.completedResult(last) as { reason: string } : undefined;
+      const reason = hunted?.note ?? failure?.reason ?? 'Hunt did not complete';
+      services.log(shift.date, `hunt:${id} gave up; shipped what was ready; next Hunt round in ${String(delay / 60_000)} min`);
+      const start = services.now();
+      return { start, until: Math.min(shift.deadline, start + delay), reason: `hunt:${id}: ${reason}` };
+    }, services.afterStep);
+    if (until > services.now()) await services.sleep(until - services.now());
+    if (services.now() >= shift.deadline) return;
   }
 }
 
@@ -99,7 +130,8 @@ export async function runNight(options: NightOptions, services: NightServices): 
     const journal = await openScoutJournal(options.stateDir, `night:${options.target}`, date);
     try {
       if (await journal.completedResult('finished')) return 'already finished';
-      if (!await journal.completedResult('start')) await services.preflight();
+      const restarting = await journal.completedResult('start') !== undefined;
+      if (!restarting) await services.preflight();
       const shift = await nightStep(journal, 'start', () => {
         const start = services.now();
         return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max };
@@ -109,7 +141,16 @@ export async function runNight(options: NightOptions, services: NightServices): 
         return true;
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);
-      const phase = phaseRunner(journal, services, shift, network.wait);
+      const phase = phaseRunner(journal, services, shift, network);
+      if (restarting) {
+        const frozen = (await journalRecords(options.stateDir, `night-phase:${options.target}`, date))
+          .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+        await nightStep(journal, `restart:${randomUUID()}`, () => {
+          const message = `night restarted at ${new Date(services.now()).toISOString()}`;
+          if (!frozen) services.log(date, message);
+          return message;
+        });
+      }
       const heartbeat = await services.heartbeat(date);
       const monitor = services.monitor?.(date, network.sample);
       try {
