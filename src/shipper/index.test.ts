@@ -21,6 +21,7 @@ let pushed: string[];
 let branches: Map<string, string>;
 let openedHeads: Map<string, number>;
 let commandOutage: (request: Command) => boolean;
+let fetchOutage: (url: URL, method: string | undefined) => Response | undefined;
 let prs: number;
 let losePush: boolean;
 let losePR: boolean;
@@ -77,6 +78,7 @@ beforeEach(async () => {
   branches = new Map();
   openedHeads = new Map();
   commandOutage = () => false;
+  fetchOutage = () => undefined;
   confirmStatus = [];
   prs = 0;
   losePush = false;
@@ -109,6 +111,7 @@ function ship(afterStep?: (id: string) => void, local = false) {
       cpSync(join(root, 'repo'), staging, { recursive: true });
       return '';
     }
+    if (commandOutage(request)) throw new Error('Temporary tool failure (ENOSPC).');
     if (args[0] === 'ls-remote') {
       const requested = args.at(-1) ?? '';
       const sha = branches.get(requested) ?? (pushed.length === 0 ? ref : null);
@@ -124,13 +127,14 @@ function ship(afterStep?: (id: string) => void, local = false) {
       if (losePush) { losePush = false; throw new Error(secret); }
       return '';
     }
-    if (commandOutage(request)) throw new Error('Temporary tool failure (ENOSPC).');
     return runner.run(request);
   };
   const fetcher = vi.fn<Fetch>(async (url, init) => {
     await Promise.resolve();
     if (local) throw new Error('Local delivery must not use the network.');
     if (!(url instanceof URL)) throw new Error('Expected a URL.');
+    const outage = fetchOutage(url, init?.method);
+    if (outage) return outage;
     if (url.pathname === '/user') return Response.json({ login: 'alice' });
     if (url.pathname === '/repos/alice/project') return Response.json({ full_name: 'alice/project', fork: true,
       parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } });
@@ -210,17 +214,23 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
   losePush = true;
-  await expect(ship()).rejects.toThrow(/^pushed:.*Remote Git push failed/);
+  const lostPush = ship();
+  await expect(lostPush).rejects.toMatchObject({ exitCode: 75, results: [] });
+  await expect(lostPush).rejects.toThrow('pushed: Remote Git push failed');
   expect(pushed).toHaveLength(1);
   expect(prs).toBe(0);
   await expect(ship((id) => { if (id.startsWith('pushed:')) throw new Error('Interrupted after push.'); })).rejects.toThrow('Interrupted after push.');
   losePR = true;
-  await expect(ship()).rejects.toThrow(/^pr-opened:.*GitHub request failed/);
+  const lostPR = ship();
+  await expect(lostPR).rejects.toMatchObject({ exitCode: 75, results: [] });
+  await expect(lostPR).rejects.toThrow('pr-opened: GitHub request failed');
   expect(prs).toBe(1);
   for (const stage of ['pr-opened', 'gate-deadline', 'gate-result', 'labelled', 'shipment', 'reported']) {
     if (stage === 'labelled') {
       loseLabel = true;
-      await expect(ship()).rejects.toThrow(/^labelled:.*GitHub request failed/);
+      const lostLabel = ship();
+      await expect(lostLabel).rejects.toMatchObject({ exitCode: 75, results: [] });
+      await expect(lostLabel).rejects.toThrow('labelled: GitHub request failed');
     }
     await expect(ship((id) => { if (id.split(':')[0] === stage) throw new Error(`Interrupted after ${stage}`); })).rejects.toThrow(`Interrupted after ${stage}`);
   }
@@ -242,7 +252,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   expect(milestones.match(/handed to shipper/g)).toHaveLength(1);
   expect(milestones.match(/handed to reporter/g)).toHaveLength(1);
   expect(milestones.match(/add -> PR #1 opened, SonarQube passed/g)).toHaveLength(1);
-  expect(milestones.match(/add -> 1 tests combined, 1 survivors killed/g)).toHaveLength(1);
+  expect(milestones.match(/add -> 1 test combined, 1 survivor killed/g)).toHaveLength(1);
   expect(milestones.match(/add -> pushed graveyard-shift\//g)).toHaveLength(1);
   expect(await ship()).toEqual([]);
   expect(verifyLedger(settings.stateDir).count).toBe(2);
@@ -271,6 +281,65 @@ it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis 
   expect(prs).toBe(1);
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect((await git(['rev-parse', `${pushed[1] ?? 'invalid'}^`], worktree)).trim()).toBe(pushed[0]);
+}, 60_000);
+
+it.each([
+  { stage: 'gate-result', endpoint: '/api/project_pull_requests/list', pushes: 1, repair: false },
+  { stage: 'gate-result', endpoint: '/api/qualitygates/project_status', pushes: 1, repair: false },
+  { stage: 'gate-issues', endpoint: '/api/issues/search', pushes: 1, repair: true },
+  { stage: 'repair-pushed', endpoint: null, pushes: 1, repair: true },
+  { stage: 'repair-gate-result', endpoint: '/api/project_pull_requests/list', pushes: 2, repair: true },
+  { stage: 'labelled', endpoint: '/repos/alice/project/issues/1/labels', pushes: 2, repair: true },
+])('retries $stage after an outage at $endpoint', async ({ stage, endpoint, pushes, repair }) => {
+  statuses = repair ? ['ERROR', 'OK'] : ['OK'];
+  fetchOutage = (url) => url.pathname === endpoint && pushed.length === pushes ? new Response(secret, { status: 503 }) : undefined;
+  commandOutage = ({ args }) => endpoint === null && args[0] === 'push' && pushed.length === pushes;
+  const interrupted = ship();
+  await expect(interrupted).rejects.toMatchObject({ exitCode: 75, results: [] });
+  await expect(interrupted).rejects.toThrow(`${stage}:`);
+  expect(pushed).toHaveLength(pushes);
+  expect(prs).toBe(1);
+  expect(labels).toEqual([]);
+  expect(verifyLedger(settings.stateDir).count).toBe(1);
+
+  // Even if the saved polling deadline has passed, retry the failed remote operation.
+  elapsed += 600_001;
+  fetchOutage = () => undefined;
+  commandOutage = () => false;
+  const resumed: string[] = [];
+  expect(await ship((id) => { resumed.push(id); })).toMatchObject([{ pr: { number: 1 }, gate: 'passed' }]);
+  expect(resumed[0]).toBe(`${stage}:${source}`);
+  expect(pushed).toHaveLength(repair ? 2 : 1);
+  expect(prs).toBe(1);
+  expect(writerCalls).toBe(repair ? 1 : 0);
+  expect(reviewerCalls).toBe(repair ? 1 : 0);
+  expect(labels).toEqual(['sonarqube-passed']);
+  expect(verifyLedger(settings.stateDir).count).toBe(2);
+}, 60_000);
+
+it.each([401, 403, 404])('stops immediately and keeps credentials out of HTTP %s errors', async (status) => {
+  await addFiles(['b']);
+  let requests = 0;
+  fetchOutage = (url) => {
+    if (!url.pathname.endsWith('/pulls')) return;
+    requests++;
+    return new Response(secret, { status });
+  };
+  const refused = ship();
+  await expect(refused).rejects.toThrow(`pr-opened:${source}: GitHub returned HTTP ${String(status)}.`);
+  await expect(refused).rejects.not.toHaveProperty('exitCode');
+  await expect(refused).rejects.not.toThrow(secret);
+  expect(requests).toBe(1);
+  expect(pushed).toHaveLength(1);
+  expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
+}, 60_000);
+
+it('treats a GitHub 403 rate limit as temporary', async () => {
+  fetchOutage = (url) => url.pathname.endsWith('/pulls') ? new Response(secret, { status: 403, headers: { 'retry-after': '60' } }) : undefined;
+  await expect(ship()).rejects.toMatchObject({ exitCode: 75, results: [] });
+  fetchOutage = () => undefined;
+  expect(await ship()).toMatchObject([{ pr: { number: 1 }, gate: 'passed' }]);
+  expect(pushed).toHaveLength(1);
 }, 60_000);
 
 it('discards an out-of-scope repair without a second commit or review', async () => {
@@ -353,10 +422,10 @@ it('retries a final check without journalizing its outage as a rejection', async
   expect(await ship()).toMatchObject([{ pr: { number: 1 }, dropped: [] }]);
 }, 60_000);
 
-it('continues other files during outages, stopping after the third consecutive failure', async () => {
+async function addFiles(names: string[]) {
   const repo = join(root, 'repo');
   const items = [mutant(1)];
-  for (const name of ['b', 'c', 'd', 'e', 'f']) {
+  for (const name of names) {
     mkdirSync(join(repo, 'src', name));
     const file = `src/${name}/index.ts`;
     writeFileSync(join(repo, file), 'first\nsecond\nthird\n');
@@ -369,10 +438,16 @@ it('continues other files during outages, stopping after the third consecutive f
   scout(items);
   for (const item of items) await approve(item, 'test 1');
   statuses = Array.from({ length: items.length }, () => 'OK');
+  return items;
+}
+
+it.each(['verification', 'remote'])('continues other files during %s outages, stopping after the third consecutive failure', async (kind) => {
+  const items = await addFiles(['b', 'c', 'd', 'e', 'f']);
   const failed = new Set<string>();
   commandOutage = ({ args }) => {
     const index = args.indexOf('--mutate');
-    const file = index < 0 ? undefined : args[index + 1]?.split(':')[0];
+    const head = args[0] === 'ls-remote' ? args.at(-1)?.split('/').at(-1) : undefined;
+    const file = kind === 'remote' ? (head && `src/${head}/index.ts`) : (index < 0 ? undefined : args[index + 1]?.split(':')[0]);
     if (!file || file === 'src/b/index.ts') return false;
     failed.add(file);
     return true;

@@ -17,7 +17,7 @@ import { fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuth
 import { nextBatch } from './batch.js';
 import { shortHash } from '../scout/batches.js';
 import { prepareShipper, shipInputs } from './prepare.js';
-import { githubAccess, localRemote, type Fetch, type PullRequest } from './remote.js';
+import { githubAccess, isRemoteRefusal, localRemote, type Fetch, type PullRequest } from './remote.js';
 import { reviewRepair, revise } from './repair.js';
 import type { ShipSettings } from './settings.js';
 import { gateClock, gateTimeout, sonarCloud, type GateClock } from './sonar.js';
@@ -107,24 +107,35 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
       const remote = github ? github(worktree, runner) : await localRemote(stateDir, name, worktree, runner);
       const results: ShipResult[] = [];
       const failures: string[] = [];
+      const failedSteps = new Set((await journal.failedSteps()).map(({ stepId }) => stepId));
       let consecutive = 0;
       for (const { file, proposals, title, repairTitle } of files) {
         if (consecutive >= 3) break;
         const head = headFor(night, file, batchNumber);
         const label = fileLabel(file);
         const at = (id: string) => `${id}:${file}`;
-        const progress = { checked: false, unfinished: false };
+        let checked = false;
         const check = async <T extends JsonValue>(id: string, action: () => Promise<T>) => {
+          const stepId = at(id);
+          let refusal: Error | undefined;
           try {
-            return await step(at(id), () => { progress.checked = true; return action(); });
+            return await step(stepId, async () => {
+              checked = true;
+              try { return await action(); }
+              catch (error) {
+                // The journal keeps the sanitized message, not the original error type.
+                if (isRemoteRefusal(error)) refusal = error;
+                throw error;
+              }
+            });
           } catch (error) {
             if (!(error instanceof ShipStepFailure)) throw error;
+            if (refusal) throw new Error(`${stepId}: ${refusal.message}`, { cause: error });
             consecutive++;
-            const stepId = at(id);
             const summary = `${label} -> ${id}: ${error.message.slice(stepId.length + 2)}; left unfinished`;
             failures.push(summary);
             log.write('shipper', summary);
-            return null;
+            return undefined;
           }
         };
         const first = proposals[0]?.claims[0];
@@ -137,12 +148,14 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         });
         if (!combined) continue;
         await step(at('combined-log'), () => {
-          log.write('shipper', `${label} -> ${String(combined.testCount ?? combined.accepted.length)} tests combined, ${String(combined.claims.length)} survivors killed`);
+          const tests = combined.testCount ?? combined.accepted.length;
+          const survivors = combined.claims.length;
+          log.write('shipper', `${label} -> ${String(tests)} ${tests === 1 ? 'test' : 'tests'} combined, ${String(survivors)} ${survivors === 1 ? 'survivor' : 'survivors'} killed`);
           return null;
         });
         const result: ShipResult = { file, head, sha: null, pr: null, gate: 'not-run', survivors: combined.claims.map(survivorKey), dropped: combined.dropped };
         const finishFile = () => {
-          if (progress.checked) consecutive = 0;
+          if (checked) consecutive = 0;
           results.push(result);
         };
         if (!combined.patch) { finishFile(); continue; }
@@ -166,14 +179,16 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         }
         const sha = verified.sha;
         result.sha = sha;
-        const conflict = await step(at('pushed'), () => publishBranch(remote, head, sha));
-        if (conflict) { result.error = conflict; finishFile(); continue; }
+        const pushed = await check('pushed', () => publishBranch(remote, head, sha));
+        if (pushed === undefined) continue;
+        if (pushed) { result.error = pushed; finishFile(); continue; }
         await step(at('push-log'), () => { log.write('shipper', `${label} -> pushed ${head}`); return null; });
-        const opened = await step(at('pr-opened'), async () => {
+        const opened = await check('pr-opened', async () => {
           if (await remote.branch(head) !== sha) return { pr: null, error: `The remote branch ${head} changed before PR creation.` };
           const pr = await remote.find(head) ?? await remote.open(head, title, prBody(combined, ledgerHash, settings.mode));
           return { pr, error: null };
         });
+        if (!opened) continue;
         if (!opened.pr) { result.error = opened.error; finishFile(); continue; }
         const { pr } = opened;
         result.pr = pr;
@@ -186,20 +201,24 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           }
           const poll = async (prefix: string, commit: string) => {
             const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + gateTimeout);
-            return step(at(`${prefix}gate-result`), async () => {
+            const id = `${prefix}gate-result`;
+            return check(id, async () => {
               if (await remote.branch(head) !== commit) return { verdict: 'no-verdict' as const, changed: true };
-              return { verdict: await sonar.gate(number, commit, deadline), changed: false };
+              // Downtime between attempts must not turn an outage into a completed no-verdict.
+              const until = failedSteps.has(at(id)) ? clock.now() + gateTimeout : deadline;
+              return { verdict: await sonar.gate(number, commit, until), changed: false };
             });
           };
           const initial = await poll('', sha);
+          if (!initial) return false;
           result.gate = initial.verdict;
           if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
           if (result.gate === 'failed') {
-            const feedback = await step(at('gate-issues'), async () => {
+            const feedback = await check('gate-issues', async () => {
               if (await remote.branch(head) !== sha) return { issues: [], error: `The remote branch ${head} changed before issue collection.` };
-              try { return { issues: await sonar.issues(number), error: null }; }
-              catch { return { issues: [], error: 'Could not read the SonarQube issues.' }; }
+              return { issues: await sonar.issues(number), error: null };
             });
+            if (!feedback) return false;
             if (feedback.error) result.error = feedback.error;
             else {
               const agent = await step(at('repair-settings'), () => {
@@ -219,14 +238,16 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
                 if (repair.patch) {
                   const patch = repair.patch;
                   const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }));
-                  if (!revised) { progress.unfinished = true; return; }
+                  if (!revised) return false;
                   if (revised.sha) {
                     const revision = revised.sha;
-                    const error = await step(at('repair-pushed'), () => publishBranch(remote, head, revision, sha));
+                    const error = await check('repair-pushed', () => publishBranch(remote, head, revision, sha));
+                    if (error === undefined) return false;
                     if (error) { result.error = error; return; }
                     await step(at('repair-push-log'), () => { log.write('shipper', `${label} -> pushed a repair to ${head}`); return null; });
                     result.sha = revision;
                     const final = await poll('repair-', revision);
+                    if (!final) return false;
                     result.gate = final.verdict;
                     if (final.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
                   } else if (revised.error) result.error = revised.error;
@@ -234,15 +255,15 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               }
             }
           }
-          const labelError = await step(at('labelled'), async () => {
+          const labelError = await check('labelled', async () => {
             if (await remote.branch(head) !== result.sha) return `The remote branch ${head} changed before labelling.`;
             await remote.label(pr, result.gate === 'passed' ? 'sonarqube-passed' : 'needs-you');
             return null;
           });
+          if (labelError === undefined) return false;
           if (labelError) result.error = labelError;
         };
-        await judge();
-        if (progress.unfinished) continue;
+        if (await judge() === false) continue;
         finishFile();
         const shipment = await step(at('shipment'), () => result);
         Object.assign(result, shipment);

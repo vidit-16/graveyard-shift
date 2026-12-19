@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import type { Command } from '../scout/runner.js';
 import { fixtureRepo, git } from './fixture.test-support.js';
-import { githubAccess, localRemote, type Fetch } from './remote.js';
+import { githubAccess, isRemoteRefusal, localRemote, type Fetch } from './remote.js';
 import { parseShipSettings } from './settings.js';
 
 const token = 'a-fake-token-for-this-test';
@@ -63,6 +63,24 @@ it('uses REST and one-command Git authentication without credentials in URLs, ar
   expect(await remote.open(head, 'Add tests.', 'They pass.')).toEqual({ number: 12, url: 'https://github.com/alice/project/pull/12' });
   fetcher.mockRejectedValue(new Error(token));
   await expect(remote.find(head)).rejects.toThrow(/^GitHub request failed\.$/);
+});
+
+it.each([
+  ['fatal: Authentication failed', true],
+  ['remote: Repository not found.', true],
+  ['fatal: The requested URL returned error: 403', true],
+  ['remote: secondary rate limit\nfatal: The requested URL returned error: 403', false],
+  ['fatal: The requested URL returned error: 503', false],
+])('classifies Git failures without retaining the original error (%s)', async (detail, permanent) => {
+  const fetcher = vi.fn<Fetch>((url) => Promise.resolve(Response.json(url instanceof URL && url.pathname === '/user' ? { login: 'alice' } : info)));
+  const remote = (await githubAccess(settings, target, fetcher))('.', {
+    run: () => Promise.reject(new Error(`${detail}: ${token}`)),
+  });
+  const pushed = remote.push(head, sha);
+  await expect(pushed).rejects.toThrow(permanent ? 'Remote Git push was refused' : 'Remote Git push failed.');
+  await expect(pushed).rejects.not.toThrow(token);
+  await expect(pushed).rejects.not.toHaveProperty('cause');
+  expect(isRemoteRefusal(await pushed.catch((error: unknown) => error))).toBe(permanent);
 });
 
 it('publishes a branch and one Markdown PR through the local transport', async () => {

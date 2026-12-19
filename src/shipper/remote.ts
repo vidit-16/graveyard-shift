@@ -19,7 +19,27 @@ export type Remote = {
 export type Fetch = typeof fetch;
 
 class HttpError extends Error {
-  constructor(readonly status: number, name: string) { super(`${name} returned HTTP ${String(status)}.`); }
+  readonly refusal: boolean;
+
+  constructor(readonly status: number, name: string, rateLimited: boolean) {
+    const advice = status === 401 || (status === 403 && !rateLimited) ? ' Check the token and its permissions.'
+      : status === 404 ? ' Check that the resource exists and is accessible.' : '';
+    super(`${name} returned HTTP ${String(status)}.${advice}`);
+    this.refusal = advice !== '';
+  }
+}
+
+class GitRefusal extends Error {}
+
+export function isRemoteRefusal(error: unknown): error is Error {
+  return error instanceof GitRefusal || (error instanceof HttpError && error.refusal);
+}
+
+async function isRateLimited(response: Response) {
+  if (response.status !== 403) return false;
+  if (response.headers.has('retry-after') || response.headers.get('x-ratelimit-remaining') === '0') return true;
+  // GitHub can report a secondary rate limit without Retry-After. Never retain the body in the error.
+  return (await response.text().catch(() => '')).toLowerCase().includes('rate limit');
 }
 
 export function jsonClient(name: string, base: string, fetcher: Fetch, headers: Record<string, string>, secrets: string[]) {
@@ -29,7 +49,7 @@ export function jsonClient(name: string, base: string, fetcher: Fetch, headers: 
       response = await fetcher(new URL(path, base), { method, redirect: 'error', headers,
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }), signal: AbortSignal.timeout(15_000) });
     } catch { throw new Error(`${name} request failed.`); }
-    if (!response.ok) throw new HttpError(response.status, name);
+    if (!response.ok) throw new HttpError(response.status, name, await isRateLimited(response));
     try {
       const data = await response.text();
       if (secrets.some((secret) => data.includes(secret))) throw new Error('Secret in response.');
@@ -50,7 +70,7 @@ function repoFromTarget(value: string): string | undefined {
 function authEnv(token: string): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(Object.keys(process.env).filter((key) => /^GIT_(?:TRACE|CURL_VERBOSE|CONFIG_)/i.test(key)).map((key) => [key, undefined])),
-    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '5',
+    LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '5',
     GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
     GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '',
@@ -118,11 +138,26 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
   });
 }
 
+function safeGitFailure(command: string | undefined, error: unknown) {
+  const action = `Remote Git ${command ?? 'command'}`;
+  const detail = error instanceof Error ? error.message.toLowerCase() : '';
+  const status = /returned error: (401|403|404)\b/.exec(detail)?.[1];
+  if (status && (status !== '403' || !detail.includes('rate limit'))) {
+    return new GitRefusal(`${action} was refused (HTTP ${status}). Check repository access and token permissions.`);
+  }
+  if (['authentication failed', 'remote: permission to ', 'write access to repository not granted', 'repository not found']
+    .some((message) => detail.includes(message))) {
+    return new GitRefusal(`${action} was refused. Check repository access and token permissions.`);
+  }
+  return new Error(`${action} failed.`);
+}
+
 function gitActions(runner: Runner, cwd: string, url: string, token?: string) {
   const git = async (args: string[]) => {
     const cmd: Command = { command: 'git', args, cwd, ...(token ? { env: authEnv(token) } : {}) };
     if (!token) return runner.run(cmd);
-    try { return await runner.run(cmd); } catch { throw new Error(`Remote Git ${args[0] ?? 'command'} failed.`); }
+    try { return await runner.run(cmd); }
+    catch (error) { throw safeGitFailure(args[0], error); }
   };
   return {
     async branch(head: string) {

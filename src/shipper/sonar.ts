@@ -34,23 +34,21 @@ export function sonarCloud(settings: GithubSettings, fetcher: Fetch, clock = gat
       const analyses = `/api/project_pull_requests/list?${query({ project })}`;
       const current = async () => (await send<{ pullRequests: Analysis[] }>(analyses)).pullRequests.find((pr) => pr.key === pullRequest);
       while (clock.now() < until()) {
-        try {
-          const analysis = await current();
-          if (analysis?.commit?.sha === sha) {
-            const status = analysis.status?.qualityGateStatus;
-            if (!status || status === 'NONE') noGateDeadline = Math.min(noGateDeadline, clock.now() + 60_000);
-            else if (status === 'OK' || status === 'ERROR') {
-              noGateDeadline = Infinity;
-              const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
-              if (projectStatus?.status === status) {
-                // The PR-wide gate is mutable. Reject it if the analysis changed during confirmation.
-                const confirmed = await current();
-                if (confirmed?.commit?.sha === sha && confirmed.analysisDate === analysis.analysisDate &&
-                    confirmed.status?.qualityGateStatus === status && clock.now() < until()) return status === 'OK' ? 'passed' : 'failed';
-              }
+        const analysis = await current();
+        if (analysis?.commit?.sha === sha) {
+          const status = analysis.status?.qualityGateStatus;
+          if (!status || status === 'NONE') noGateDeadline = Math.min(noGateDeadline, clock.now() + 60_000);
+          else if (status === 'OK' || status === 'ERROR') {
+            noGateDeadline = Infinity;
+            const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
+            if (projectStatus?.status === status) {
+              // The PR-wide gate is mutable. Reject it if the analysis changed during confirmation.
+              const confirmed = await current();
+              if (confirmed?.commit?.sha === sha && confirmed.analysisDate === analysis.analysisDate &&
+                  confirmed.status?.qualityGateStatus === status && clock.now() < until()) return status === 'OK' ? 'passed' : 'failed';
             }
-          } else noGateDeadline = Infinity;
-        } catch { /* No trustworthy answer yet, including transient service or permission errors. */ }
+          }
+        } else noGateDeadline = Infinity;
         const remaining = until() - clock.now();
         if (remaining > 0) await clock.wait(Math.min(remaining, interval));
       }
