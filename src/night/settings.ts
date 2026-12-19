@@ -1,4 +1,4 @@
-import { ConfigError, parseHuntSettings, type Env } from '../config.js';
+import { ConfigError, parseEffort, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { parseShipSettings } from '../shipper/settings.js';
 import { parseModel, type PlanModels } from './limits.js';
@@ -32,7 +32,9 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   const reviewer = parseModel(env.GS_REVIEWER_FALLBACK, 'GS_REVIEWER_FALLBACK');
   const plans: PlanModels = { writer: { primary: hunt.writer, ...(writer ? { fallback: writer } : {}) },
     reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
-  return { hunt, ship, target, plans, stateDir: hunt.stateDir, name: hunt.target,
+  const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
+  const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
+  return { hunt, ship, target, plans, reportModel, reportEffort, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }

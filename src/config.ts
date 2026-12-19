@@ -47,7 +47,7 @@ function isEffort(value: string): value is Effort {
   return (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
+export function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
   const effort = env[key]?.trim() || fallback;
   if (!isEffort(effort)) {
     throw new ConfigError(`Invalid value for ${key}: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);

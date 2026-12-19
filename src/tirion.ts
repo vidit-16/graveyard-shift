@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
 import type { Effort, ModelSettings } from './config.js';
-import { TIRION_TIMEOUT_SECONDS, type TirionRole } from './crew.js';
+import { TIRION_TIMEOUT_SECONDS, type PlanRole, type TirionRole } from './crew.js';
 import type { CaptureRunner } from './scout/runner.js';
 
 export type TirionReply = {
@@ -32,7 +32,7 @@ export type TirionRun = {
   usageLimit?: { reason: string; resetAt: number | null };
 };
 
-export type PlanCall = (role: TirionRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
+export type PlanCall = (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
   forbidden?: string, reset?: () => Promise<void>) => Promise<TirionRun>;
 
 const planReasons = new Set(['usage_limit', 'usage_limit_exceeded', 'subscription_limit', 'plan_limit', 'quota_exceeded', 'rate_limit', 'rate_limited']);
@@ -89,7 +89,7 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
     command, tirionRole: role,
     args: ['-p', prompt, '--build-provider-profile', model.profile, '--build-base-model', model.model,
       '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
-      ...(role === 'reviewer' ? ['--mode', 'ask', '--access', 'manual'] : ['--access', 'workspace']),
+      ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual']),
       '--timeout', String(TIRION_TIMEOUT_SECONDS), '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', cwd],
     cwd,
   }).catch((error: unknown) => {

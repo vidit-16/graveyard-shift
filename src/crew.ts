@@ -23,8 +23,9 @@ export function tirionEnvironment(source: NodeJS.ProcessEnv, extra: readonly str
   }));
 }
 
-export type TirionRole = 'writer' | 'reviewer';
+export type TirionRole = 'writer' | 'reviewer' | 'reporter';
+export type PlanRole = Exclude<TirionRole, 'reporter'>;
 
 export function isTirionRole(role: string | undefined): role is TirionRole {
-  return role === crew.writer.id || role === crew.reviewer.id;
+  return role === crew.writer.id || role === crew.reviewer.id || role === crew.reporter.id;
 }

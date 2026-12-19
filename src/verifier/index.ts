@@ -17,7 +17,7 @@ export const verifierChecks = {
   suite: 'The full test suite passes.',
 } as const;
 export type Verification =
-  | { verdict: 'accepted'; failedCheck: null; evidence: string; killed?: string[] }
+  | { verdict: 'accepted'; failedCheck: null; evidence: string; killed?: string[]; addedTests?: number }
   | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string; stoppedAt?: 'regression' };
 
 export function mutantStatus(json: string, survivor: Survivor): string | undefined {
@@ -168,5 +168,5 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   }
   const suite = await checkTests(test, cwd);
   if (suite.failure) return reject('suite', suite.failure);
-  return { verdict: 'accepted', failedCheck: null, ...(killed.length ? { killed } : {}), evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
+  return { verdict: 'accepted', failedCheck: null, addedTests: passed.length - baseline.length, ...(killed.length ? { killed } : {}), evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
 }

@@ -11,7 +11,7 @@ const endpoint = (role: CrewRole) => ({ id: crew[role].id, kind: 'agent' } as co
 /** A mailbox transports immutable journal references; its acknowledgements are receipts, not completion. */
 export function huntMailbox(stateDir: string, target: string, epochId: string, identity: string,
   log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole) => void,
-  task: 'hunt' | 'ship' = 'hunt'): Handoff {
+  task: 'hunt' | 'ship' | 'night' = 'hunt'): Handoff {
   const taskId = `${task}:${target}`;
   const sessionKey = hash(omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId: identity }));
   // Omega atomically replaces the snapshot for each transition. Only Hunt's SQLite state

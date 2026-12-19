@@ -62,6 +62,22 @@ export function verifyLedger(stateDir: string): { count: number; latestHash: str
   } finally { store.close?.(); }
 }
 
+export function recordReport(stateDir: string, target: string, night: string, hashes: Record<string, string>) {
+  const id = digest(JSON.stringify(['night-report', target, night]));
+  const ledger = openProofLedger(stateDir);
+  try {
+    const prior = requireIntact(ledger).entries.find(({ decision }) => decision.id === id);
+    if (prior) {
+      for (const [key, hash] of Object.entries(hashes)) {
+        if (prior.decision.metadata?.[key] !== hash) throw new Error(`Report seal mismatch for ${key}.`);
+      }
+      return;
+    }
+    ledger.record(createPromotionDecision({ id, subject: { kind: 'graveyard-shift-report', id: `${target}:${night}` },
+      decision: 'oracle_insufficient', decidedBy: crew.reporter.id, reason: 'Morning report and night log sealed.', metadata: { target, night, ...hashes } }));
+  } finally { ledger.close?.(); }
+}
+
 export function recordModelCall(stateDir: string, target: string, night: string, id: string, call: ModelCall) {
   const ledger = openProofLedger(stateDir);
   try {

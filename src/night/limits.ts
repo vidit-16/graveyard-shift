@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { JsonObject } from '@future-agi/omega-core';
 import { ConfigError, type ModelSettings } from '../config.js';
-import type { TirionRole } from '../crew.js';
+import type { PlanRole } from '../crew.js';
 import type { PlanCall } from '../tirion.js';
 import { quarterHour } from './index.js';
 
@@ -14,13 +14,13 @@ export function parseModel(value: string | undefined, key: string): ModelSetting
   return { profile, model };
 }
 
-export type PlanModels = Record<TirionRole, { primary: ModelSettings; fallback?: ModelSettings }>;
-export type ModelCall = { role: TirionRole | 'reporter'; profile: string; model: string; started: number; elapsed: number;
+export type PlanModels = Record<PlanRole, { primary: ModelSettings; fallback?: ModelSettings }>;
+export type ModelCall = { role: PlanRole | 'reporter'; profile: string; model: string; started: number; elapsed: number;
   status: string; tokens: JsonObject | null; blockedUntil: number | null; reason: string | null };
 export type PlanServices = {
   now: () => number; sleep: (ms: number) => Promise<void>;
   record: (id: string, call: ModelCall) => Promise<void>;
-  log: (message: string) => void;
+  log: (message: string) => void | Promise<void>;
 };
 const keyOf = ({ profile, model }: ModelSettings) => JSON.stringify([profile, model.toLowerCase()]);
 const same = (a: string, b?: string) => a.toLowerCase() === b?.toLowerCase();
@@ -31,7 +31,7 @@ export function planCalls(models: PlanModels, history: ModelCall[], services: Pl
     blocked.set(keyOf(call), { until: call.blockedUntil, reason: call.reason ?? 'provider usage limit' });
   }
   const until = (model: ModelSettings) => blocked.get(keyOf(model))?.until ?? 0;
-  function choices(role: TirionRole, primary: ModelSettings, forbidden?: string) {
+  function choices(role: PlanRole, primary: ModelSettings, forbidden?: string) {
     const peer = models[role === 'writer' ? 'reviewer' : 'writer'];
     const alternate = models[role].fallback;
     const peerUsesFallback = until(peer.primary) > services.now() && peer.fallback && until(peer.fallback) <= services.now();
@@ -47,12 +47,12 @@ export function planCalls(models: PlanModels, history: ModelCall[], services: Pl
       const model = options.find((candidate) => until(candidate) <= services.now());
       if (!model) {
         const first = options.reduce((a, b) => until(a) <= until(b) ? a : b);
-        services.log(`${role} paused: ${blocked.get(keyOf(first))?.reason ?? 'usage limit'}; retry at ${new Date(until(first)).toISOString()}`);
+        await services.log(`${role} paused: ${blocked.get(keyOf(first))?.reason ?? 'usage limit'}; retry at ${new Date(until(first)).toISOString()}`);
         paused = true;
         await services.sleep(Math.max(1, until(first) - services.now()));
         continue;
       }
-      if (paused) { services.log(`${role} resumed with ${model.profile}/${model.model}`); paused = false; }
+      if (paused) { await services.log(`${role} resumed with ${model.profile}/${model.model}`); paused = false; }
       const id = randomUUID();
       const started = services.now();
       const base = { role, ...model, started, elapsed: 0, tokens: null, blockedUntil: null, reason: null };
@@ -69,7 +69,7 @@ export function planCalls(models: PlanModels, history: ModelCall[], services: Pl
         tokens: result.reply.tokens, blockedUntil, reason: limit?.reason ?? null });
       if (blockedUntil === null) return { ...result, model: model.model };
       blocked.set(keyOf(model), { until: blockedUntil, reason: limit?.reason ?? 'provider usage limit' });
-      services.log(`${role} ${model.profile}/${model.model}: ${limit?.reason ?? 'provider usage limit'}`);
+      await services.log(`${role} ${model.profile}/${model.model}: ${limit?.reason ?? 'provider usage limit'}`);
       await reset?.();
     }
   };
