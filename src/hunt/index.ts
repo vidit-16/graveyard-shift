@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
+import { analysisScores } from '../analyst/index.js';
 import type { HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordVerdict } from '../ledger.js';
@@ -145,12 +146,13 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (prior?.verdict === 'covered') priorCoverage.set(key, id);
         }
         let remaining = limit;
+        const scores = analysisScores(stateDir, name, sha);
         const candidates = orderCandidates(summary.survivors.map((item) => {
           const key = survivorKey(item);
           const identity = priorCoverage.get(key) ?? huntIdentity(key, promptHash);
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
-          return { item, key, identity, failures: previous?.failures ?? 0 };
+          return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
         }));
         if (night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));

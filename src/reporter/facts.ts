@@ -78,6 +78,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const [night, child, scout, hunt, ship] = await Promise.all([task('night', shift.date), task('night-phase', shift.date), task('scout'), task('hunt'), task('ship')]);
   const childSteps = successful(child);
   const sha = (find(childSteps, 'scout') as { sha?: string } | undefined)?.sha ?? null;
+  const analysis = (find(childSteps, 'analyst') as { note?: string } | undefined)?.note ?? 'No analysis was recorded.';
   const outcomes = inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/')).map(({ result }) => describeOutcome(result as Outcome));
   const completedCalls = childSteps.filter(({ stepId }) => stepId.startsWith('call:'));
   const completedIds = new Set(completedCalls.map(({ stepId }) => stepId.slice('call:'.length)));
@@ -89,6 +90,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       return [];
     }),
     ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:')).flatMap(({ result }) => typeof result === 'string' ? [result] : []),
+    ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
     ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status }) => status === 'failed').map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
   ];
   const shipping = shipments(ship, shift);
@@ -100,7 +102,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
-  return { target, shift, sha, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes,
+  return { target, shift, sha, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes,
     counts: { judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
       unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

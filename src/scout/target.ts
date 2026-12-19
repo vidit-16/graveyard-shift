@@ -8,6 +8,8 @@ export interface Target {
   addStryker: string;
   mutate: string[];
   testCommand: string;
+  shipRepo?: string;
+  sonarProject?: string;
 }
 
 export function loadTarget(projectDir: string, name: string): Target {

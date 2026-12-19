@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { runAnalyst } from '../analyst/index.js';
 import { loadCandidates, runHunt } from '../hunt/index.js';
 import { journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { recordModelCall } from '../ledger.js';
 import { runReporter } from '../reporter/index.js';
 import { createNightLog } from '../scout/log.js';
+import { createRunner } from '../scout/runner.js';
 import { runScout } from '../scout/index.js';
 import { waitForLock } from '../scout/lock.js';
 import { runShip } from '../shipper/index.js';
@@ -58,7 +60,16 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
     case 'hunt': return await journal.completedResult('scout') === undefined ? { started: 0, remaining: 0 } : huntRound(cwd, settings, journal, job);
     case 'ship': await runShip(cwd, settings.ship, { night: job.shift.date, agentSettings: () => settings.hunt }); return {};
     case 'reporter': await runReporter(cwd, settings, journal, job.shift); return {};
-    case 'analyst': return {};
+    case 'analyst': {
+      const scout = await journal.completedResult('scout') as PhaseResult | undefined;
+      if (!scout?.sha) return { note: 'No completed Scout scan to rank.' };
+      const { survivors } = loadCandidates(settings.stateDir, settings.name);
+      const log = createNightLog(cwd, job.shift.date, settings.name);
+      const result = await runAnalyst({ stateDir: settings.stateDir, target: settings.name, sha: scout.sha, items: survivors,
+        packageDir: settings.target.packageDir, start: job.shift.start, runner: createRunner(settings.stateDir),
+        ...(settings.sonarProject ? { project: settings.sonarProject } : {}), log: (message) => { log.write('analyst', message); } });
+      return { note: result.note };
+    }
   }
 }
 

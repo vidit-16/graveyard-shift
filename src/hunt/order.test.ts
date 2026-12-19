@@ -14,4 +14,8 @@ it('round-robins files within each failure tier and leaves strings last within a
   const conditional = candidate('b', 'ConditionalExpression', 1);
   expect(orderCandidates([string, conditional, equality, logical, arithmetic]))
     .toEqual([equality, logical, arithmetic, string, conditional]);
+  const ranked = { ...arithmetic, score: 15 };
+  const best = { ...conditional, score: 500 };
+  expect(orderCandidates([string, best, equality, logical, ranked]))
+    .toEqual([ranked, logical, equality, string, best]);
 });

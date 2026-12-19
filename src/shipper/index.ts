@@ -20,7 +20,7 @@ import { prepareShipper, shipInputs } from './prepare.js';
 import { githubAccess, isRemoteRefusal, localRemote, type Fetch, type PullRequest } from './remote.js';
 import { reviewRepair, revise } from './repair.js';
 import type { ShipSettings } from './settings.js';
-import { gateClock, gateTimeout, sonarCloud, type GateClock } from './sonar.js';
+import { gateClock, gateWait, shortGateNote, sonarCloud, type GateClock } from './sonar.js';
 
 export type Gate = 'not-run' | 'passed' | 'failed' | 'no-verdict';
 export type ShipResult = { file: string; head: string; sha: string | null; pr: PullRequest | null; gate: Gate;
@@ -199,18 +199,25 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
             await step(at('labelled'), () => null);
             return;
           }
+          const pollingBudget = async () => {
+            const { wait, announce } = await gateWait(stateDir, name, options.night);
+            if (announce) await step('short-gate-wait', () => { log.write('shipper', shortGateNote); return shortGateNote; });
+            return wait;
+          };
           const poll = async (prefix: string, commit: string) => {
-            const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + gateTimeout);
+            const wait = await pollingBudget();
+            const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + wait);
             const id = `${prefix}gate-result`;
             return check(id, async () => {
-              if (await remote.branch(head) !== commit) return { verdict: 'no-verdict' as const, changed: true };
+              if (await remote.branch(head) !== commit) return { verdict: 'no-verdict' as const, noAnalysis: false, changed: true };
               // Downtime between attempts must not turn an outage into a completed no-verdict.
-              const until = failedSteps.has(at(id)) ? clock.now() + gateTimeout : deadline;
-              return { verdict: await sonar.gate(number, commit, until), changed: false };
+              const until = failedSteps.has(at(id)) ? clock.now() + wait : deadline;
+              return { ...await sonar.gate(number, commit, until), changed: false };
             });
           };
           const initial = await poll('', sha);
           if (!initial) return false;
+          if (initial.noAnalysis) await pollingBudget();
           result.gate = initial.verdict;
           if (initial.changed) { result.error = `The remote branch ${head} changed before analysis.`; return; }
           if (result.gate === 'failed') {

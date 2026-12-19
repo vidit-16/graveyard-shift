@@ -1,5 +1,6 @@
 {
   "repo": "https://github.com/vidit-16/date-fns.git",
+  "shipRepo": "vidit-16/date-fns",
   "packageDir": "pkgs/core",
   "install": "npx --yes pnpm@10 install --frozen-lockfile",
   "addStryker": "npx --yes pnpm@10 add -D -w @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1",

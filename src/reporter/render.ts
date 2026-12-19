@@ -71,7 +71,7 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const bugs = facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug');
   return [`# ${headline}`, wording?.opening ?? '',
-    '## Results', `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
+    '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${String(counts.approvedTests)} tests approved in ${String(counts.approvals)} proposals; ${String(counts.prs)} PRs opened. SonarQube: ${gateCounts.join(', ')}.`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',

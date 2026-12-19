@@ -25,8 +25,9 @@ function duration(args: readonly string[], hours: string | undefined) {
 
 export function parseNightSettings(env: Env, cwd: string, args: readonly string[] = []) {
   const hunt = parseHuntSettings(env, cwd);
-  const ship = parseShipSettings(env, cwd);
   const target = loadTarget(cwd, hunt.target);
+  const ship = parseShipSettings(env, cwd, target);
+  const sonarProject = env.GS_SONAR_PROJECT?.trim() || target.sonarProject?.trim();
   if (hunt.writer.model.toLowerCase() === hunt.reviewer.model.toLowerCase()) throw new ConfigError('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
   const writer = parseModel(env.GS_WRITER_FALLBACK, 'GS_WRITER_FALLBACK');
   const reviewer = parseModel(env.GS_REVIEWER_FALLBACK, 'GS_REVIEWER_FALLBACK');
@@ -34,7 +35,7 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
     reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
   const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
   const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
-  return { hunt, ship, target, plans, reportModel, reportEffort, stateDir: hunt.stateDir, name: hunt.target,
+  return { hunt, ship, target, plans, reportModel, reportEffort, sonarProject, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }

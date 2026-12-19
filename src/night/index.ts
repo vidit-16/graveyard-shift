@@ -9,7 +9,7 @@ export const quarterHour = 15 * 60_000;
 export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null };
 export type Phase = 'scout' | 'analyst' | 'hunt' | 'ship' | 'reporter';
 export type Job = { phase: Phase; id: string; shift: Shift; limit: number };
-export type PhaseResult = { started?: number; remaining?: number; sha?: string };
+export type PhaseResult = { started?: number; remaining?: number; sha?: string; note?: string };
 export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null };
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
