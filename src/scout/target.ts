@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export type KnownIssue = { function: string; note: string; url: string };
+
 export interface Target {
   repo: string;
   packageDir: string;
@@ -10,6 +12,7 @@ export interface Target {
   testCommand: string;
   shipRepo?: string;
   sonarProject?: string;
+  knownIssues?: KnownIssue[];
 }
 
 export function loadTarget(projectDir: string, name: string): Target {

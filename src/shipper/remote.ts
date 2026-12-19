@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { shortHash } from '../scout/batches.js';
@@ -6,7 +6,7 @@ import type { Command, Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
 import { repoPattern, type ShipSettings } from './settings.js';
 
-export type PullRequest = { number: number | null; url: string };
+export type PullRequest = { number: number | null; url: string; openedAt?: number };
 export type Label = 'sonarqube-passed' | 'needs-you';
 export type Remote = {
   branch(head: string): Promise<string | null>;
@@ -103,15 +103,17 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
   }
   const base = info.default_branch;
   const owner = repo.split('/')[0] ?? '';
-  const toPR = (data: { number?: number }): PullRequest => {
+  const toPR = (data: { number?: number; created_at?: string }): PullRequest => {
     if (!data.number || !Number.isSafeInteger(data.number) || data.number < 1) throw new Error('GitHub returned an invalid pull request.');
-    return { number: data.number, url: `https://github.com/${repo}/pull/${String(data.number)}` };
+    const openedAt = Date.parse(data.created_at ?? '');
+    return { number: data.number, url: `https://github.com/${repo}/pull/${String(data.number)}`,
+      ...(Number.isFinite(openedAt) ? { openedAt } : {}) };
   };
   return (cwd: string, runner: Runner): Remote => ({
     ...gitActions(runner, cwd, `https://github.com/${repo}.git`, token),
     async find(head) {
       const query = new URLSearchParams({ state: 'all', head: `${owner}:${head}` });
-      const prs = await request<{ number?: number; head?: { ref?: string; repo?: { full_name?: string } } }[]>(`${root}/pulls?${query.toString()}`);
+      const prs = await request<{ number?: number; created_at?: string; head?: { ref?: string; repo?: { full_name?: string } } }[]>(`${root}/pulls?${query.toString()}`);
       const match = prs.find((pr) => pr.head?.ref === head && pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase());
       return match ? toPR(match) : null;
     },
@@ -178,7 +180,7 @@ export async function localRemote(stateDir: string, name: string, cwd: string, r
   mkdirSync(dir, { recursive: true });
   await runner.run({ command: 'git', args: ['init', '--bare', '--', url], cwd: dir });
   const file = (head: string) => join(dir, `${name}-${shortHash(head)}.md`);
-  const pr = (head: string) => ({ number: null, url: pathToFileURL(file(head)).href });
+  const pr = (head: string) => ({ number: null, url: pathToFileURL(file(head)).href, openedAt: statSync(file(head)).mtimeMs });
   return {
     ...gitActions(runner, cwd, url.replaceAll('\\', '/')),
     find: (head) => Promise.resolve(existsSync(file(head)) ? pr(head) : null),

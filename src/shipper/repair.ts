@@ -11,7 +11,7 @@ import { verify } from '../verifier/index.js';
 import { ModelInterruption } from '../tirion.js';
 import { testFileFor, writeTest } from '../writer/index.js';
 import { restoreCombined, testDiff, type Combined } from './combine.js';
-import { reproducibleCommit, type CommitMetadata } from './delivery.js';
+import { addedLines, reproducibleCommit, type CommitMetadata } from './delivery.js';
 import type { SonarIssue } from './sonar.js';
 
 export type Repair = { patch: string | null; error: string | null; model?: string };
@@ -91,5 +91,5 @@ export async function reviewRepair(ctx: RepairContext, patch: string, parent: st
   if (reviewed.decision?.decision !== 'approve') return { sha: null, error: 'The revised test did not receive Reviewer approval.' };
   const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(primary.file));
   const sha = await reproducibleCommit(runner, worktree, path, parent, metadata);
-  return { sha, error: null };
+  return { sha, error: null, addedTests: verification.addedTests ?? null, addedLines: addedLines(patch) };
 }

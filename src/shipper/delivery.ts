@@ -8,6 +8,17 @@ import { survivorKey, survivorLabels } from '../scout/survivors.js';
 import type { Combined } from './combine.js';
 import type { Remote } from './remote.js';
 
+export function addedLines(patch: string): number {
+  let inHunk = false;
+  let count = 0;
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    else if (line.startsWith('@@ ')) inHunk = true;
+    else if (inHunk && line.startsWith('+')) count++;
+  }
+  return count;
+}
+
 export function fileLabel(file: string) {
   const directory = posix.dirname(file);
   return directory === '.' ? posix.basename(file) : posix.basename(directory);

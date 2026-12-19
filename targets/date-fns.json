@@ -5,5 +5,10 @@
   "install": "npx --yes pnpm@10 install --frozen-lockfile",
   "addStryker": "npx --yes pnpm@10 add -D -w @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1",
   "mutate": ["src/**/index.ts", "!src/locale/**", "!src/fp/**", "!src/_lib/**", "!src/tp/**"],
-  "testCommand": "npx vitest run -c vitest.stryker.config.ts"
+  "testCommand": "npx vitest run -c vitest.stryker.config.ts",
+  "knownIssues": [{
+    "function": "addBusinessDays",
+    "note": "A fix is already open upstream.",
+    "url": "https://github.com/date-fns/date-fns/pull/4349"
+  }]
 }

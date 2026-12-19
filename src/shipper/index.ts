@@ -16,7 +16,7 @@ import { verify } from '../verifier/index.js';
 import { ModelInterruption } from '../tirion.js';
 import { testFileFor } from '../writer/index.js';
 import { combine, restoreCombined } from './combine.js';
-import { fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
+import { addedLines, fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
 import { nextBatch } from './batch.js';
 import { shortHash } from '../scout/batches.js';
 import { prepareShipper, shipInputs } from './prepare.js';
@@ -202,7 +202,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
             join(stateDir, `ship-${name}-mutation.json`), combined.baseline, claims, true);
           if (verification.verdict === 'rejected') return { sha: null, error: `${verification.failedCheck}: ${verification.evidence}` };
           const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(file));
-          return { sha: await reproducibleCommit(runner, worktree, path, base, { author, date, message: title }), error: null };
+          return { sha: await reproducibleCommit(runner, worktree, path, base, { author, date, message: title }), error: null,
+            addedTests: verification.addedTests ?? null, addedLines: addedLines(combined.patch) };
         });
         if (!verified) continue;
         if (!verified.sha) {

@@ -1,14 +1,20 @@
 import type { OmegaDurableTaskJournalRecord as Row } from '@future-agi/omega-core';
+import type { JournaledAttempt } from '../hunt/attempt.js';
 import type { Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
-import { accountTracker, remoteAttention, type AccountSignal, type RemoteAccount } from '../night/attention.js';
+import { accountTracker, remoteAttention, type AccountSignal, type RemoteAccount, type ReviewWork } from '../night/attention.js';
 import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
 import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
 import { admissionMarker, resultMarker, type SurvivorResult } from '../night/queue.js';
 import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import type { ShipResult } from '../shipper/index.js';
+import type { KnownIssue } from '../scout/target.js';
+import { addedLines, fileLabel } from '../shipper/delivery.js';
+import type { Combined } from '../shipper/combine.js';
 import type { Measurement } from './measure.js';
+import type { Wording } from './render.js';
+import { phaseSpans, type Span } from './timeline.js';
 
 export type Shipment = Omit<ShipResult, 'pr'> & { base: string | null; pr: NonNullable<ShipResult['pr']>; pending: boolean };
 const successful = (rows: Row[]) => rows.filter(({ status }) => status === 'succeeded');
@@ -32,9 +38,22 @@ function pendingShipment(batch: Row[], file: string, base: string | null, pr: Sh
     survivors: combined?.claims.map(survivorKey) ?? [], dropped: combined?.dropped ?? [] };
 }
 
+type PRFacts = { function: string; openedAt: number | null; addedTests: number | null; addedLines: number | null; mutants: number };
+
+function shipmentFacts(batch: Row[], shipment: Shipment): PRFacts {
+  const { file, pr, survivors } = shipment;
+  const opened = batch.find(({ stepId }) => stepId === `pr-opened:${file}`);
+  const repaired = find(batch, `repair-pushed:${file}`) === null;
+  const stats = find(batch, `${repaired ? 'repair-' : ''}verified:${file}`) as { addedTests?: number | null; addedLines?: number | null } | undefined;
+  const combined = find(batch, `combined:${file}`) as Combined | undefined;
+  return { function: fileLabel(file), openedAt: pr.openedAt ?? (opened ? Date.parse(opened.updatedAt) : null), mutants: new Set(survivors).size,
+    addedTests: stats?.addedTests ?? (repaired ? null : combined?.testCount ?? null),
+    addedLines: stats?.addedLines ?? (repaired || !combined?.patch ? null : addedLines(combined.patch)) };
+}
+
 function shipments(rows: Row[], shift: Shift) {
   const all = successful(rows);
-  const result = new Map<string, Shipment>();
+  const result = new Map<string, Shipment & { detail: PRFacts }>();
   for (const row of inShift(all, shift)) {
     if (!row.stepId.startsWith('pr-opened:')) continue;
     const { pr } = row.result as { pr: Shipment['pr'] | null };
@@ -43,15 +62,18 @@ function shipments(rows: Row[], shift: Shift) {
     const file = row.stepId.slice('pr-opened:'.length);
     const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
     const final = find(batch, `shipment:${file}`) as ShipResult | undefined;
-    result.set(pr.url, final ? { ...final, base, pr, pending: false } : pendingShipment(batch, file, base, pr));
+    const shipment = final ? { ...final, base, pr, pending: false } : pendingShipment(batch, file, base, pr);
+    result.set(pr.url, { ...shipment, detail: shipmentFacts(batch, shipment) });
   }
   // A PR opened before this shift may have finished a recovered shipment during it.
   for (const row of inShift(all, shift)) {
     if (!row.stepId.startsWith('shipment:')) continue;
     const final = row.result as ShipResult;
     if (!final.pr) continue;
-    const base = (find(all.filter(({ epochId }) => epochId === row.epochId), 'plan') as { sha: string } | undefined)?.sha ?? null;
-    result.set(final.pr.url, { ...final, base, pr: final.pr, pending: false });
+    const batch = all.filter(({ epochId }) => epochId === row.epochId);
+    const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
+    const shipment = { ...final, base, pr: final.pr, pending: false };
+    result.set(final.pr.url, { ...shipment, detail: shipmentFacts(batch, shipment) });
   }
   return [...result.values()];
 }
@@ -88,6 +110,7 @@ function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
   const attempt = outcome.attempts.at(-1);
   const verification = attempt?.verification;
   return { key: outcome.key, label: labelFor(outcome.key), verdict: outcome.verdict,
+    reviewerReason: outcome.review?.reason ?? null,
     reason: outcome.coveredBy ? `Covered by the test for ${labelFor(outcome.coveredBy)}.`
       : outcome.explanation ?? outcome.review?.reason ?? verification?.evidence ?? 'No additional evidence.',
     approvedTests: outcome.verdict === 'approved' && verification?.verdict === 'accepted' ? verification.addedTests ?? null : null,
@@ -119,9 +142,32 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
-export type Facts = Omit<Evidence, 'calls'> & { calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null } };
+export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents'> & {
+  shipping: (Shipment & { detail?: PRFacts })[]; incidents: Incident[];
+  calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
+  timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; wording?: Wording | null;
+};
+export type Incident = { time: number; text: string };
 
-export async function collectEvidence(stateDir: string, target: string, shift: Shift) {
+function pendingReviews(rows: Row[], shift: Shift, admitted: Set<string>, judged: Set<string>): ReviewWork[] {
+  const latest = new Map<string, Row>();
+  for (const row of inShift(successful(rows), shift).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+    if (!row.stepId.startsWith('attempt:')) continue;
+    const identity = row.stepId.slice(row.stepId.indexOf(':src/') + 1);
+    const key = identity.slice(0, identity.lastIndexOf(':'));
+    if (admitted.has(key) && !judged.has(key)) latest.set(key, row);
+  }
+  return [...latest].flatMap(([key, { result, epochId, stepId }]) => {
+    const { readyAt, attempt } = result as JournaledAttempt;
+    const identity = stepId.slice(stepId.indexOf(':src/') + 1);
+    const reviewed = rows.some((row) => row.epochId === epochId && row.status === 'succeeded' &&
+      row.stepId.startsWith(`review:${String(attempt.number)}:`) && row.stepId.endsWith(`:${identity}`) &&
+      Boolean((row.result as { decision?: unknown } | null)?.decision));
+    return readyAt === undefined || reviewed ? [] : [{ key, kind: attempt.verification === null ? 'claim' : 'test' }];
+  });
+}
+
+export async function collectEvidence(stateDir: string, target: string, shift: Shift, reviewerAccounts: string[] = []) {
   const task = (phase: string, date?: string) => journalRecords(stateDir, `${phase}:${target}`, date);
   const [night, child, scout, hunt, ship] = await Promise.all([task('night', shift.date), task('night-phase', shift.date), task('scout'), task('hunt'), task('ship')]);
   const childSteps = successful(child);
@@ -132,12 +178,12 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
     .flatMap(({ result }) => result as Survivor[]);
   const verdicts = new Map(inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/'))
-    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result }) => {
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result, updatedAt }) => {
       const outcome = result as Outcome;
-      return [outcome.key, outcome];
+      return [outcome.key, { outcome, time: Date.parse(updatedAt) }];
     }));
   const labelFor = survivorLabels(survivors);
-  const outcomes = [...verdicts.values()].map((outcome) => describeOutcome(outcome, labelFor));
+  const outcomes = [...verdicts.values()].map(({ outcome, time }) => ({ ...describeOutcome(outcome, labelFor), time }));
   const completedCalls = childSteps.filter(({ stepId }) => stepId.startsWith('call:'));
   const completedIds = new Set(completedCalls.map(({ stepId }) => stepId.slice('call:'.length)));
   const unfinished = childSteps.filter(({ stepId }) => stepId.startsWith('call-started:') && !completedIds.has(stepId.slice('call-started:'.length)));
@@ -146,7 +192,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const pauseGroups: { start: number; end: number | null; lengthMs: number | null; failures: Pause[] }[] = [];
   for (const pause of pauseHistory(child)) {
     const current = pauseGroups.at(-1);
-    if (!current || current.end !== null) pauseGroups.push({ start: pause.start, end: pause.end, lengthMs: null, failures: [pause] });
+    if (!current || current.end !== null) pauseGroups.push({ start: pause.start, end: pause.end, lengthMs: pause.end === null ? null : pause.end - pause.start, failures: [pause] });
     else if (pause.end === null) current.failures.push(pause);
     else { current.end = pause.end; current.lengthMs = pause.end - current.start; }
   }
@@ -162,28 +208,40 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   }
   const judged = new Set(outcomes.map(({ key }) => key));
   const leftUnfinished = [...admitted].filter((key) => !judged.has(key)).map((key) => ({ key,
+    label: labelFor(key), time: childSteps.findLast(({ stepId, result }) => stepId.includes(resultMarker) && result === recent.get(key))?.updatedAt ?? null,
     reason: recent.get(key)?.reason ?? 'interrupted before a verdict' }));
   const waits = [
-    ...networkPauses([...successful(night), ...childSteps], shift),
+    ...networkPauses([...successful(night), ...childSteps], shift).map((wait) => ({ ...wait, phase: 'network' as const })),
     ...successful(night).flatMap(({ stepId, result }) => {
       if (!stepId.endsWith(':backoff')) return [];
       const { start, until, reason } = result as { start: number; until: number; reason: string };
-      return [{ start, end: until, reason }];
+      return [{ start, end: until, reason, phase: 'retry' as const }];
     }),
   ].map((wait) => ({ ...wait, lengthMs: wait.end - wait.start }));
+  const incident = (updatedAt: string, text: string) => ({ time: Date.parse(updatedAt), text });
+  const recordedText = ({ updatedAt, result }: Row) => typeof result === 'string' ? [incident(updatedAt, result)] : [];
   const incidents = [
-    ...successful(night).flatMap(({ stepId, result }) => {
-      if (stepId.endsWith(':failure')) return [`${stepId}: ${(result as { reason: string }).reason}`];
-      if ((stepId.startsWith('restart:') || stepId.startsWith('connection:')) && typeof result === 'string') return [result];
-      return [];
+    ...successful(night).flatMap((row) => {
+      const { stepId, result, updatedAt } = row;
+      if (stepId.endsWith(':failure')) return [incident(updatedAt, `${stepId.split(':')[0] ?? 'Phase'} stopped: ${(result as { reason: string }).reason}`)];
+      return stepId.startsWith('restart:') || stepId.startsWith('connection:') ? recordedText(row) : [];
     }),
-    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:') || stepId.startsWith('connection:') || stepId === 'prior-coverage-warning').flatMap(({ result }) => typeof result === 'string' ? [result] : []),
-    ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait' || stepId.startsWith('repair-deferred:')).flatMap(({ result }) => typeof result === 'string' ? [result] : []),
-    ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status, error }) => status === 'failed' && !error?.startsWith('Model call deferred:')).map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
+    ...childSteps.filter(({ stepId }) => stepId.startsWith('plan-event:') || stepId.startsWith('connection:') || stepId === 'prior-coverage-warning').flatMap(recordedText),
+    ...inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'short-gate-wait' || stepId.startsWith('repair-deferred:')).flatMap(recordedText),
+    ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status, error }) => status === 'failed' && !error?.startsWith('Model call deferred:'))
+      .map(({ stepId, error, updatedAt }) => incident(updatedAt, `${stepId}: ${error ?? 'failed'}`)),
   ];
   const attention = accountTracker(childSteps, shipAccess(night, ship, shift)).issues;
+  const resolved = new Set(outcomes.filter(({ verdict }) => verdict !== 'unreviewed').map(({ key }) => key));
   const accountIssues = attention.map((issue) => ({ ...issue, reviews: issue.end === null
-    ? issue.reviews.filter(({ key }) => !judged.has(key)) : issue.reviews }));
+    ? issue.reviews.filter(({ key }) => !resolved.has(key)) : issue.reviews }));
+  // A provider pause can prevent the reviewer call from starting at all. Use the verifier's ready checkpoint.
+  const signedOutReviewer = accountIssues.find(({ end, state, account }) => end === null &&
+    (state === 'Signed out' || state === 'Sign-in expired') && reviewerAccounts.includes(account));
+  if (signedOutReviewer) {
+    const reported = new Set(accountIssues.filter(({ end }) => end === null).flatMap(({ reviews }) => reviews.map(({ key }) => key)));
+    signedOutReviewer.reviews.push(...pendingReviews(hunt, shift, admitted, resolved).filter(({ key }) => !reported.has(key)));
+  }
   const shipping = shipments(ship, shift);
   const closed = new Set(shipping.flatMap(({ survivors: keys }) => keys));
   const holes = survivors.filter((item) => closed.has(survivorKey(item))).map((item) => ({ key: survivorKey(item),
@@ -197,9 +255,15 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     .map(({ result }) => (result as Outcome).key));
   const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
+  const shippedMutants = new Set(shipping.flatMap(({ base, survivors: items }) => items.map((key) => JSON.stringify([base, key]))));
+  const testCounts = shipping.flatMap(({ detail }) => detail.addedTests === null ? [] : [detail.addedTests]);
+  const lineCounts = shipping.flatMap(({ detail }) => detail.addedLines === null ? [] : [detail.addedLines]);
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
-    pauses: pauseGroups, waits, leftUnfinished, accountIssues,
+    pauses: pauseGroups, waits, leftUnfinished, accountIssues, phaseSpans: phaseSpans(night),
     counts: { started: admitted.size, finished: admitted.size - leftUnfinished.length, unfinished: leftUnfinished.length,
+      neverReached: outstanding.filter((key) => !admitted.has(key)).length, killed: shippedMutants.size,
+      newTests: testCounts.length === shipping.length ? testCounts.reduce((sum, n) => sum + n, 0) : null,
+      addedLines: lineCounts.length === shipping.length ? lineCounts.reduce((sum, n) => sum + n, 0) : null,
       judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
       coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

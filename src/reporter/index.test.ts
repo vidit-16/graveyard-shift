@@ -1,24 +1,27 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScoutJournal } from '../journal.js';
-import { verifyLedger } from '../ledger.js';
+import { openProofLedger, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { parseNightSettings } from '../night/settings.js';
 import { nightLabel } from '../scout/log.js';
+import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { collectEvidence, type Facts } from './facts.js';
 import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
-import { renderReport, validatedWording, wordingInput } from './render.js';
+import { renderPage } from './page.js';
+import { clockFor, renderReport, validatedWording, wordingInput } from './render.js';
 
 let cwd: string;
 beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-report-')); });
 afterEach(() => { rmSync(cwd, { recursive: true, force: true }); });
 
 describe('morning report', () => {
-  it('finishes a short fake night, rejects invented numbers and seals both reports and the log', async () => {
+  it('finishes a short fake night, rejects invented numbers and seals all three reports and links to the sealed log on replay', async () => {
     const start = new Date(2026, 6, 11, 20).getTime();
     let now = start;
     mkdirSync(join(cwd, 'targets'));
@@ -42,8 +45,10 @@ describe('morning report', () => {
           const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', job.shift.date);
           try {
             await runReporter(cwd, settings, journal, job.shift, runner);
-            await runReporter(cwd, settings, journal, job.shift, runner);
           } finally { journal.close(); }
+          const resumed = await openScoutJournal(settings.stateDir, 'night-phase:demo', job.shift.date);
+          try { await runReporter(cwd, settings, resumed, job.shift, runner); }
+          finally { resumed.close(); }
         }
         return job.phase === 'hunt' ? { started: 0, remaining: 0 } : {};
       } };
@@ -58,6 +63,19 @@ describe('morning report', () => {
     const facts = JSON.parse(readFileSync(join(cwd, 'runs', `report-${name}.json`), 'utf8')) as Facts;
     expect(facts.models).toMatchObject([{ name: 'p/report', calls: 1, tokens: { input_tokens: 28, output_tokens: 9 } }]);
     expect(facts.measurement.after).toBeNull();
+    const path = join(cwd, 'runs', `report-${name}`);
+    const html = readFileSync(`${path}.html`, 'utf8');
+    const log = `night-${name}.log`;
+    expect(html).toBe(renderPage(facts));
+    expect(facts.nightLogName).toBe(log);
+    expect(html).toContain(`<a href="./${log}">${log}</a>`);
+    const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+    const ledger = openProofLedger(settings.stateDir);
+    try {
+      expect(ledger.list().at(-1)?.decision.metadata).toMatchObject({
+        reportHtml: hash(`${path}.html`), reportJson: hash(`${path}.json`), reportMarkdown: hash(`${path}.md`), nightLog: hash(join(cwd, 'runs', log)),
+      });
+    } finally { ledger.close?.(); }
     expect(verifyLedger(settings.stateDir).count).toBe(2);
   });
 
@@ -95,13 +113,13 @@ describe('morning report', () => {
       const path = join(cwd, 'runs', `report-${nightLabel(shift.date, settings.name)}`);
       const text = readFileSync(`${path}.md`, 'utf8');
       expect(text).toContain('1 survivor started, 0 finished, 1 left unfinished');
-      expect(text).toContain(`${key}: unfinished: timed out`);
+      expect(text).toContain(`example 1:2 (${key}): unfinished: timed out`);
       expect(text).toContain('night restarted at 03:03:45');
       const incidents = text.split('## What went wrong')[1]?.split('## Time and proof')[0];
-      expect(incidents?.trim().split('\n')).toEqual([
+      expect(incidents?.trim().split('\n').map((item) => item.replace(/^- \d{2}:\d{2} — /, '- '))).toEqual([
         `- 13:25 to 14:02 (36 min): reviewer, ${reason}; 3 tries`,
         '- 14:40 to 15:55 (1 hour 15 min): reviewer, Unavailable; Rate limited; 3 tries',
-        `- ${key}: unfinished: timed out`,
+        `- example 1:2 (${key}): unfinished: timed out`,
         '- night restarted at 03:03:45',
         '- Report wording call failed; used the plain template.',
       ]);
@@ -142,7 +160,7 @@ describe('morning report', () => {
         const shipped = renderReport({ ...facts, shipping: [{ file: 'src/else/index.ts', pr: { url: 'file:///fixture', number: null },
           gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] }, null);
         const needs = shipped.split('## Needs you')[1]?.split('## Holes closed')[0]?.trim();
-        expect(needs).toMatch(/^- Sign in to Claude: run claude auth login\. Signed out since 22:39; 1 tested survivor is waiting for review\.\n- file:/);
+        expect(needs).toMatch(/^- Sign in to Claude: run claude auth login\. Signed out since 22:39; 1 tested survivor is waiting for review\.\n- Review 1 pull request/);
         expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Possible bugs found'));
       } else {
         expect(text).toContain('## Needs you\n\nNone recorded.');
@@ -152,6 +170,34 @@ describe('morning report', () => {
         } else expect(facts.accountIssues).toEqual([]);
       }
     } finally { journal.close(); }
+  });
+
+  it('counts unreached survivors separately and finds verified work even if the reviewer never started', async () => {
+    const state = join(cwd, 'state');
+    const start = Date.now() - 1000;
+    const shift = { date: 'fixture', start, deadline: start + 60_000, roundSize: 12, max: null };
+    const child = await openScoutJournal(state, 'night-phase:demo', shift.date);
+    const scout = await openScoutJournal(state, 'scout:demo', 'base');
+    const hunt = await openScoutJournal(state, 'hunt:demo', 'base');
+    try {
+      const items: Survivor[] = ['add', 'set', 'parse', 'compareAsc'].map((name) => ({ file: `src/${name}/index.ts`, line: 1, column: 1,
+        endLine: 1, endColumn: 2, mutatorName: 'ArithmeticOperator', replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived' }));
+      const [tested, claimed] = items.map(survivorKey);
+      if (!tested || !claimed) throw new Error('Missing review fixtures');
+      await nightStep(scout, 'batch:one', () => items);
+      await nightStep(child, 'scout', () => ({ sha: 'base', batchIds: ['batch:one'] }));
+      for (const key of [tested, claimed]) await nightStep(child, `hunt:1:admitted:${key}`, () => true);
+      await nightStep(child, 'call:health', () => ({ role: 'health', profile: 'claude-plan', model: 'r', started: start, elapsed: 0,
+        status: 'provider', reason: "Claude Code isn't signed in.", tokens: null, blockedUntil: null }));
+      await nightStep(hunt, `attempt:1:${tested}:prompt`, () => ({ readyAt: start, attempt: { number: 1, verification: { verdict: 'accepted' } }, diff: 'patch' }));
+      await nightStep(hunt, `attempt:1:${claimed}:prompt`, () => ({ readyAt: start, attempt: { number: 1, verification: null }, diff: null }));
+      const evidence = await collectEvidence(state, 'demo', shift, ['claude-plan']);
+      expect(evidence.counts).toMatchObject({ started: 2, unfinished: 2, neverReached: 2 });
+      expect(evidence.accountIssues[0]?.reviews).toEqual(expect.arrayContaining([{ key: tested, kind: 'test' }, { key: claimed, kind: 'claim' }]));
+      const facts: Facts = { ...evidence, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
+      expect(renderPage(facts)).toContain('1 tested survivor is waiting for review; 1 checked claim is waiting for review');
+      expect(renderReport(facts)).toContain(`Signed out since ${clockFor(facts).format(start)}`);
+    } finally { child.close(); scout.close(); hunt.close(); }
   });
 
   it('includes shipper token refusals, not a retryable GitHub rate limit', async () => {
@@ -176,7 +222,7 @@ describe('morning report', () => {
     const raw = 'Attempt 1: mutant: Exact mutant at 55:34–55:36 was Survived.';
     const facts = {
       target: 'demo', counts: { started: 1, finished: 1, unfinished: 0, judged: 2, prs: 2 },
-      shipping: ['set', 'add'].map((name) => ({ file: `src/${name}/index.ts`, pr: { url: `file:///example/${name}` }, survivors: [name], dropped: [] })),
+      shipping: ['set', 'add'].map((name) => ({ file: `src/${name}/index.ts`, pr: { url: `file:///example/${name}`, number: null }, gate: 'not-run', survivors: [name], dropped: [] })),
       holes: ['set', 'add'].map((name) => ({ key: name, label: `${name} 55:34`, original: 'a + b', mutation: 'a - b' })),
       outcomes: [{ verdict: 'covered', label: 'set 55:34', rejections: [raw] }],
       shift: { start: 0 }, finished: 0, ledger: { count: 0 }, measurement: { files: [] },
@@ -197,7 +243,7 @@ describe('morning report', () => {
     const markdown = renderReport(facts, validated);
     expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }, null))
       .toContain('1 test approved in 1 proposal; 1 PR opened.');
-    expect(markdown).toContain(`${sentence} file:///example/set`);
+    expect(markdown).toContain(`${sentence} file:///example/set (SonarQube not run).`);
     expect(markdown).toContain('The tests now catch a change from a + b to a - b at add 55:34.');
     expect(markdown).toContain('The new test passed but did not catch the change.');
     expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');

@@ -2,6 +2,8 @@ import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
+import { minutes, timelineTotals } from './timeline.js';
+import type { Gate } from '../shipper/index.js';
 
 export type Wording = { opening: string | null; headline: string | null; holes: (string | null)[] };
 
@@ -13,7 +15,7 @@ export function wordingInput(facts: Facts) {
   }) };
 }
 
-const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) ?? [];
+const numbers = (text: string) => text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
 const links = (text: string) => text.match(/(?:https?:\/\/|file:\/\/)[^\s)<>"]+/g) ?? [];
 
 export function validatedWording(answer: string | null, facts: Facts): Wording | null {
@@ -29,16 +31,17 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
   const input = wordingInput(facts);
   const allowedNumbers = new Set(numbers(JSON.stringify(input)));
   const open = /\b(?:still|not caught|(?:don['’]t|doesn['’]t|can['’]t|cannot|never|not) (?:catch(?:es)?|detects?)|uncaught|remain\w*|missing)\b/i;
-  const valid = (text: unknown, sentences: number) => typeof text === 'string' && text.length > 0 && text.length <= 350 &&
+  const valid = (text: unknown, sentences: number, recordedNumbers = allowedNumbers) => typeof text === 'string' && text.length > 0 && text.length <= 350 &&
     oneLine(text) === text && (text.match(/[.!?](?: |$)/g) ?? []).length <= sentences && !open.test(text) &&
-    numbers(text).every((number) => allowedNumbers.has(number)) && !links(text).length &&
+    numbers(text).every((number) => recordedNumbers.has(number)) && !links(text).length &&
     !['score', 'improv', '%', 'www.', '[', ']', '<', '>', '`'].some((word) => text.toLowerCase().includes(word)) ? text : null;
   const provided: unknown[] = Array.isArray(value.holes) ? value.holes : [];
   const opening = valid(value.opening, 2);
   const headline = valid(value.headline, 1);
   const holes = input.prs.map((pr, index) => {
-    const text = valid(provided[index], 1);
-    if (!pr || !text) return null;
+    if (!pr) return null;
+    const text = valid(provided[index], 1, new Set(numbers(JSON.stringify(pr))));
+    if (!text) return null;
     const name = pr.function.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(text) && /\bnow\b/i.test(text) && /\b(?:catch(?:es)?|caught|detects?|spot(?:s)?|flags?)\b/i.test(text)
       ? text : null;
@@ -48,10 +51,12 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
 
 const list = (values: string[]) => values.length ? values.map((item) => `- ${oneLine(item)}`).join('\n') : 'None recorded.';
 const quote = (text: string) => text.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
-const percent = (value: Score | null) => value?.percent === null || value?.percent === undefined ? 'not measured'
+export const percent = (value: Score | null) => value?.percent === null || value?.percent === undefined ? 'not measured'
   : `${String(value.percent)}% (${String(value.detected)}/${String(value.total)})`;
 
-const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const clockFor = ({ timeZone }: Facts) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
+export const gateLabel = (gate: Gate) => gate.replaceAll('-', ' ');
+export const numberOrUnknown = (count: number | null | undefined) => count == null ? 'not recorded' : String(count);
 
 function duration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -62,7 +67,7 @@ function duration(ms: number): string {
   return remainder ? `${hours} ${String(remainder)} min` : hours;
 }
 
-function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number]): string {
+function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number], clock: Intl.DateTimeFormat): string {
   const first = failures[0];
   const different = failures.find(({ reason }) => reason !== first?.reason);
   const range = `${clock.format(start)} to ${end === null ? 'still open' : clock.format(end)}`;
@@ -72,19 +77,20 @@ function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number
   return `${range}${elapsed}: ${reasons}${next}; ${counted(failures.length, 'try', 'tries')}`;
 }
 
-function holes(facts: Facts, wording: Wording | null) {
-  return list(facts.shipping.map(({ pr, file, survivors, pending }, index) => {
-    const evidence = facts.holes.find((item) => survivors.includes(item.key));
-    const name = fileLabel(file);
-    const fallback = evidence ? `The tests now catch a change from ${oneLine(evidence.original)} to ${oneLine(evidence.mutation)} at ${evidence.label}.`
-      : `The tests exercise mutations in ${name}.`;
-    return `${pending ? `The PR for ${name} opened, but its final shipment record is incomplete.` : wording?.holes[index] ?? fallback} ${pr.url}`;
-  }));
+export function shipmentSentence(facts: Facts, index: number, wording: Wording | null): string {
+  const shipment = facts.shipping[index];
+  if (!shipment) return '';
+  const { file, survivors, pending, detail } = shipment;
+  const name = detail?.function ?? fileLabel(file);
+  const evidence = facts.holes.find((item) => survivors.includes(item.key));
+  if (pending) return `The PR for ${name} opened, but its final shipment record is incomplete.`;
+  return wording?.holes[index] ?? (evidence ? `The tests now catch a change from ${oneLine(evidence.original)} to ${oneLine(evidence.mutation)} at ${evidence.label}.`
+    : survivors.length ? `The shipped tests were checked against changes in ${name}.` : `No mutant details were recorded for ${name}.`);
 }
 
-function attention(facts: Facts) {
-  return list([
-    ...facts.accountIssues.filter(({ end }) => end === null).map(({ title, action, state, start, reviews, writer, service }) => {
+export function accountActions(facts: Facts) {
+  const clock = clockFor(facts);
+  return facts.accountIssues.filter(({ end }) => end === null).map(({ title, action, state, start, reviews, writer, service }) => {
       const held = (['test', 'claim'] as const).flatMap((kind) => {
         const count = reviews.filter((review) => review.kind === kind).length;
         return count ? [`${counted(count, kind === 'test' ? 'tested survivor' : 'checked claim')} ${count === 1 ? 'is' : 'are'} waiting for review`] : [];
@@ -92,12 +98,26 @@ function attention(facts: Facts) {
       if (writer) held.push('test writing was blocked');
       if (!held.length) held.push(service === 'Claude' ? 'model work was blocked' : 'shipping was blocked');
       return `${title}: ${action}. ${state} since ${clock.format(start)}; ${held.join('; ')}.`;
-    }),
-    ...facts.shipping.filter(({ gate, error, pending }) => pending || gate === 'failed' || gate === 'no-verdict' || error).map(({ pr, gate, error }) =>
-      `${pr.url}: check the analysis for the shipped commit (SonarQube ${gate})${error ? `; ${error}` : ''}.`),
+    });
+}
+
+export function otherActions(facts: Facts) {
+  return [
+    ...facts.shipping.filter(({ gate, error, pending }) => pending || gate === 'failed' || gate === 'no-verdict' || error).map(({ file, detail, gate, error, pending }) =>
+      `${detail?.function ?? fileLabel(file)}: ${pending ? 'check the incomplete shipment record' : 'check the shipped commit'} (SonarQube ${gateLabel(gate)})${error ? `; ${error}` : ''}.`),
     ...facts.failedShipments.map(({ file, error, dropped }) => `${file}: ${error ?? dropped.map(({ reason }) => reason).join('; ')}`),
     ...facts.outcomes.filter(({ verdict }) => verdict === 'unreviewed' || verdict === 'disputed').map(({ label, reason, verdict }) =>
       `${label}: inspect the proposal and Reviewer evidence (${verdict}): ${reason}`),
+  ];
+}
+
+function attention(facts: Facts) {
+  const count = facts.shipping.length;
+  return list([
+    ...accountActions(facts),
+    ...(count ? [`Review ${counted(count, 'pull request')}; added lines: ${numberOrUnknown(facts.counts.addedLines)}. ${facts.shipping.map(({ pr }) => pr.url).join(', ')}`] : []),
+    ...possibleBugs(facts).map(({ function: name, known, reason }) => `Check a possible bug in ${name}: ${reason}${known ? ` Already reported upstream: ${known.note} ${known.url}` : ''}`),
+    ...otherActions(facts),
   ]);
 }
 
@@ -117,11 +137,60 @@ function unclosed(facts: Facts) {
   ]);
 }
 
-export function renderReport(facts: Facts, wording: Wording | null): string {
+export function possibleBugs(facts: Facts) {
+  return facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug').map((outcome) => {
+    const name = fileLabel(outcome.key.slice(0, outcome.key.indexOf(':')));
+    return { ...outcome, function: name, known: facts.knownIssues?.find((issue) => issue.function === name) };
+  });
+}
+
+function shortReason(reason: string): string {
+  const text = oneLine(reason);
+  const limit = 160;
+  const sentenceEnd = /[.!?](?=\s)/.exec(text)?.index;
+  if (sentenceEnd !== undefined && sentenceEnd < limit) return `${text.slice(0, sentenceEnd)}…`;
+  if (text.length <= limit) return text;
+  const boundary = text.lastIndexOf(' ', limit);
+  const firstSpace = text.indexOf(' ');
+  return firstSpace < 0 ? text : `${text.slice(0, boundary > 0 ? boundary : firstSpace)}…`;
+}
+
+export function letGo(facts: Facts) {
+  return (['equivalent', 'unrealistic', 'rejected-by-reviewer', 'stubborn'] as const).map((verdict) => {
+    const items = facts.outcomes.filter((outcome) => outcome.verdict === verdict);
+    return { verdict, count: items.length, reasons: verdict === 'unrealistic' || verdict === 'rejected-by-reviewer'
+      ? items.map(({ label, reviewerReason }) => `${label}: ${reviewerReason ? shortReason(reviewerReason) : 'No reviewer reason recorded.'}`) : [] };
+  });
+}
+
+export function problems(facts: Facts) {
+  const clock = clockFor(facts);
+  const at = (time: number | undefined) => Number.isFinite(time) ? `${clock.format(time)} — ` : '';
+  return [
+    ...facts.accountIssues.map(({ service, state, start, end }) => ({ time: start,
+      text: `${service} ${state === 'Signed out' ? 'was signed out' : `reported ${state.toLowerCase()}`} ${end === null
+        ? `since ${clock.format(start)}.` : `from ${clock.format(start)} to ${clock.format(end)}.`}` })),
+    ...facts.pauses.map((pause) => ({ time: pause.start, text: pauseSummary(pause, clock) })),
+    ...facts.waits.map(({ start, end, lengthMs, reason }) => ({ time: start, text: `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}` })),
+    ...facts.leftUnfinished.map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
+      text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
+    ...facts.incidents.map((incident) => typeof incident === 'string' ? { time: 0, text: incident } : { ...incident, text: `${at(incident.time)}${incident.text}` }),
+    ...facts.outcomes.flatMap(({ label, time, rejections }) => rejections.map((reason) => ({ time,
+      text: `${at(time)}${label}: ${reason.replace(/Exact mutant at [^\r\n]+? was Survived\./g, 'The new test passed but did not catch the change.')}` }))),
+  ].sort((a, b) => (a.time || Infinity) - (b.time || Infinity)).map(({ text }) => text);
+}
+
+export function reportWording(facts: Facts) {
+  return facts.wording ? validatedWording(JSON.stringify(facts.wording), facts) : null;
+}
+
+export function renderReport(facts: Facts, wording = reportWording(facts)): string {
   const { counts, measurement, shift, ledger } = facts;
   const headline = counts.prs ? wording?.headline ?? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.';
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
-  const bugs = facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug');
+  const bugs = possibleBugs(facts);
+  const timeline = timelineTotals(facts.timeline ?? []);
+  const problemList = problems(facts);
   return [`# ${headline}`, wording?.opening ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
@@ -130,19 +199,18 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
-    '## Needs you', attention(facts), '## Holes closed', holes(facts, wording), '## Possible bugs found',
-    bugs.length ? bugs.map(({ label, reason }) => `### ${label}\n\n${quote(reason)}`).join('\n\n') : 'None reported.',
-    '## Couldn’t close', unclosed(facts), '## What went wrong',
-    list([...facts.accountIssues.flatMap(({ service, state, start, end }) => end === null ? []
-      : [`${service} ${state === 'Signed out' ? 'was signed out' : `reported ${state.toLowerCase()}`} from ${clock.format(start)} to ${clock.format(end)}.`]),
-    ...facts.pauses.map(pauseSummary),
-    ...facts.waits.map(({ start, end, lengthMs, reason }) =>
-      `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}`),
-    ...facts.leftUnfinished.map(({ key, reason }) => `${key}: unfinished: ${reason}`),
-    ...facts.incidents, ...facts.outcomes.flatMap(({ label, rejections }) => rejections.map((reason) =>
-      `${label}: ${reason.replace(/Exact mutant at [^\r\n]+? was Survived\./g, 'The new test passed but did not catch the change.')}`))]),
-    '## Time and proof', `${new Date(shift.start).toISOString()} to ${new Date(facts.finished).toISOString()} (${duration(facts.finished - shift.start)}).`,
+    `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
+    '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
+      const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
+      const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';
+      return `${shipmentSentence(facts, index, wording)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
+    })), '## Possible bugs found',
+    bugs.length ? bugs.map(({ label, reason, known }) => `### ${label}\n\n${quote(reason)}${known ? `\n\nAlready reported upstream: ${known.note} ${known.url}` : ''}`).join('\n\n') : 'None reported.',
+    '## Let go', list(letGo(facts).flatMap(({ verdict, count, reasons }) => [`${String(count)} ${verdict}`, ...reasons])),
+    '## Couldn’t close', unclosed(facts), '## What went wrong', problemList.length ? list(problemList) : 'Nothing went wrong.',
+    '## Time and proof', `${shift.date}: ${clockFor(facts).format(shift.start)} to ${clockFor(facts).format(facts.finished)} local time (${duration(facts.finished - shift.start)}).`,
+    list(timeline.map(({ name, ms }) => `${name}: ${minutes(ms)}`)),
     list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
-    `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ?? 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, and night log.`,
+    `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ?? 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, HTML, and night log${facts.nightLogName ? ` (${facts.nightLogName})` : ''}.`,
   ].filter(Boolean).join('\n\n') + '\n';
 }

@@ -68,23 +68,25 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         } else if (!await network.wait() && !await canFinish()) break;
         if (services.now() >= shift.deadline && !await canFinish()) break;
       }
-      const before = await save(key, () => services.progress(job));
+      const before = await save(key, async () => ({ progress: await services.progress(job), start: services.now() }));
+      // Older runs stored just the progress count at this checkpoint.
+      const progress = typeof before === 'number' ? before : before.progress;
       let result: PhaseResult;
       try { result = await services.execute(job); }
       catch (error) {
-        streak = await services.progress(job) > before ? 0 : streak + 1;
+        streak = await services.progress(job) > progress ? 0 : streak + 1;
         const delay = Math.min(300_000, 10_000 * 2 ** Math.min(5, attempt - 1));
         const until = services.now() + delay;
         await save(`${key}:failure`, () => {
           const reason = safeModelError(errorMessage(error));
           log(`${id} stopped: ${reason}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`);
-          return { streak, until, reason };
+          return { streak, until, reason, end: services.now() };
         });
         if (streak >= 5) break;
         await sleepUntil(until);
         continue;
       }
-      return save(id, () => result);
+      return save(id, () => ({ ...result, phaseFinished: services.now() }));
     }
     return save(id, () => null);
   };

@@ -1,0 +1,57 @@
+{
+  "target": "date-fns",
+  "timeZone": "UTC",
+  "shift": { "date": "2026-01-01", "start": 1767294000000, "deadline": 1767301200000, "roundSize": 12, "max": null },
+  "finished": 1767297600000,
+  "sha": null,
+  "batchIds": [],
+  "analysis": "Focused on date arithmetic and formatting.",
+  "shipping": [
+    { "file": "src/add/index.ts", "base": null, "head": "add", "sha": null, "pr": { "number": 1, "url": "https://example.test/pull/1" }, "pending": false, "gate": "passed", "survivors": ["add-a", "add-b"], "dropped": [], "detail": { "function": "add", "openedAt": 1767296760000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/compareAsc/index.ts", "base": null, "head": "compareAsc", "sha": null, "pr": { "number": 2, "url": "https://example.test/pull/2" }, "pending": false, "gate": "passed", "survivors": ["compareAsc-a", "compareAsc-b"], "dropped": [], "detail": { "function": "compareAsc", "openedAt": 1767296820000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/eachDayOfInterval/index.ts", "base": null, "head": "eachDayOfInterval", "sha": null, "pr": { "number": 3, "url": "https://example.test/pull/3" }, "pending": false, "gate": "passed", "survivors": ["eachDayOfInterval-a", "eachDayOfInterval-b"], "dropped": [], "detail": { "function": "eachDayOfInterval", "openedAt": 1767296880000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/endOfWeek/index.ts", "base": null, "head": "endOfWeek", "sha": null, "pr": { "number": 4, "url": "https://example.test/pull/4" }, "pending": false, "gate": "passed", "survivors": ["endOfWeek-a", "endOfWeek-b"], "dropped": [], "detail": { "function": "endOfWeek", "openedAt": 1767296940000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/format/index.ts", "base": null, "head": "format", "sha": null, "pr": { "number": 5, "url": "https://example.test/pull/5" }, "pending": false, "gate": "passed", "survivors": ["format-a", "format-b"], "dropped": [], "detail": { "function": "format", "openedAt": 1767297000000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/formatDistanceStrict/index.ts", "base": null, "head": "formatDistanceStrict", "sha": null, "pr": { "number": 6, "url": "https://example.test/pull/6" }, "pending": false, "gate": "passed", "survivors": ["formatDistanceStrict-a", "formatDistanceStrict-b"], "dropped": [], "detail": { "function": "formatDistanceStrict", "openedAt": 1767297060000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/intlFormatDistance/index.ts", "base": null, "head": "intlFormatDistance", "sha": null, "pr": { "number": 7, "url": "https://example.test/pull/7" }, "pending": false, "gate": "passed", "survivors": ["intlFormatDistance-a", "intlFormatDistance-b"], "dropped": [], "detail": { "function": "intlFormatDistance", "openedAt": 1767297120000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/isSameDay/index.ts", "base": null, "head": "isSameDay", "sha": null, "pr": { "number": 8, "url": "https://example.test/pull/8" }, "pending": false, "gate": "passed", "survivors": ["isSameDay-a", "isSameDay-b"], "dropped": [], "detail": { "function": "isSameDay", "openedAt": 1767297180000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/parse/index.ts", "base": null, "head": "parse", "sha": null, "pr": { "number": 9, "url": "https://example.test/pull/9" }, "pending": false, "gate": "passed", "survivors": ["parse-a", "parse-b"], "dropped": [], "detail": { "function": "parse", "openedAt": 1767297240000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/set/index.ts", "base": null, "head": "set", "sha": null, "pr": { "number": 10, "url": "https://example.test/pull/10" }, "pending": false, "gate": "passed", "survivors": ["set-a", "set-b"], "dropped": [], "detail": { "function": "set", "openedAt": 1767297300000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/startOfDay/index.ts", "base": null, "head": "startOfDay", "sha": null, "pr": { "number": 11, "url": "https://example.test/pull/11" }, "pending": false, "gate": "passed", "survivors": ["startOfDay-a", "startOfDay-b"], "dropped": [], "detail": { "function": "startOfDay", "openedAt": 1767297360000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/subDays/index.ts", "base": null, "head": "subDays", "sha": null, "pr": { "number": null, "url": "file:///fixture/subDays.md" }, "pending": false, "gate": "not-run", "survivors": ["subDays-a", "subDays-b"], "dropped": [], "detail": { "function": "subDays", "openedAt": 1767297420000, "addedTests": 1, "addedLines": 6, "mutants": 2 } }
+  ],
+  "holes": [
+    { "key": "add-a", "label": "add: date arithmetic", "original": "years + year", "mutation": "years - year" },
+    { "key": "compareAsc-a", "label": "compareAsc: equal dates", "original": "return 0", "mutation": "return -1" },
+    { "key": "eachDayOfInterval-a", "label": "eachDayOfInterval: interval end", "original": "day <= end", "mutation": "day < end" },
+    { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "original": "weekStartsOn ?? 0", "mutation": "0" },
+    { "key": "format-a", "label": "format: token processing", "original": "token.length > 1", "mutation": "token.length >= 1" },
+    { "key": "formatDistanceStrict-a", "label": "formatDistanceStrict: rounding", "original": "round(value)", "mutation": "floor(value)" },
+    { "key": "intlFormatDistance-a", "label": "intlFormatDistance: unit selection", "original": "months === 0", "mutation": "months !== 0" },
+    { "key": "isSameDay-a", "label": "isSameDay: normalized dates", "original": "left === right", "mutation": "left !== right" },
+    { "key": "parse-a", "label": "parse: invalid date", "original": "constructFrom(reference, NaN)", "mutation": "new Date(NaN)" },
+    { "key": "set-a", "label": "set: invalid date", "original": "return invalidDate", "mutation": "return changedDate" },
+    { "key": "startOfDay-a", "label": "startOfDay: hours", "original": "setHours(0)", "mutation": "setHours(1)" },
+    { "key": "subDays-a", "label": "subDays: sign", "original": "-days", "mutation": "days" }
+  ],
+  "wording": { "headline": null, "opening": null, "holes": ["A year could have been subtracted by add, but the new test now catches that change.", null, null, null, null, null, null, null, null, null, null, null] },
+  "outcomes": [
+    { "key": "src/addBusinessDays/index.ts:1:1:claim", "label": "addBusinessDays", "time": 1767296500000, "verdict": "possible-bug", "reason": "An invalid amount can lose the date subclass.", "reviewerReason": "The example matches the checked behavior.", "approvedTests": null, "rejections": [] },
+    { "key": "src/getDay/index.ts:2:1:claim", "label": "getDay", "time": 1767296580000, "verdict": "unrealistic", "reason": "The writer’s explanation.", "reviewerReason": "The mocked value cannot come from a real date. This claim does not need a test.", "approvedTests": null, "rejections": [] }
+  ],
+  "knownIssues": [{ "function": "addBusinessDays", "note": "A fix is already open upstream.", "url": "https://github.com/date-fns/date-fns/pull/4349" }],
+  "counts": { "started": 14, "finished": 14, "unfinished": 0, "judged": 26, "approvals": 12, "approvedTests": 12, "coveredByPriorPR": 0, "unknownApprovedTestCounts": 0, "prs": 12, "newTests": 12, "killed": 24, "neverReached": 0, "addedLines": 72 },
+  "measurement": {
+    "files": ["src/add/index.ts", "src/compareAsc/index.ts", "src/eachDayOfInterval/index.ts", "src/endOfWeek/index.ts", "src/format/index.ts", "src/formatDistanceStrict/index.ts", "src/intlFormatDistance/index.ts", "src/isSameDay/index.ts", "src/parse/index.ts", "src/set/index.ts", "src/startOfDay/index.ts", "src/subDays/index.ts"],
+    "before": { "detected": 72, "total": 120, "percent": 60 }, "after": { "detected": 96, "total": 120, "percent": 80 }, "error": null
+  },
+  "timeline": [
+    { "phase": "scan", "start": 1767294000000, "end": 1767294840000 },
+    { "phase": "write", "start": 1767294840000, "end": 1767296700000 },
+    { "phase": "ship", "start": 1767296700000, "end": 1767297600000 }
+  ],
+  "ledger": { "count": 49, "latestHash": "3f5c6a13ad1a92023438d341a2c47f305882a9fdbf608aa1984afd4edceead43" },
+  "nightLogName": "night-2026-01-01.log",
+  "phaseSpans": [], "calls": [], "models": [], "incidents": [], "failedShipments": [], "prior": null,
+  "outstanding": [], "pauses": [], "waits": [], "leftUnfinished": [], "accountIssues": []
+}

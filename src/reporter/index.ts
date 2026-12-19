@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { journalRecords, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordModelCall, recordReport, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
@@ -15,6 +15,8 @@ import { callTirion, ModelInterruption, retryPermission } from '../tirion.js';
 import { collectEvidence, summarizeCalls, type Facts } from './facts.js';
 import { measure } from './measure.js';
 import { renderReport, validatedWording, wordingInput } from './render.js';
+import { renderPage } from './page.js';
+import { buildTimeline } from './timeline.js';
 
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 const json = (data: Facts) => JSON.stringify(data, null, 2) + '\n';
@@ -30,7 +32,7 @@ async function wordingCall(journal: ScoutJournal, settings: NightSettings, shift
   const done = await journal.completedResult('report-wording');
   if (done !== undefined) return done as { answer: string | null; note: string | null; call: ModelCall | null };
   const model = settings.reportModel;
-  if (!model) return { answer: null, note: 'Report wording model not configured; used the plain template.', call: null };
+  if (!model) return { answer: null, note: null, call: null };
   const started = await journal.completedResult('report-wording-sent') as number | undefined;
   const base = { role: 'reporter', ...model, started: started ?? Date.now(), elapsed: 0, tokens: null, blockedUntil: null, reason: null } as const;
   const save = (answer: string | null, note: string | null, call: ModelCall) => nightStep(journal, 'report-wording', () => ({ answer, note, call }));
@@ -64,16 +66,17 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
       return { ...active, end };
     });
   }
-  const evidence = await nightStep(journal, 'report-evidence', () => collectEvidence(stateDir, name, shift));
+  const reviewerAccounts = [settings.plans.reviewer.primary, settings.plans.reviewer.fallback].flatMap((model) => model ? [model.profile.toLowerCase()] : []);
+  const evidence = await nightStep(journal, 'report-page-evidence', () => collectEvidence(stateDir, name, shift, reviewerAccounts));
   const measurement = await nightStep(journal, 'report-measurement', () => measure(cwd, settings, runner, shift.date, evidence.sha, evidence.batchIds, evidence.shipping));
   for (const { id, ...call } of evidence.calls) recordModelCall(stateDir, name, shift.date, id, call);
   const handoff = huntMailbox(stateDir, name, shift.date, 'morning-report', () => {}, undefined, 'night');
-  await nightStep(journal, 'report-handoff', () => handoff('shipper', 'reporter', 'report-evidence', 'morning-report'));
+  await nightStep(journal, 'report-handoff', () => handoff('shipper', 'reporter', 'report-page-evidence', 'morning-report'));
   const draft = await nightStep(journal, 'report-draft', () => ({ ...evidence, measurement, finished: Date.now(), ledger: verifyLedger(stateDir) }));
-  const before = { ...draft, accountIssues: (draft as Partial<Facts>).accountIssues ?? [] };
+  const before = { ...draft, ...evidence, measurement };
   const wording = await wordingCall(journal, settings, shift, runner, before);
   if (wording.call) recordModelCall(stateDir, name, shift.date, `call:reporter:${name}:${shift.date}`, wording.call);
-  const facts = await nightStep(journal, 'report-facts', () => {
+  const facts = await nightStep(journal, 'report-page-facts', () => {
     const calls = wording.call ? [...before.calls, wording.call] : before.calls;
     let accountIssues: AccountIssue[] = before.accountIssues;
     const signal = wording.call && modelAttention(wording.call);
@@ -86,31 +89,43 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
         createNightLog(cwd, shift.date, name).write('system', `needs you: ${signal.fix.action}`);
       }
     }
-    return { ...before, calls, accountIssues, models: summarizeCalls(calls), finished: Date.now(), ledger: verifyLedger(stateDir),
-      incidents: wording.note ? [...before.incidents, wording.note] : before.incidents };
+    const finished = Math.max(shift.start, Date.now());
+    const timeline = buildTimeline(shift.start, finished, [...before.phaseSpans,
+      ...before.pauses.map(({ start, end }) => ({ phase: 'pause' as const, start, end })),
+      ...before.waits.map(({ start, end, phase }) => ({ phase, start, end })),
+    ]);
+    return { ...before, calls, accountIssues, models: summarizeCalls(calls), finished, ledger: verifyLedger(stateDir), timeline,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      incidents: wording.note ? [...before.incidents, { time: finished, text: wording.note }] : before.incidents };
   });
   const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
   try {
     await nightStep(journal, 'report-log-frozen', () => true);
-    await writeReport(cwd, settings, journal, facts, validatedWording(wording.answer, before));
+    await writeReport(cwd, settings, journal, facts, validatedWording(wording.answer, facts));
   } finally { release(); }
 }
 
-async function writeReport(cwd: string, { stateDir, name }: NightSettings, journal: ScoutJournal, facts: Facts, wording: ReturnType<typeof validatedWording>) {
+async function writeReport(cwd: string, { stateDir, name, target }: NightSettings, journal: ScoutJournal, facts: Facts, wording: ReturnType<typeof validatedWording>) {
   const { shift } = facts;
   const reports = join(cwd, 'runs', `report-${nightLabel(shift.date, name)}`);
   const night = createNightLog(cwd, shift.date, name);
-  await nightStep(journal, 'report-sealed', async () => {
-    const retries = (await journalRecords(stateDir, `night:${name}`, shift.date)).flatMap(({ stepId, status, result }) => {
+  // Freeze the input before publishing: a crash between writing the receipt and journaling it must replay identical bytes.
+  const final: Facts = await nightStep(journal, 'report-publication', async () => {
+    const retries = (await journalRecords(stateDir, `night:${name}`, shift.date)).flatMap(({ stepId, status, result, updatedAt }) => {
       if (status !== 'succeeded') return [];
-      if (stepId.startsWith('restart:') && typeof result === 'string') return [result];
-      return stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [`${stepId}: ${(result as { reason: string }).reason}`] : [];
+      const time = Date.parse(updatedAt);
+      if (stepId.startsWith('restart:') && typeof result === 'string') return [{ time, text: result }];
+      return stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [{ time, text: `Reporter stopped: ${(result as { reason: string }).reason}` }] : [];
     });
-    const final = { ...facts, accountIssues: (facts as Partial<Facts>).accountIssues ?? [], incidents: [...new Set([...facts.incidents, ...retries])] };
+    const incidents = [...new Map([...facts.incidents, ...retries].map((item) => [`${String(item.time)}:${item.text}`, item])).values()];
+    return { ...facts, incidents, wording, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
+  });
+  await nightStep(journal, 'report-sealed', () => {
     const reportJson = publish(`${reports}.json`, json(final));
-    const reportMarkdown = publish(`${reports}.md`, renderReport(final, wording));
+    const reportMarkdown = publish(`${reports}.md`, renderReport(final));
+    const reportHtml = publish(`${reports}.html`, renderPage(final));
     const nightLog = digest(readFileSync(night.file));
-    const hashes = { reportJson, reportMarkdown, nightLog };
+    const hashes = { reportJson, reportMarkdown, reportHtml, nightLog };
     recordReport(stateDir, name, shift.date, hashes);
     return hashes;
   });

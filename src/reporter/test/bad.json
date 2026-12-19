@@ -1,0 +1,32 @@
+{
+  "target": "date-fns",
+  "timeZone": "UTC",
+  "shift": { "date": "2026-01-01", "start": 1767294000000, "deadline": 1767297600000, "roundSize": 12, "max": null },
+  "finished": 1767297600000,
+  "sha": null,
+  "batchIds": [],
+  "analysis": "Scanning found survivors in date arithmetic.",
+  "calls": [], "models": [], "outcomes": [], "shipping": [], "failedShipments": [], "holes": [], "knownIssues": [], "prior": null,
+  "outstanding": ["src/add/index.ts:1:1:a", "src/set/index.ts:1:1:b", "src/parse/index.ts:1:1:c"],
+  "pauses": [{ "start": 1767294720000, "end": 1767297300000, "lengthMs": 2580000, "failures": [
+    { "start": 1767294720000, "end": null, "step": 0, "until": 1767295020000, "role": "reviewer", "reason": "Claude Code isn't signed in." }
+  ] }],
+  "waits": [{ "start": 1767294300000, "end": 1767294310000, "lengthMs": 10000, "phase": "network", "reason": "Network unavailable; waiting." }],
+  "incidents": [],
+  "leftUnfinished": [{ "key": "src/add/index.ts:1:1:a", "label": "add", "reason": "The test passed verification, but did not reach the reviewer.", "time": "2026-01-01T19:12:00.000Z" }],
+  "accountIssues": [{ "account": "claude-plan", "service": "Claude", "start": 1767294720000, "end": null, "title": "Sign in to Claude", "state": "Signed out", "action": "run claude auth login", "writer": false, "reviews": [{ "key": "src/add/index.ts:1:1:a", "kind": "test" }] }],
+  "counts": { "started": 1, "finished": 0, "unfinished": 1, "judged": 0, "approvals": 0, "approvedTests": 0, "coveredByPriorPR": 0, "unknownApprovedTestCounts": 0, "prs": 0, "newTests": 0, "killed": 0, "neverReached": 2, "addedLines": 0 },
+  "measurement": { "files": ["src/add/index.ts", "src/set/index.ts", "src/parse/index.ts"], "before": { "detected": 7, "total": 10, "percent": 70 }, "after": null, "error": "No tests shipped; no post-shipment measurement." },
+  "timeline": [
+    { "phase": "scan", "start": 1767294000000, "end": 1767294300000 },
+    { "phase": "network", "start": 1767294300000, "end": 1767294310000 },
+    { "phase": "scan", "start": 1767294310000, "end": 1767294420000 },
+    { "phase": "write", "start": 1767294420000, "end": 1767294720000 },
+    { "phase": "pause", "start": 1767294720000, "end": 1767297300000 },
+    { "phase": "ship", "start": 1767297300000, "end": 1767297600000 }
+  ],
+  "ledger": { "count": 3, "latestHash": null },
+  "nightLogName": "night-2026-01-01.log",
+  "wording": null,
+  "phaseSpans": []
+}
