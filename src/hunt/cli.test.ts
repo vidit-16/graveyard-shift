@@ -27,7 +27,7 @@ describe('Hunt CLI', () => {
       expect(await main(['--limit', '2'], 'test-cwd')).toBe(0);
       expect(mocks.loadHuntSettings).toHaveBeenCalledWith('.env', 'test-cwd');
       expect(mocks.runHunt).toHaveBeenCalledWith('test-cwd', settings, 2, undefined, expect.any(Function));
-      expect(print).toHaveBeenCalledWith(expect.stringContaining('1 approved, 1 equivalent, 2 unrealistic, 0 possible-bug, 1 stubborn, 0 rejected-by-reviewer, 0 disputed, 0 unreviewed'));
+      expect(print).toHaveBeenCalledWith(expect.stringContaining('1 approved, 0 covered, 1 equivalent, 2 unrealistic, 0 possible-bug, 1 stubborn, 0 rejected-by-reviewer, 0 disputed, 0 unreviewed'));
     } finally {
       print.mockRestore();
     }

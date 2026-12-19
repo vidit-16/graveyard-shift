@@ -1,7 +1,11 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { githubAccess, type Fetch } from '../shipper/remote.js';
+import { loadShipSettings } from '../shipper/settings.js';
 import { createRunner } from './runner.js';
 
 type SpawnOptions = { cwd: string; env: NodeJS.ProcessEnv };
@@ -64,6 +68,8 @@ describe('runner', () => {
   it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
     vi.stubEnv('GH_TOKEN', 'not for Tirion');
+    vi.stubEnv('GS_GITHUB_TOKEN', 'not for any worker');
+    vi.stubEnv('GS_SONAR_TOKEN', 'also not for any worker');
     vi.stubEnv('USERPROFILE', 'profile root');
     try {
       const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'writer' });
@@ -74,9 +80,51 @@ describe('runner', () => {
       expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), 'writer', 'tirion']);
       expect(options?.env).toMatchObject({ USERPROFILE: 'profile root' });
       expect(options?.env).not.toHaveProperty('GH_TOKEN');
+      expect(options?.env).not.toHaveProperty('GS_GITHUB_TOKEN');
+      expect(options?.env).not.toHaveProperty('GS_SONAR_TOKEN');
+      const command = createRunner(stateDir).run(request);
+      child.emit('close', 0, null);
+      await command;
+      const workerEnv = spawn.mock.calls[1]?.[2].env;
+      expect(workerEnv).not.toHaveProperty('GS_GITHUB_TOKEN');
+      expect(workerEnv).not.toHaveProperty('GS_SONAR_TOKEN');
       expect(options?.env).not.toHaveProperty('npm_config_cache');
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('loads shipping tokens from a temporary .env without leaking them to workers', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'gs-ship-settings-'));
+    const vars = { GS_SHIP: 'github', GS_SHIP_REPO: 'alice/project', GS_SONAR_PROJECT: 'test',
+      GS_GITHUB_TOKEN: 'file-github-secret', GS_SONAR_TOKEN: 'file-sonar-secret' };
+    for (const key of [...Object.keys(vars), 'GS_TIRION_ENV']) vi.stubEnv(key, undefined);
+    try {
+      writeFileSync(join(tmp, '.env'), Object.entries(vars).map(([name, value]) => `${name}=${value}`).join('\n'));
+      const settings = loadShipSettings('.env', tmp);
+      if (settings.mode !== 'github') throw new Error('Expected settings from .env.');
+      expect(settings).toMatchObject({ token: vars.GS_GITHUB_TOKEN, sonarToken: vars.GS_SONAR_TOKEN });
+      const fetcher: Fetch = (url) => Promise.resolve(Response.json(url instanceof URL && url.pathname === '/user' ? { login: 'alice' }
+        : { full_name: 'alice/project', fork: true, parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } }));
+      const runner = createRunner(tmp);
+      const remote = (await githubAccess(settings, 'https://github.com/alice/project.git', fetcher))(tmp, runner);
+      const push = remote.push('test', 'a'.repeat(40));
+      child.emit('close', 0, null);
+      await push;
+      const plain = runner.run({ ...request, cwd: tmp });
+      child.emit('close', 0, null);
+      await plain;
+      const tirion = runner.capture({ ...request, cwd: tmp, command: 'tirion', tirionRole: 'reviewer' });
+      child.emit('close', 0, null);
+      await tirion;
+      const encoded = Buffer.from(`x-access-token:${vars.GS_GITHUB_TOKEN}`).toString('base64');
+      expect(spawn.mock.calls[0]?.[2].env.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${encoded}`);
+      expect(JSON.stringify(spawn.mock.calls.slice(1))).not.toContain(encoded);
+      expect(JSON.stringify(spawn.mock.calls)).not.toContain(vars.GS_GITHUB_TOKEN);
+      expect(JSON.stringify(spawn.mock.calls)).not.toContain(vars.GS_SONAR_TOKEN);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(tmp, { recursive: true, force: true });
     }
   });
 

@@ -61,7 +61,7 @@ function readClaim(answer: string | null): Claim | { problem: string } | undefin
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
   worktree: string, testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
   log: RoleLog, step: Step, read: ReadStep, handoff: Handoff, identity: string,
-  source?: { role: 'verifier' | 'reviewer'; stepId: string }): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
+  source?: { role: 'verifier' | 'reviewer'; stepId: string }, others?: readonly Survivor[]): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
   const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
     failureReason?: (result: T) => string | undefined): Promise<T> => {
     const start = Date.now();
@@ -126,7 +126,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
           writeFileSync(patchFile, patch);
           await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);
         }
-        const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'), baseline);
+        const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'), baseline, others);
         return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
       }
 

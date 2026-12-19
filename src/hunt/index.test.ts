@@ -18,6 +18,8 @@ const mutation: Survivor = {
   replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived',
 };
 const survivor = { ...mutation, key: survivorKey(mutation) };
+const sibling = { ...survivor, line: 12, endLine: 12, key: '' };
+sibling.key = survivorKey(sibling);
 const diff = 'diff --git a/pkgs/core/src/add/test.ts b/pkgs/core/src/add/test.ts\n@@ -1,0 +2 @@\n+new test\n';
 const bugExplanation = 'The docs say “returns the sum”.\n```ts\nadd(1, 2); // actual: -1; expected: 3\n```';
 
@@ -95,7 +97,10 @@ describe('Hunt', () => {
           writeFileSync(env.GS_STRYKER_REPORT, JSON.stringify({ files: { [survivor.file]: { mutants: missingMutant ? [] : [{
             location: { start: { line: survivor.line, column: survivor.column }, end: { line: survivor.endLine, column: survivor.endColumn } },
             mutatorName: survivor.mutatorName, replacement: survivor.replacement, status: survivedMutant ? 'Survived' : 'Killed',
-          }] } } }));
+          }, ...(args.some((arg) => arg.includes(':12-12')) ? [{
+            location: { start: { line: sibling.line, column: sibling.column }, end: { line: sibling.endLine, column: sibling.endColumn } },
+            mutatorName: sibling.mutatorName, replacement: sibling.replacement, status: 'Killed',
+          }] : [])] } } }));
         }
         const report = args.find((arg) => arg.startsWith('--outputFile='));
         if (report) {
@@ -143,6 +148,28 @@ describe('Hunt', () => {
     expect(prompts()).toHaveLength(1);
     expect(outcomeLines()).toHaveLength(1);
     expect(readdirSync(join(root, 'runs')).filter((file) => file.endsWith('-hunt.log'))).toHaveLength(2);
+  });
+
+  it.each([true, false])('covers an extra kill only after approval (%s)', async (approved) => {
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
+    if (!approved) reviewOverride = () => reviewReply('reject');
+    const outcomes = await runHunt(root, settings, 1, runner, (items) => {
+      if (approved) expect(items).toEqual([]);
+    });
+    expect(calls.find(({ args }) => args.includes('--mutate'))?.args.at(-1)).toBe(`${survivor.file}:10-10,${sibling.file}:12-12`);
+    if (approved) {
+      expect(outcomes).toMatchObject([{ verdict: 'approved' }, { verdict: 'covered', key: sibling.key, coveredBy: survivor.key, attempts: [] }]);
+      expect(prompts()).toHaveLength(1);
+      expect(reviews()).toHaveLength(1);
+      expect(await hunt()).toEqual(outcomes);
+      expect(verifyLedger(settings.stateDir).count).toBe(2);
+      writeFileSync(templatePath(), `${readFileSync(templatePath(), 'utf8')}\nNew prompt wording.\n`);
+      expect(await runHunt(root, settings, 2, runner)).toMatchObject([{ verdict: 'approved' }, { verdict: 'covered', key: sibling.key }]);
+      expect(prompts()).toHaveLength(2);
+    } else {
+      expect(outcomes).toMatchObject([{ verdict: 'rejected-by-reviewer' }]);
+      expect(verifyLedger(settings.stateDir).count).toBe(1);
+    }
   });
 
   it('logs only the shift milestones in order and keeps full details in JSON', async () => {

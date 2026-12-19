@@ -8,13 +8,14 @@ import { createPromotionLedger, createPromotionLedgerSqliteStore, verifyPromotio
 import type { ModelSettings } from './config.js';
 import { crew } from './crew.js';
 import { approvedPatch, type Attempt, type Outcome } from './hunt/results.js';
+import type { ShipResult } from './shipper/index.js';
 import { verifierChecks } from './verifier/index.js';
 
 const ledgerPath = (stateDir: string) => join(stateDir, 'proof-ledger.sqlite');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 const actions: Record<Outcome['verdict'], PromotionDecisionKind> = {
-  approved: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
+  approved: 'promote', covered: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
   'rejected-by-reviewer': 'reject', disputed: 'needs_human', unreviewed: 'oracle_insufficient',
 };
 
@@ -67,13 +68,15 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
   const prior = requireIntact(ledger);
   if (prior.entries.some(({ decision }) => decision.id === id)) return { count: prior.count, latestHash: prior.latestHash };
   const subject = { kind: 'graveyard-shift-survivor', id: outcome.key, ref: outcome.sha };
-  const checks = outcome.attempts.flatMap(checksFor);
+  const checks: OmegaVisualProofReceiptCheck[] = outcome.coveredBy
+    ? [{ id: 'covered', assertions: [`The approved test for ${outcome.coveredBy} killed this survivor.`], status: 'passed' }]
+    : outcome.attempts.flatMap(checksFor);
   const finalAttempt = outcome.attempts.at(-1);
   const patchSha256 = diff === null ? null : digest(outcome.verdict === 'approved' ? approvedPatch(outcome, diff) : diff);
   const reason = outcome.review?.reason ?? outcome.explanation ?? 'No reviewable test or claim.';
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-hunt', subject, checks,
     metadata: { target: outcome.target, verdict: outcome.verdict, writerModel: finalAttempt?.writerModel ?? writer.model, reviewerModel: outcome.review?.model ?? reviewer.model,
-      promptHash: outcome.promptHash, patchSha256, reviewerReason: outcome.review?.reason ?? null,
+      promptHash: outcome.promptHash, coveredBy: outcome.coveredBy ?? null, patchSha256, reviewerReason: outcome.review?.reason ?? null,
       patches: outcome.attempts.map(({ number, patchSha256 }) => ({ number, sha256: patchSha256 ?? null })) },
     metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
       number, writerModel, writer: writer.tokens, reviewerModel: review?.model ?? null,
@@ -81,16 +84,60 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
     })) },
   });
   const action = actions[outcome.verdict];
-  const groundTruthReceipts = action === 'promote' && finalAttempt && finalAttempt.verification?.verdict === 'accepted' &&
-    finalAttempt.review?.decision === 'approve' && diff !== null ? [createGroundTruthReceipt({ subject,
+  const groundTruthReceipts = action === 'promote' && (outcome.coveredBy || (finalAttempt?.verification?.verdict === 'accepted' &&
+    finalAttempt.review?.decision === 'approve' && diff !== null)) ? [createGroundTruthReceipt({ subject,
       verifier: { id: crew.verifier.id, kind: 'execution', trustTier: 'medium', independent: true },
-      checks: checksFor(finalAttempt).map(({ id, status, assertions }) => ({ id, status, assertions })),
+      checks: (finalAttempt ? checksFor(finalAttempt) : checks).map(({ id, status, assertions }) => ({ id, status, assertions })),
     })] : [];
   // Omega's metadata is explicitly open JSON. Embed the SDK receipt in the sealed payload,
   // rather than recording an unprotected filename or inventing a new promotion decision kind.
   const evidenceProofReceipt = JSON.parse(JSON.stringify(receipt)) as JsonObject;
   ledger.record(createPromotionDecision({ id, subject, decision: action, decidedBy: 'graveyard-shift', reason,
     groundTruthReceipts, metadata: { evidenceProofReceipt } }));
+  const { count, latestHash } = requireIntact(ledger);
+  return { count, latestHash };
+}
+
+/** Read shipped survivors from sealed receipts, including receipts predating batch numbers. */
+export function shippedSurvivors(stateDir: string, target: string, destination: string): Set<string> {
+  const survivors = new Set<string>();
+  if (!existsSync(ledgerPath(stateDir))) return survivors;
+  const ledger = openProofLedger(stateDir);
+  try {
+    for (const { decision } of requireIntact(ledger).entries) {
+      if (decision.subject.kind !== 'graveyard-shift-shipment') continue;
+      const receipt = decision.metadata?.evidenceProofReceipt as JsonObject | undefined;
+      const metadata = receipt?.metadata as JsonObject | undefined;
+      if (metadata?.target !== target || !Array.isArray(metadata.survivors)) continue;
+      const url = typeof metadata.url === 'string' ? metadata.url.toLowerCase() : '';
+      const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url)?.[1];
+      const recorded = metadata.destination ?? (repo ? `github:${repo}` : url.startsWith('file:') ? 'local' : null);
+      if (recorded !== destination) continue;
+      for (const key of metadata.survivors) if (typeof key === 'string') survivors.add(key);
+    }
+    return survivors;
+  } finally { ledger.close?.(); }
+}
+
+/** Shipper holds the same state-owner lock as Hunt. One receipt records the final state of the PR. */
+export function recordShipment(ledger: PromotionLedger, target: string, destination: string, result: ShipResult) {
+  const { pr, sha, head, file, survivors, gate, dropped } = result;
+  if (!pr || !sha) throw new Error('A shipped receipt requires a PR and commit.');
+  const id = digest(JSON.stringify(['shipment', target, head, pr.url]));
+  const prior = requireIntact(ledger);
+  if (prior.entries.some(({ decision }) => decision.id === id)) return { count: prior.count, latestHash: prior.latestHash };
+  const subject = { kind: 'graveyard-shift-shipment', id: `${target}:${head}`, ref: sha };
+  const verification = Object.entries(verifierChecks).map(([id, assertion]) => ({ id, assertions: [assertion], status: 'passed' as const }));
+  const gateCheck: OmegaVisualProofReceiptCheck = { id: 'quality-gate', assertions: ['SonarQube passed this pull request commit.'],
+    status: gate === 'passed' ? 'passed' : gate === 'failed' ? 'failed' : 'skipped', summary: gate };
+  const checks = [...verification, gateCheck];
+  const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-shipper', subject, checks,
+    metadata: { target, destination, file, head, sha, url: pr.url, survivors, gate, dropped, error: result.error ?? null } });
+  const decision = gate === 'passed' ? 'promote' : gate === 'not-run' ? 'oracle_insufficient' : 'needs_human';
+  const groundTruthReceipts = gate === 'passed' ? [createGroundTruthReceipt({ subject,
+    verifier: { id: crew.shipper.id, kind: 'execution', trustTier: 'medium', independent: true }, checks })] : [];
+  ledger.record(createPromotionDecision({ id, subject, decision, decidedBy: crew.shipper.id, reason: `SonarQube: ${gate}.`,
+    groundTruthReceipts, metadata: { evidenceProofReceipt: JSON.parse(JSON.stringify(receipt)) as JsonObject } }));
   const { count, latestHash } = requireIntact(ledger);
   return { count, latestHash };
 }

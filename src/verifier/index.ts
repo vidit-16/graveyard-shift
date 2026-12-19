@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Runner } from '../scout/runner.js';
 import { gitRunner, strykerConfig } from '../scout/setup.js';
-import type { MutationReport, Survivor } from '../scout/survivors.js';
+import { survivorKey, type MutationReport, type Survivor } from '../scout/survivors.js';
 import { testFileFor } from '../writer/index.js';
 import { diffProblem } from './diff.js';
 
@@ -17,11 +17,14 @@ export const verifierChecks = {
   suite: 'The full test suite passes.',
 } as const;
 export type Verification =
-  | { verdict: 'accepted'; failedCheck: null; evidence: string }
+  | { verdict: 'accepted'; failedCheck: null; evidence: string; killed?: string[] }
   | { verdict: 'rejected'; failedCheck: FailedCheck; evidence: string; stoppedAt?: 'regression' };
 
 export function mutantStatus(json: string, survivor: Survivor): string | undefined {
-  const { files } = JSON.parse(json) as MutationReport;
+  return statusFor(JSON.parse(json) as MutationReport, survivor);
+}
+
+function statusFor({ files }: MutationReport, survivor: Survivor): string | undefined {
   const file = Object.entries(files).find(([path]) => path.replaceAll('\\', '/') === survivor.file)?.[1];
   return file?.mutants.find(({ mutatorName, replacement, location: { start, end } }) =>
     mutatorName === survivor.mutatorName && replacement === survivor.replacement &&
@@ -31,7 +34,7 @@ export function mutantStatus(json: string, survivor: Survivor): string | undefin
 
 function shortEvidence(error: unknown): string {
   const text = (error instanceof Error ? error.message : String(error)).trim();
-  return text.length > 2000 ? `…${text.slice(-2000)}` : text;
+  return text.length > 2000 ? `${text.slice(0, 1999)}…` : text;
 }
 
 function testRunner(runner: Runner, cwd: string, testCommand: string) {
@@ -39,7 +42,7 @@ function testRunner(runner: Runner, cwd: string, testCommand: string) {
   return (options: string[]) => runner.run({ command: command || 'npx', args: [...args, ...options], cwd });
 }
 
-function testReport(cwd: string, testFile: string) {
+function testReport(cwd: string, testFile?: string) {
   // Keep the command argument relative: the encoded attempt path contains %,
   // which the Windows package-command shim deliberately refuses.
   const output = 'node_modules/.graveyard-vitest.json';
@@ -47,28 +50,51 @@ function testReport(cwd: string, testFile: string) {
   mkdirSync(dirname(report), { recursive: true });
   const clear = () => { rmSync(report, { force: true }); };
   clear();
-  return { args: ['--reporter=json', `--outputFile=${output}`, testFile], read: () => passingTests(report), clear };
+  return { args: ['--reporter=json', `--outputFile=${output}`, ...(testFile ? [testFile] : [])],
+    read: () => readTestReport(report), exists: () => existsSync(report), clear };
 }
 
-function passingTests(report: string): string[] {
+function readTestReport(report: string) {
   const json = JSON.parse(readFileSync(report, 'utf8')) as {
-    testResults: { assertionResults: { status: string; fullName: string }[] }[];
+    testResults: { name?: string; status?: string; message?: string;
+      assertionResults: { status: string; fullName: string; failureMessages?: string[] }[] }[];
   };
-  return json.testResults.flatMap(({ assertionResults }) => assertionResults.flatMap(({ status, fullName }) => {
-    if (typeof status !== 'string' || typeof fullName !== 'string') throw new Error('Invalid Vitest JSON assertion result.');
-    return status === 'passed' ? [fullName] : [];
-  }));
+  const passed: string[] = [];
+  const failures: string[] = [];
+  for (const suite of json.testResults) {
+    let failed = false;
+    for (const { status, fullName, failureMessages } of suite.assertionResults) {
+      if (typeof status !== 'string' || typeof fullName !== 'string') throw new Error('Invalid Vitest JSON assertion result.');
+      if (status === 'passed') passed.push(fullName);
+      if (status === 'failed') {
+        failed = true;
+        failures.push(`${fullName}: ${failureMessages?.join('\n') || 'No error details reported.'}`);
+      }
+    }
+    if (!failed && suite.status === 'failed' && suite.message) failures.push(`${suite.name ?? 'Test file'}: ${suite.message}`);
+  }
+  return { passed, failure: failures.join('\n') };
+}
+
+async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string) {
+  const report = testReport(cwd, testFile);
+  try {
+    try { await test(report.args); } catch (error) {
+      // A tool crash, missing runner, timeout or disk error is not a test verdict.
+      if (!report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(shortEvidence(error))) throw error;
+      const result = report.read();
+      if (!result.failure) throw error;
+      return result;
+    }
+    return report.read();
+  } finally { report.clear(); }
 }
 
 export async function capturePassingTests(runner: Runner, packageDir: string, testCommand: string,
   survivor: Survivor): Promise<string[]> {
-  const report = testReport(packageDir, testFileFor(survivor.file));
-  try {
-    await testRunner(runner, packageDir, testCommand)(report.args);
-    return report.read();
-  } finally {
-    report.clear();
-  }
+  const { passed, failure } = await checkTests(testRunner(runner, packageDir, testCommand), packageDir, testFileFor(survivor.file));
+  if (failure) throw new Error(failure);
+  return passed;
 }
 
 const reject = (failedCheck: FailedCheck, error: unknown): Extract<Verification, { verdict: 'rejected' }> =>
@@ -84,7 +110,7 @@ export async function changedTestProblem(git: ReturnType<typeof gitRunner>, cwd:
 }
 
 export async function verify(runner: Runner, packageDir: string, testCommand: string, survivor: Survivor,
-  reportFile: string, baseline: readonly string[]): Promise<Verification> {
+  reportFile: string, baseline: readonly string[], others: readonly Survivor[] = [], requireAll = false): Promise<Verification> {
   const git = gitRunner(runner);
   const cwd = packageDir;
   const testFile = testFileFor(survivor.file);
@@ -95,14 +121,8 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const problem = diffProblem(patch);
   if (problem) return reject('diff', problem);
 
-  const report = testReport(cwd, testFile);
-  let passed: string[];
-  try {
-    try { await test(report.args); } catch (error) { return reject('test', error); }
-    passed = report.read();
-  } finally {
-    report.clear();
-  }
+  const { passed, failure } = await checkTests(test, cwd, testFile);
+  if (failure) return reject('test', failure);
   const before = new Set(baseline);
   // If the suite contains duplicate names, still require every previous occurrence to pass.
   const counts = new Map<string, number>();
@@ -112,27 +132,41 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
     if (count === 0) return { ...reject('diff', 'A previously passing test did not run and pass.'), stoppedAt: 'regression' };
     counts.set(name, count - 1);
   }
+  const duplicate = requireAll && [...counts].find(([name, count]) => count > (before.has(name) ? 0 : 1));
+  if (duplicate) return reject('diff', `Duplicate test title in the same suite: ${duplicate[0]}.`);
   if (![...counts.keys()].some((name) => !before.has(name))) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
 
   rmSync(reportFile, { force: true });
   rmSync(join(cwd, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
+  const siblings = others.filter(({ file }) => file === survivor.file);
+  const ranges = [...new Set([survivor, ...siblings].map(({ file, line, endLine }) => `${file}:${String(line)}-${String(endLine)}`))];
   const line = String(survivor.line);
   const range = `${survivor.file}:${line}:${String(survivor.column)}-${String(survivor.endLine)}:${String(survivor.endColumn)}`;
   try {
     await runner.run({ command: 'npx', args: ['--no-install', 'stryker', 'run', strykerConfig,
-      '--mutate', `${survivor.file}:${line}-${String(survivor.endLine)}`], cwd, env: { GS_STRYKER_REPORT: reportFile } });
+      '--mutate', ranges.join(',')], cwd, env: { GS_STRYKER_REPORT: reportFile } });
   } finally {
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', survivor.file], cwd);
   }
-  const status = mutantStatus(readFileSync(reportFile, 'utf8'), survivor);
-  if (status === undefined) throw new Error(`Exact mutant at ${range} was not found.`);
+  const mutationReport = JSON.parse(readFileSync(reportFile, 'utf8')) as MutationReport;
+  const statuses = [survivor, ...siblings].map((item) => statusFor(mutationReport, item));
+  const unavailable = statuses.find((status) => status === 'Timeout' || status === 'RuntimeError');
+  if (requireAll && unavailable) throw new Error(`Stryker could not finish a claimed mutation: ${unavailable}.`);
+  const [status] = statuses;
+  if (status === undefined) {
+    if (requireAll) return reject('mutant', `Exact mutant at ${range} was not found.`);
+    throw new Error(`Exact mutant at ${range} was not found.`);
+  }
   if (status !== 'Killed') return reject('mutant', `Exact mutant at ${range} was ${status}.`);
 
+  const killed = siblings.filter((item) => statusFor(mutationReport, item) === 'Killed').map(survivorKey);
+  if (requireAll && killed.length !== others.length) return reject('mutant', 'Not all claimed survivors were Killed.');
+
   for (let run = 1; run <= 20; run++) {
-    try { await test([testFile]); } catch (error) {
-      return reject('repeat', `Run ${String(run)}/20 failed:\n${shortEvidence(error)}`);
-    }
+    const repeat = await checkTests(test, cwd, testFile);
+    if (repeat.failure) return reject('repeat', `Run ${String(run)}/20 failed:\n${repeat.failure}`);
   }
-  try { await test([]); } catch (error) { return reject('suite', error); }
-  return { verdict: 'accepted', failedCheck: null, evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
+  const suite = await checkTests(test, cwd);
+  if (suite.failure) return reject('suite', suite.failure);
+  return { verdict: 'accepted', failedCheck: null, ...(killed.length ? { killed } : {}), evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
 }

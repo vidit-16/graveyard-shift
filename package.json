@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.build.json",
     "scout": "npm run build --silent && node dist/scout/cli.js",
     "hunt": "npm run build --silent && node dist/hunt/cli.js",
+    "ship": "npm run build --silent && node dist/shipper/cli.js",
     "verify-ledger": "npm run build --silent && node dist/verify-ledger.js",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
