@@ -12,6 +12,12 @@ export function activity(stepId: string, handler: OmegaDurableTaskStepHandler): 
   return { stepId, stepKind: 'activity', handler };
 }
 
+export async function journalRecords(stateDir: string, taskId: string, epochId?: string) {
+  const journal = await SqliteOmegaDurableTaskJournalStore.open(join(stateDir, 'journal.sqlite'));
+  try { return await journal.list({ taskId, ...(epochId === undefined ? {} : { epochId }) }); }
+  finally { journal.close(); }
+}
+
 export interface ScoutJournal {
   run(steps: readonly OmegaDurableTaskStepDefinition[]): ReturnType<typeof runOmegaDurableTaskEpoch>;
   completedResult(stepId: string): Promise<unknown>;

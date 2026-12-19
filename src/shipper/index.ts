@@ -26,7 +26,7 @@ export type Gate = 'not-run' | 'passed' | 'failed' | 'no-verdict';
 export type ShipResult = { file: string; head: string; sha: string | null; pr: PullRequest | null; gate: Gate;
   survivors: string[]; dropped: { key: string; reason: string }[]; error?: string };
 export type ShipOptions = { runner?: CaptureRunner; fetcher?: Fetch; afterStep?: (id: string) => void;
-  clock?: GateClock; agentSettings?: () => HuntSettings };
+  clock?: GateClock; agentSettings?: () => HuntSettings; night?: string };
 
 export class ShipTempFailure extends Error {
   readonly exitCode = 75;
@@ -68,11 +68,11 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
     const pointer = join(stateDir, `ship-${name}.pending`);
     const pending = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : undefined;
     if (pending !== undefined && !nightPattern.test(pending)) throw new Error('Invalid pending shipping night.');
-    let log = createNightLog(projectDir, pending);
+    let log = createNightLog(projectDir, pending ?? options.night, options.night ? name : undefined);
     let batch = await nextBatch(stateDir, name, log.date, destination);
     if (pending && !batch.plan) {
       // A process may have stopped after recording finished but before clearing the pointer.
-      const today = createNightLog(projectDir);
+      const today = createNightLog(projectDir, options.night, options.night ? name : undefined);
       if (today.date !== pending) {
         batch.journal.close();
         rmSync(pointer, { force: true });

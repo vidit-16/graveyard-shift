@@ -10,17 +10,23 @@ const twoDigits = (value: number) => String(value).padStart(2, '0');
 
 export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-export function createNightLog(projectDir: string, priorNight?: string) {
-  const dir = join(projectDir, 'runs');
-  mkdirSync(dir, { recursive: true });
-  const now = new Date(Date.now());
-  const offset = -now.getTimezoneOffset();
-  const utc = `UTC${offset < 0 ? '-' : '+'}${twoDigits(Math.floor(Math.abs(offset) / 60))}:${twoDigits(Math.abs(offset) % 60)}`;
+export function nightDate(now: number): string {
   // One night's shift can span midnight. Roll over at local noon, not UTC midnight.
   const night = new Date(now);
   if (night.getHours() < 12) night.setDate(night.getDate() - 1);
-  const date = priorNight ?? `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
-  const file = join(dir, `night-${date}.log`);
+  return `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
+}
+
+export const nightLabel = (date: string, target?: string) => !target || target === 'date-fns' ? date : `${date}-${target}`;
+
+export function createNightLog(projectDir: string, priorNight?: string, target?: string) {
+  const dir = join(projectDir, 'runs');
+  mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  const offset = -new Date(now).getTimezoneOffset();
+  const utc = `UTC${offset < 0 ? '-' : '+'}${twoDigits(Math.floor(Math.abs(offset) / 60))}:${twoDigits(Math.abs(offset) % 60)}`;
+  const date = priorNight ?? nightDate(now);
+  const file = join(dir, `night-${nightLabel(date, target)}.log`);
   let resumed = false;
   try {
     writeFileSync(file, `Graveyard Shift — night of ${date} (${utc})\n`, { flag: 'wx' });
@@ -28,7 +34,7 @@ export function createNightLog(projectDir: string, priorNight?: string) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
     resumed = true;
   }
-  return { date, resumed, write(role: Role, message: string, duration?: number) {
+  return { date, file, resumed, write(role: Role, message: string, duration?: number) {
     const time = new Date(Date.now());
     const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
     const seconds = Math.round((duration ?? 0) / 1000);

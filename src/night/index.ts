@@ -1,0 +1,127 @@
+import type { JsonValue } from '@future-agi/omega-core';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { activity, journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
+import { acquireLock } from '../scout/lock.js';
+import { nightDate } from '../scout/log.js';
+
+export const quarterHour = 15 * 60_000;
+export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null };
+export type Phase = 'scout' | 'analyst' | 'hunt' | 'ship' | 'reporter';
+export type Job = { phase: Phase; id: string; shift: Shift; limit: number };
+export type PhaseResult = { started?: number; remaining?: number };
+export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null };
+export type NightServices = {
+  now(): number; sleep(ms: number): Promise<void>;
+  preflight(): Promise<void>;
+  connected(): Promise<boolean>;
+  progress(job: Job): Promise<number>;
+  execute: (job: Job) => Promise<PhaseResult>;
+  log(date: string, message: string): void;
+  heartbeat(date: string): Promise<() => Promise<void>>;
+  afterStep?: (id: string) => void;
+};
+
+export async function nightStep<T extends JsonValue>(journal: ScoutJournal, id: string, action: () => T | Promise<T>, after?: NightServices['afterStep']): Promise<T> {
+  const [step] = (await journal.run([activity(id, async () => ({ result: await action() }))])).steps;
+  if (step?.status !== 'succeeded') throw new Error(`${id}: ${step?.error ?? step?.status ?? 'missing result'}`);
+  if (!step.replayed) after?.(id);
+  return step.result as T;
+}
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift) {
+  const save = <T extends JsonValue>(id: string, action: () => T | Promise<T>) => nightStep(journal, id, action, services.afterStep);
+  const log = (message: string) => { services.log(shift.date, message); };
+  async function waitForNetwork(job: Job, attempt: number) {
+    const id = `${job.id}:network:${String(attempt)}`;
+    const restored = await journal.completedResult(`${id}:back`);
+    if (restored || await services.connected() && !await journal.completedResult(id)) return;
+    await save(id, () => { log('network unavailable; waiting'); return true; });
+    while (!await services.connected()) await services.sleep(10_000);
+    await save(`${id}:back`, () => { log('network restored'); return true; });
+  }
+  return async (phase: Phase, id: string = phase, limit = 0): Promise<PhaseResult | null> => {
+    const completed = await journal.completedResult(id);
+    if (completed !== undefined) return completed;
+    const job = { phase, id, shift, limit };
+    let streak = 0;
+    for (let attempt = 1; ; attempt++) {
+      const key = `${id}:attempt:${String(attempt)}`;
+      const prior = await journal.completedResult(`${key}:failure`) as { streak: number; until: number } | undefined;
+      if (prior) { streak = prior.streak; if (streak >= 5) break; await services.sleep(Math.max(0, prior.until - services.now())); continue; }
+      // Report collection is local; its optional wording call must not block it offline.
+      if (phase !== 'reporter') await waitForNetwork(job, attempt);
+      const before = await save(key, () => services.progress(job));
+      let result: PhaseResult;
+      try { result = await services.execute(job); }
+      catch (error) {
+        streak = await services.progress(job) > before ? 0 : streak + 1;
+        const delay = Math.min(300_000, 10_000 * 2 ** Math.min(5, attempt - 1));
+        const until = services.now() + delay;
+        await save(`${key}:failure`, () => {
+          log(`${id} stopped: ${errorMessage(error)}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`);
+          return { streak, until, reason: errorMessage(error) };
+        });
+        if (streak >= 5) break;
+        await services.sleep(Math.max(0, until - services.now()));
+        continue;
+      }
+      return save(id, () => result);
+    }
+    return save(id, () => null);
+  };
+}
+
+async function rounds(journal: ScoutJournal, services: NightServices, shift: Shift) {
+  const phase = phaseRunner(journal, services, shift);
+  let started = 0;
+  for (let round = 1; ; round++) {
+    const id = String(round);
+    const limit = Math.min(shift.roundSize, shift.max === null ? shift.roundSize : shift.max - started);
+    const planned = await nightStep(journal, `round:${id}`, () => ({ hunt: limit > 0 && services.now() < shift.deadline }), services.afterStep);
+    const hunted = planned.hunt ? await phase('hunt', `hunt:${id}`, limit) : null;
+    await phase('ship', `ship:${id}`);
+    if (!planned.hunt || !hunted) return;
+    started += hunted.started ?? 0;
+    if ((hunted.remaining ?? 0) === 0) {
+      await nightStep(journal, 'exhausted', () => { services.log(shift.date, 'no survivors left to hunt'); return true; }, services.afterStep);
+      return;
+    }
+    if (shift.max === started || !hunted.started) return;
+  }
+}
+
+async function activeDate(options: NightOptions, today: string) {
+  const records = await journalRecords(options.stateDir, `night:${options.target}`);
+  const finished = new Set(records.filter((row) => row.stepId === 'finished' && row.status === 'succeeded').map((row) => row.epochId));
+  return records.find((row) => row.stepId === 'start' && !finished.has(row.epochId))?.epochId ?? today;
+}
+
+export async function runNight(options: NightOptions, services: NightServices): Promise<'finished' | 'already finished'> {
+  mkdirSync(options.stateDir, { recursive: true });
+  const release = acquireLock(join(options.stateDir, `night-${options.target}-owner.sqlite`));
+  try {
+    const date = await activeDate(options, nightDate(services.now()));
+    const journal = await openScoutJournal(options.stateDir, `night:${options.target}`, date);
+    try {
+      if (await journal.completedResult('finished')) return 'already finished';
+      if (!await journal.completedResult('start')) await services.preflight();
+      const shift = await nightStep(journal, 'start', () => {
+        const start = services.now();
+        return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max };
+      }, services.afterStep);
+      const phase = phaseRunner(journal, services, shift);
+      const stop = await services.heartbeat(date);
+      try {
+        await phase('scout');
+        await phase('analyst');
+        await rounds(journal, services, shift);
+      } finally { await stop(); }
+      await phase('reporter');
+      await nightStep(journal, 'finished', () => true, services.afterStep);
+      return 'finished';
+    } finally { journal.close(); }
+  } finally { release(); }
+}

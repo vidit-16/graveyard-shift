@@ -83,15 +83,16 @@ export class HuntTempFailure extends Error {
 }
 
 export type Unfinished = { key: string; error?: string };
+export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string };
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
-  runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void): Promise<Outcome[]> {
+  runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
   if (settings.writer.model.trim().toLowerCase() === settings.reviewer.model.trim().toLowerCase()) {
     throw new Error('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
   }
   const { stateDir, target: name } = settings;
   const log = createLog(projectDir, 'hunt');
-  const night = createNightLog(projectDir);
+  const night = createNightLog(projectDir, options.night, options.night ? name : undefined);
   const withReason = (message: string, reason?: string) => reason ? `${message}: ${reason}` : message;
   const start = Date.now();
   log('hunt', 'started', 0);
@@ -189,7 +190,10 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (approved) await cover(approved);
         }
         for (const { item, key, identity } of candidates) {
-          if (!completedSteps.has(identity) && remaining-- <= 0) continue;
+          if (!completedSteps.has(identity)) {
+            const admitted = options.admit ? await options.admit(key) : remaining-- > 0;
+            if (!admitted) continue;
+          }
           const started = Date.now();
           const folder = posix.basename(posix.dirname(item.file));
           const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
