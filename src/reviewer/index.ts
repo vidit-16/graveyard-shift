@@ -6,7 +6,7 @@ import type { HuntSettings } from '../config.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { callTirion, type TirionReply } from '../tirion.js';
+import { callTirion, retryPermission, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
@@ -82,7 +82,7 @@ export async function copyTrackedFiles(git: Git, worktree: string, copy: string)
 }
 
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
-  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string): Promise<ReviewCall & { decision: Decision | null }> {
+  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
   try {
@@ -92,11 +92,13 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
     const before = snapshot(copy);
     const call = (model: HuntSettings['reviewer']) => callTirion(runner, settings.tirionBin, 'reviewer', model,
       bug ? settings.bugEffort : settings.effort, cwd, outputDir, prompt);
-    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, async () => {
+    const reset = async () => {
       rmSync(copy, { recursive: true, force: true });
       await copyTrackedFiles(git, worktree, copy);
       mkdirSync(cwd, { recursive: true });
-    }) : call(settings.reviewer));
+    };
+    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset,
+      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }) }) : retryPermission(() => call(settings.reviewer), reset));
     const { reply, status, limit, diagnostic } = result;
     const actual = result.model === undefined ? {} : { model: result.model };
     if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };

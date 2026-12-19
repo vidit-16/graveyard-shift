@@ -262,12 +262,19 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
                   artifactDir: join(stateDir, 'repairs', name, epoch, shortHash(file)) };
                 const repair = await check('repair-written', async () => {
                   await handoff('shipper', 'writer', at('gate-issues'), at('repair-written'));
-                  return revise(ctx, feedback.issues);
+                  return revise(ctx, feedback.issues).catch((error: unknown) => {
+                    if (error instanceof ModelInterruption && ['permission', 'request'].includes(error.kind)) return { patch: null, error: error.message };
+                    throw error;
+                  });
                 });
                 if (!repair) return false;
                 if (repair.patch) {
                   const patch = repair.patch;
-                  const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle }, repair.model));
+                  const revised = await check('repair-verified', () => reviewRepair(ctx, patch, sha, { author, date, message: repairTitle },
+                    'model' in repair ? repair.model : undefined).catch((error: unknown) => {
+                    if (error instanceof ModelInterruption && ['permission', 'request'].includes(error.kind)) return { sha: null, error: error.message };
+                    throw error;
+                  }));
                   if (!revised) return false;
                   if (revised.sha) {
                     const revision = revised.sha;

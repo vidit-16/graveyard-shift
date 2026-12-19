@@ -1,4 +1,4 @@
-Independently review the proposed test or claim for {{project}}. Do not edit files.
+Independently review the proposed test or claim for {{project}}. You can only read and search files. Decide from what you read and the evidence below; do not edit files or run commands.
 In {{file}}, {{line range}} currently reads:
     {{original line}}
 The mutation changes it to:

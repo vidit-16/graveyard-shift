@@ -53,10 +53,12 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
       };
       if (prior) { streak = prior.streak; if (streak >= 5) break; await sleepUntil(prior.until); continue; }
       if (phase !== 'reporter') {
+        const canFinish = async () => network.online() && (phase === 'ship' && attempt === 1 ||
+          phase === 'hunt' && await journal.completedResult(key) !== undefined);
         if (services.now() >= shift.deadline) {
-          if (phase !== 'ship' || attempt > 1 || !network.online()) break;
-        } else if (!await network.wait() && (phase !== 'ship' || !network.online())) break;
-        if (phase !== 'ship' && services.now() >= shift.deadline) break;
+          if (!await canFinish()) break;
+        } else if (!await network.wait() && !await canFinish()) break;
+        if (services.now() >= shift.deadline && !await canFinish()) break;
       }
       const before = await save(key, () => services.progress(job));
       let result: PhaseResult;

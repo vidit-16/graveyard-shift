@@ -7,9 +7,10 @@ import type { HuntSettings } from '../config.js';
 import { shortHash } from '../scout/batches.js';
 import { openProofLedger, verifyLedger } from '../ledger.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
-import { survivorKey, type Survivor } from '../scout/survivors.js';
+import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
+import { planCalls } from '../night/limits.js';
 import { runHunt, type Unfinished } from './index.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Outcome } from './results.js';
 
@@ -173,6 +174,69 @@ describe('Hunt', () => {
     }
   }, 20_000);
 
+  it('retries a reviewer permission stop once then moves on without pausing or recording a verdict', async () => {
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
+    // Claims have no tests that could incidentally cover the second survivor.
+    failUntil = Infinity;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: Both branches return the same value.' });
+    reviewOverride = (call) => call > 2 ? reviewReply('approve') : {
+      ...response(call === 1 ? { exit_classification: 'permission_fail' } : { incomplete: { reason: 'fail_on_ask' } }, 1),
+      stderr: 'error: unrelated text\npermission: shell, denied\n',
+    };
+    const pause = vi.fn(() => Promise.resolve());
+    const connected = vi.fn(() => Promise.resolve(true));
+    settings.plan = planCalls({ writer: { primary: settings.writer }, reviewer: { primary: settings.reviewer } }, undefined, {
+      deadline: Infinity, now: Date.now, sleep: () => Promise.reject(new Error('unexpected wait')),
+      connected, waitForNetwork: connected, pause, record: () => Promise.resolve(), raw: () => {},
+      health: () => Promise.reject(new Error('unexpected health check')),
+    }).call;
+    const report = vi.fn();
+    const onResult = vi.fn(() => Promise.resolve());
+    expect(await runHunt(root, settings, 2, runner, report, { onResult })).toMatchObject([{ key: sibling.key, verdict: 'equivalent' }]);
+    expect(reviews()).toHaveLength(3);
+    expect(prompts()).toHaveLength(2);
+    expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: 'Permission denied for shell' }]);
+    expect(onResult).toHaveBeenCalledWith(survivor.key, 'permission', 'Permission denied for shell', 'reviewer', 'Permission denied for shell');
+    expect(pause).not.toHaveBeenCalled();
+    expect(connected).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('finishes one review at the deadline (claim: %s)', async (claim) => {
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
+    if (claim) {
+      failUntil = Infinity;
+      captureOverride = () => response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: Same value.' });
+    }
+    let now = Date.now();
+    const deadline = now + 60_000;
+    const claimGrace = vi.fn(() => Promise.resolve(true));
+    const { call } = planCalls({ writer: { primary: settings.writer }, reviewer: { primary: settings.reviewer } }, undefined, {
+      deadline, now: () => now, sleep: () => Promise.reject(new Error('unexpected wait')),
+      connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true), pause: () => Promise.resolve(),
+      record: () => Promise.resolve(), raw: () => {}, claimGrace, health: () => Promise.reject(new Error('unexpected health check')),
+    });
+    settings.plan = (role, ...args) => {
+      if (role === 'reviewer') now = deadline;
+      return call(role, ...args);
+    };
+    settings.plan.checkWriter = () => call.checkWriter?.() ?? Promise.resolve();
+    const outcomes = await runHunt(root, settings, 2, runner, undefined, { admit: (key) => Promise.resolve(key === survivor.key || now < deadline) });
+    expect(outcomes).toMatchObject(claim ? [{ key: survivor.key, verdict: 'equivalent' }]
+      : [{ key: survivor.key, verdict: 'approved' }, { key: sibling.key, verdict: 'covered', explanation: 'Covered by the test for add line 10:4.' }]);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(1);
+    expect(claimGrace).toHaveBeenCalledOnce();
+  });
+
+  it('disambiguates mutations first by column and then by description', () => {
+    const nearby = { ...mutation, column: 6, endColumn: 7 };
+    const overlapping = { ...mutation, replacement: '*' };
+    const label = survivorLabels([mutation, nearby, overlapping]);
+    expect(label(survivorKey(nearby))).toBe('add line 10:6');
+    expect(label(survivorKey(mutation))).toContain('add line 10:4 (ArithmeticOperator → "-"');
+    expect(label(survivorKey(overlapping))).toContain('add line 10:4 (ArithmeticOperator → "*"');
+  });
+
   it('logs only the shift milestones in order and keeps full details in JSON', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15, 2, 14, 7).getTime());
     const reason = `First line.\n${'Extra context. '.repeat(15)}`;
@@ -187,19 +251,19 @@ describe('Hunt', () => {
     const files = readdirSync(runs);
     const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n').slice(1);
     expect(lines).toEqual([
-      '02:14:07  scout     add line 10 -> handed to verifier',
-      '02:14:07  verifier  add line 10 -> baseline captured',
-      '02:14:07  verifier  add line 10 -> handed to writer',
-      '02:14:07  scout     add line 10 -> handed to writer',
-      '02:14:07  writer    add line 10 -> started',
-      '02:14:07  writer    add line 10 -> test written',
-      '02:14:07  writer    add line 10 -> handed to verifier',
-      '02:14:07  verifier  add line 10 -> accepted',
-      '02:14:07  verifier  add line 10 -> handed to reviewer',
-      '02:14:07  reviewer  add line 10 -> started',
-      '02:14:07  reviewer  add line 10 -> approve',
-      '02:14:07  reviewer  add line 10 -> handed to reporter',
-      expect.stringMatching(/^02:14:07 {2}system {4}add line 10 -> approved: First line\. Extra context.{1,105}…$/),
+      '02:14:07  scout     add line 10:4 -> handed to verifier',
+      '02:14:07  verifier  add line 10:4 -> baseline captured',
+      '02:14:07  verifier  add line 10:4 -> handed to writer',
+      '02:14:07  scout     add line 10:4 -> handed to writer',
+      '02:14:07  writer    add line 10:4 -> started',
+      '02:14:07  writer    add line 10:4 -> test written',
+      '02:14:07  writer    add line 10:4 -> handed to verifier',
+      '02:14:07  verifier  add line 10:4 -> accepted',
+      '02:14:07  verifier  add line 10:4 -> handed to reviewer',
+      '02:14:07  reviewer  add line 10:4 -> started',
+      '02:14:07  reviewer  add line 10:4 -> approve',
+      '02:14:07  reviewer  add line 10:4 -> handed to reporter',
+      expect.stringMatching(/^02:14:07 {2}system {4}add line 10:4 -> approved: First line\. Extra context.{1,105}…$/),
       expect.stringContaining('proof ledger: 1 entries;'),
       expect.stringMatching(/system +picked up again, \d+ finished steps kept$/),
     ]);
@@ -217,8 +281,8 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log).toMatch(/reviewer +add line 10 -> failed call: Reviewer did not end with valid decision JSON\./);
-    const failure = log.split('\n').find((line) => line.includes('reviewer  add line 10 -> infrastructure failure; left unfinished:'));
+    expect(log).toMatch(/reviewer +add line 10:4 -> failed call: Reviewer did not end with valid decision JSON\./);
+    const failure = log.split('\n').find((line) => line.includes('reviewer  add line 10:4 -> infrastructure failure; left unfinished:'));
     expect(failure).toContain('quota exhausted Try tomorrow.');
     reviewOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
@@ -238,7 +302,7 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const notes = readFileSync(join(runs, file), 'utf8').split('\n').filter((line) => line.includes('night deadline reached'));
-    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add line 10 -> left unfinished: night deadline reached`)]);
+    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add line 10:4 -> left unfinished: night deadline reached`)]);
     expect(report).toHaveBeenCalledExactlyOnceWith([{ key: survivor.key, error: 'night deadline reached' }]);
     expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, 'deadline', 'night deadline reached', undefined, 'night deadline reached');
   });
@@ -249,8 +313,8 @@ describe('Hunt', () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log.match(/verifier +add line 10 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
-    expect(log).toMatch(/system +add line 10 -> stubborn\n.*proof ledger:/);
+    expect(log.match(/verifier +add line 10:4 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
+    expect(log).toMatch(/system +add line 10:4 -> stubborn\n.*proof ledger:/);
   });
 
   it('does not append again if interrupted after the ledger write but before publishing the outcome', async () => {
@@ -486,20 +550,20 @@ describe('Hunt', () => {
     { what: 'launch failure', message: 'Could not start Tirion', result: () => { throw new Error('ENOENT'); } },
     { what: 'provider connection loss', message: 'exit 75', result: () => response({ outcome: { status: 'cancelled' } }, 75) },
     { what: 'malformed output', message: 'no parseable result JSON', result: () => ({ ...response({}, 1), stdout: '{truncated' }) },
-    { what: 'permission failure with no edits', message: 'fail_on_ask', result: () => response({ outcome: { status: 'failed' },
-      incomplete: { reason: 'fail_on_ask', had_tool_successes: true } }, 1) },
-  ])('logs $what and resumes the same attempt', async ({ result, message }) => {
+    { what: 'permission failure with no edits', message: 'Permission denied for shell', callsBeforeResume: 2,
+      result: () => ({ ...response({ incomplete: { reason: 'fail_on_ask' } }, 1), stderr: 'permission: shell, denied\n' }) },
+  ])('logs $what and resumes the same attempt', async ({ result, message, callsBeforeResume = 1 }) => {
     failUntil = 1;
     captureOverride = result;
     expect(await hunt()).toEqual([]);
     const logFile = readdirSync(join(root, 'runs')).find((file) => file.endsWith('-hunt.log')) ?? '';
     expect(readFileSync(join(root, 'runs', logFile), 'utf8')).toContain(message);
-    expect(prompts()).toHaveLength(1);
+    expect(prompts()).toHaveLength(callsBeforeResume);
     expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
     captureOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
-    expect(prompts()).toHaveLength(2);
-    expect(prompts()[1]).toBe(prompts()[0]);
+    expect(prompts()).toHaveLength(callsBeforeResume + 1);
+    expect(new Set(prompts()).size).toBe(1);
   });
 
   it('keeps a completed first attempt when the retry hits an infrastructure error', async () => {
@@ -639,7 +703,7 @@ describe('Hunt', () => {
     const log = readFileSync(join(root, 'runs', nights[0] ?? ''), 'utf8');
     expect(log).toMatch(/UTC[+-]\d\d:\d\d/);
     expect(log).toMatch(/system +picked up again, \d+ finished steps kept/);
-    expect(log).toMatch(/writer +add line 10/);
+    expect(log).toMatch(/writer +add line 10:4/);
     expect(log).not.toContain(shortHash(survivor.replacement));
   });
 

@@ -46,7 +46,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
       attempt.verification?.evidence ?? 'Baseline captured; no edits proposed and mutation verification not run.') };
   }
   async function judge(result: JournaledAttempt & { stepId: string }): Promise<{ review: Review; stepId: string } | null> {
-    const { attempt, stepId: source } = result;
+    const { attempt, stepId: source, readyAt } = result;
     if (attempt.verification?.verdict === 'rejected') return null;
     const promptHash = shortHash(reviewInput(result).prompt);
     const model = settings.reviewer.model;
@@ -60,16 +60,17 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
       stepId = `review:${String(attempt.number)}:${reviewId}:${String(call)}:${identity}`;
       const result = await step(stepId, async () => {
         const { prompt, bug } = reviewInput(await requireStep<JournaledAttempt>(read, await handoff('verifier', 'reviewer', source, stepId)));
-        const start = Date.now();
+        const clock = settings.plan?.activeTime ?? Date.now;
+        const start = clock();
         log('reviewer', 'started', 0);
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
         try {
-          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel);
-          log('reviewer', response.decision?.decision ?? 'failed call', Date.now() - start, response.error ?? undefined);
+          const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel, readyAt);
+          log('reviewer', response.decision?.decision ?? 'failed call', clock() - start, response.error ?? undefined);
           return response;
         } catch (error) {
           log('reviewer', error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
-            Date.now() - start, error instanceof Error ? error.message : String(error));
+            clock() - start, error instanceof Error ? error.message : String(error));
           throw error;
         }
       });

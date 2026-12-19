@@ -11,6 +11,9 @@ import type { ShipResult } from '../shipper/index.js';
 import { quarterHour, type Job, type NightServices, type PhaseResult } from './index.js';
 import { unattendedEnv, type NightSettings } from './settings.js';
 import { networkInterval, probeNetwork } from './network.js';
+import { pauseHistory } from './limits.js';
+
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 async function command(file: string, args: string[], cwd: string, timeout?: number, verbatim = false): Promise<void> {
   // Only the trusted phase worker needs delivery settings, not preflight executables.
@@ -95,8 +98,11 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
           }, 0);
           const release = await waitForLock(nightLogLock(stateDir, date, name));
           try {
-            const frozen = (await task('night-phase', date)).some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
-            if (!frozen) log(date, `still working: ${String(outcomes.length)} survivors judged, ${String(tests)} tests approved, ${String(prs.length)} PRs open`);
+            const phase = await task('night-phase', date);
+            const frozen = phase.some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+            const pause = pauseHistory(phase).at(-1);
+            if (!frozen) log(date, pause?.end === null ? `paused since ${clock.format(pause.start)}, next try ${clock.format(pause.until)}`
+              : `still working: ${String(outcomes.length)} survivors judged, ${String(tests)} tests approved, ${String(prs.length)} PRs open`);
           } finally { release(); }
         }).catch((error: unknown) => { console.error(`Heartbeat unavailable: ${String(error)}`); });
       }, quarterHour);

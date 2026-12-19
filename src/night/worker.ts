@@ -1,6 +1,9 @@
-import { appendFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { tirionTimeout } from '../crew.js';
 import { runAnalyst } from '../analyst/index.js';
 import { loadCandidates, runHunt, type Unfinished } from '../hunt/index.js';
 import { journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
@@ -16,7 +19,7 @@ import { nightStep, type Job, type PhaseResult } from './index.js';
 import { loadNightSettings, type NightSettings } from './settings.js';
 import { pauseHistory, planCalls } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
-import { ModelInterruption } from '../tirion.js';
+import { callTirion, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
 
 const checkParent = () => process.kill(Number(process.argv[3]), 0);
@@ -40,10 +43,27 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
   const network = await trackNetwork(journal, { now: Date.now, sleep, connected: (timeoutMs) => probeNetwork(settings.target.repo, timeoutMs),
     log: (_date, message) => { log.write('system', message); } }, job.shift);
   const plan = planCalls(settings.plans, history.at(-1), {
-    now: Date.now, sleep, deadline: job.shift.deadline, connected: network.sample, waitForNetwork: network.wait,
+    now: Date.now, sleep, deadline: job.shift.deadline, scope: job.id, connected: network.sample, waitForNetwork: network.wait,
     async pause(state, message) {
       await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state);
       log.write('system', message);
+    },
+    healthBudgetMs: (tirionTimeout('health') + 15) * 1000,
+    async health(model) {
+      const input = mkdtempSync(join(tmpdir(), 'gs-health-'));
+      try {
+        const result = await callTirion(createRunner(settings.stateDir), settings.hunt.tirionBin, 'health', model, 'low', input,
+          join(settings.stateDir, 'health', randomUUID()), 'Reply with the word ok.');
+        if (result.status !== 'completed' || result.reply.answer?.trim().toLowerCase() !== 'ok') {
+          throw new ModelInterruption('provider', 'Provider health check did not reply with ok.');
+        }
+        return result;
+      } finally { rmSync(input, { recursive: true, force: true }); }
+    },
+    async claimGrace() {
+      if (job.phase !== 'hunt' || await journal.completedResult('deadline-review') !== undefined) return false;
+      await nightStep(journal, 'deadline-review', () => true);
+      return true;
     },
     raw(error) { appendFileSync(join(settings.stateDir, 'provider-errors.jsonl'), `${JSON.stringify(error)}\n`, { mode: 0o600 }); },
     async record(id, call) {

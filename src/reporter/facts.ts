@@ -5,8 +5,7 @@ import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
 import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
 import { admissionMarker, resultMarker, type SurvivorResult } from '../night/queue.js';
-import { survivorKey, type Survivor } from '../scout/survivors.js';
-import { fileLabel } from '../shipper/delivery.js';
+import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import type { ShipResult } from '../shipper/index.js';
 import type { Measurement } from './measure.js';
 
@@ -59,7 +58,7 @@ function shipments(rows: Row[], shift: Shift) {
 export function summarizeCalls(calls: ModelCall[]) {
   const summaries = new Map<string, { name: string; calls: number; elapsedMs: number; tokens: Record<string, number> }>();
   for (const call of calls) {
-    const name = `${call.profile}/${call.model}`;
+    const name = `${call.role === 'health' ? 'health: ' : ''}${call.profile}/${call.model}`;
     const total = summaries.get(name) ?? { name, calls: 0, elapsedMs: 0, tokens: {} };
     total.calls++;
     total.elapsedMs += call.elapsed;
@@ -84,12 +83,12 @@ function networkPauses(rows: Row[], shift: Shift) {
   return outages;
 }
 
-function describeOutcome(outcome: Outcome) {
+function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
   const attempt = outcome.attempts.at(-1);
   const verification = attempt?.verification;
-  const [file = '', line = '?'] = outcome.key.split(':');
-  return { key: outcome.key, label: `${fileLabel(file)} line ${line}`, verdict: outcome.verdict,
-    reason: outcome.explanation ?? outcome.review?.reason ?? verification?.evidence ?? 'No additional evidence.',
+  return { key: outcome.key, label: labelFor(outcome.key), verdict: outcome.verdict,
+    reason: outcome.coveredBy ? `Covered by the test for ${labelFor(outcome.coveredBy)}.`
+      : outcome.explanation ?? outcome.review?.reason ?? verification?.evidence ?? 'No additional evidence.',
     approvedTests: outcome.verdict === 'approved' && verification?.verdict === 'accepted' ? verification.addedTests ?? null : null,
     rejections: outcome.attempts.flatMap(({ number, verification: check, review }) => [
       ...(check?.verdict === 'rejected' ? [`Attempt ${String(number)}: ${check.failedCheck}: ${check.evidence}`] : []),
@@ -108,7 +107,15 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const sha = scan?.sha ?? null;
   const batchIds = scan?.batchIds ?? [];
   const analysis = (find(childSteps, 'analyst') as { note?: string } | undefined)?.note ?? 'No analysis was recorded.';
-  const outcomes = inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/')).map(({ result }) => describeOutcome(result as Outcome));
+  const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
+    .flatMap(({ result }) => result as Survivor[]);
+  const verdicts = new Map(inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/'))
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result }) => {
+      const outcome = result as Outcome;
+      return [outcome.key, outcome];
+    }));
+  const labelFor = survivorLabels(survivors, [...verdicts.values()].flatMap(({ key, coveredBy }) => coveredBy ? [key, coveredBy] : [key]));
+  const outcomes = [...verdicts.values()].map((outcome) => describeOutcome(outcome, labelFor));
   const completedCalls = childSteps.filter(({ stepId }) => stepId.startsWith('call:'));
   const completedIds = new Set(completedCalls.map(({ stepId }) => stepId.slice('call:'.length)));
   const unfinished = childSteps.filter(({ stepId }) => stepId.startsWith('call-started:') && !completedIds.has(stepId.slice('call-started:'.length)));
@@ -153,11 +160,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     ...inShift([...scout, ...hunt, ...ship], shift).filter(({ status, error }) => status === 'failed' && !error?.startsWith('Model call deferred:')).map(({ stepId, error }) => `${stepId}: ${error ?? 'failed'}`),
   ];
   const shipping = shipments(ship, shift);
-  const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
-    .flatMap(({ result }) => result as Survivor[]);
   const closed = new Set(shipping.flatMap(({ survivors: keys }) => keys));
   const holes = survivors.filter((item) => closed.has(survivorKey(item))).map((item) => ({ key: survivorKey(item),
-    label: `${fileLabel(item.file)} line ${String(item.line)}`, original: item.originalLine, mutation: item.mutatedLine }));
+    label: labelFor(survivorKey(item)), original: item.originalLine, mutation: item.mutatedLine }));
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
   const keys = new Set(survivors.map(survivorKey));

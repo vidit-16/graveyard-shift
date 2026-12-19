@@ -11,6 +11,7 @@ import type { CaptureRunner } from '../scout/runner.js';
 import type { Facts } from './facts.js';
 import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
+import { renderReport, validatedWording, wordingInput } from './render.js';
 
 let cwd: string;
 beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-report-')); });
@@ -109,6 +110,36 @@ describe('morning report', () => {
       expect(text).toContain('Report wording call failed; used the plain template.');
       expect(capture).toHaveBeenCalledOnce();
     } finally { journal.close(); night.close(); }
+  });
+
+  it('accepts one fenced object and falls back independently for unsupported wording', () => {
+    const raw = 'Attempt 1: mutant: Exact mutant at 55:34–55:36 was Survived.';
+    const facts = {
+      target: 'demo', counts: { started: 1, finished: 1, unfinished: 0, judged: 2, prs: 2 },
+      shipping: ['set', 'add'].map((name) => ({ file: `src/${name}/index.ts`, pr: { url: `file:///example/${name}` }, survivors: [name], dropped: [] })),
+      holes: ['set', 'add'].map((name) => ({ key: name, label: `${name} line 55:34`, original: 'a + b', mutation: 'a - b' })),
+      outcomes: [{ verdict: 'covered', label: 'set line 55:34', rejections: [raw] }],
+      shift: { start: 0 }, finished: 0, ledger: { count: 0 }, measurement: { files: [] },
+      failedShipments: [], outstanding: [], pauses: [], waits: [], leftUnfinished: [], incidents: [], models: [],
+    } as unknown as Facts;
+    expect(wordingInput(facts)).toEqual({ target: 'demo', counts: facts.counts, prs: ['set', 'add'].map((name) => ({
+      function: name, original: 'a + b', mutated: 'a - b', status: 'these changes are now caught by the new tests',
+    })) });
+    const opening = 'The new tests cover arithmetic behavior.';
+    const sentence = 'The set function could have used the wrong operation before, but the new test now catches that.';
+    const fenced = `Here is the result:\n\`\`\`json\n${JSON.stringify({ opening, headline: 'Improved the score.',
+      holes: [sentence, 'The add function still doesn’t catch incorrect arithmetic.'] })}\n\`\`\`\nA note after the object.`;
+    const validated = validatedWording(fenced, facts);
+    expect(validated).toEqual({ opening, headline: null, holes: [sentence, null] });
+    expect(validatedWording(`${fenced}\n${fenced}`, facts)).toBeNull();
+    expect(validatedWording(JSON.stringify({ headline: 'Arithmetic tests landed.', holes: [sentence.replace('set', 'reset'), sentence] }), facts))
+      .toEqual({ opening: null, headline: 'Arithmetic tests landed.', holes: [null, null] });
+    const markdown = renderReport(facts, validated);
+    expect(markdown).toContain(`${sentence} file:///example/set`);
+    expect(markdown).toContain('The tests now catch a change from a + b to a - b at add line 55:34.');
+    expect(markdown).toContain('The new test passed but did not catch the change.');
+    expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');
+    expect(facts.outcomes[0]?.rejections).toEqual([raw]);
   });
 
   it('compares measured scores only over identical scored mutant identities', () => {

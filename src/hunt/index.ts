@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import { analysisScores } from '../analyst/index.js';
+import type { PlanRole } from '../crew.js';
 import type { HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordVerdict } from '../ledger.js';
@@ -12,19 +13,13 @@ import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createLog, createNightLog, oneLine, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
-import { mutationExcerpt, survivorKey, type Survivor } from '../scout/survivors.js';
+import { mutationExcerpt, survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
 import { requireStep, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
-
-function labelFor(item: Survivor) {
-  const folder = posix.basename(posix.dirname(item.file));
-  const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
-  return `${folder} ${location}`;
-}
 
 type Candidate = Survivor & { key: string };
 interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[] }
@@ -93,7 +88,7 @@ export class HuntTempFailure extends Error {
 export type Unfinished = { key: string; error?: string };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
   priority?: (key: string) => number;
-  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline', reason?: string, role?: 'writer' | 'reviewer', detail?: string) => Promise<void>;
+  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
 };
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
@@ -120,6 +115,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const packageDir = join(worktree, target.packageDir);
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
+      const labelFor = survivorLabels(summary.survivors);
       if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
         if (night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
@@ -183,7 +179,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             const candidate = byKey.get(key);
             if (!candidate || completedSteps.has(candidate.identity)) continue;
             const outcome: Outcome = { key, target: name, sha, promptHash, verdict: 'covered', coveredBy: approved.key,
-              explanation: `Covered by the approved test for ${approved.key}.`, attempts: [], review: null };
+              explanation: `Covered by the test for ${labelFor(approved.key)}.`, attempts: [], review: null };
             await runSteps(journal, log, [logged(candidate.identity, () => {
               const ledger = openProofLedger(stateDir);
               try { recordVerdict(ledger, outcome, null, settings.writer, settings.reviewer); }
@@ -193,7 +189,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             })]);
             completedSteps.add(candidate.identity);
             unfinished.delete(key);
-            night.write('system', `${labelFor(candidate.item)} -> covered by ${labelFor(byKey.get(approved.key)?.item ?? candidate.item)}`);
+            night.write('system', `${labelFor(key)} -> covered by the test for ${labelFor(approved.key)}`);
           }
         }
         // Recover an approval that was finalized just before its covered outcomes.
@@ -208,7 +204,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (!admitted) continue;
           }
           const started = Date.now();
-          const label = labelFor(item);
+          const label = labelFor(key);
           const readable = { roleFailed: false, roleLeftUnfinished: false };
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;
@@ -296,7 +292,9 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               if (error.kind !== 'deadline' || !readable.roleLeftUnfinished) {
                 night.write('system', `${label} -> unfinished: ${reason}`);
               }
-              await options.onResult?.(key, error.kind, reason, error.role === 'reporter' ? undefined : error.role, error.message);
+              const role = error.role === 'writer' || error.role === 'reviewer' ? error.role : undefined;
+              if (error.selected) await options.onResult?.(key, error.kind, reason, role, error.message, error.selected);
+              else await options.onResult?.(key, error.kind, reason, role, error.message);
               if (error.kind === 'deadline') break;
               continue;
             }

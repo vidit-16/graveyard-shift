@@ -49,6 +49,20 @@ it('starts a provider pause on a third consecutive timeout on different survivor
   expect(plan.wait).toHaveBeenCalledOnce();
 });
 
+it('allows only one later admission after a repeat request failure', async () => {
+  const plan = controller();
+  const first = await roundQueue(journal, job(1), () => 0, plan);
+  expect(await first.admit('a')).toBe(true);
+  await first.onResult('a', 'request', 'failed after health check');
+  const second = await roundQueue(journal, job(2), () => 0, plan);
+  expect(await second.admit('a')).toBe(true);
+  await second.onResult('a', 'permission', 'Permission denied for shell');
+  const third = await roundQueue(journal, job(3), () => 0, plan);
+  expect(await third.admit('a')).toBe(false);
+  expect(await third.admit('b')).toBe(true);
+  expect(plan.pause).not.toHaveBeenCalled();
+});
+
 it('keeps technical retries eligible when the new-survivor budget is exhausted', async () => {
   const plan = controller();
   const first = await roundQueue(journal, job(1, 1, 1), () => 0, plan);

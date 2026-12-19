@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
-import { callTirion, parseTirionResult, safeModelError } from '../tirion.js';
+import type { CaptureRunner } from '../scout/runner.js';
+import { callTirion, ModelInterruption, parseTirionResult, safeModelError, type TirionRun } from '../tirion.js';
 import { nightStep } from './index.js';
-import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError } from './limits.js';
+import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError, type ModelCall } from './limits.js';
 
 const model = (name: string) => ({ profile: 'plan', model: name });
 const envelope = (status: string, error?: string) => JSON.stringify({ outcome: { status }, error });
@@ -25,13 +26,14 @@ function setup(fallback?: string) {
   const raw: ProviderError[] = [];
   const models: PlanModels = { writer: { primary: model('writer'), ...(fallback ? { fallback: model(fallback) } : {}) },
     reviewer: { primary: model('reviewer') } };
+  const health = vi.fn<(selected: ReturnType<typeof model>) => Promise<TirionRun>>(() => Promise.resolve(parseTirionResult(good)));
   const services: PlanServices = { now: () => now, deadline: Infinity, sleep: (ms) => { waits.push(ms); now += ms; return Promise.resolve(); },
     connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
-    record: () => Promise.resolve(), raw: (error) => { raw.push(error); },
+    health, record: () => Promise.resolve(), raw: (error) => { raw.push(error); },
     pause: (state, message) => { pauses.push(state); logs.push(message); return Promise.resolve(); } };
   const capture = vi.fn(() => Promise.resolve(result(good)));
   const invoke = (selected: ReturnType<typeof model>) => callTirion({ capture }, 'fake-tirion', 'writer', selected, 'medium', cwd, join(cwd, 'attempt'), 'same call');
-  return { services, models, capture, invoke, waits, logs, pauses, raw };
+  return { services, models, capture, health, invoke, waits, logs, pauses, raw };
 }
 
 describe('provider pauses', () => {
@@ -63,7 +65,7 @@ describe('provider pauses', () => {
     expect(capture.mock.calls[0]).toEqual(capture.mock.calls[1]);
     expect(reset).toHaveBeenCalledTimes(1);
     expect(raw[0]).toMatchObject({ role: 'writer', profile: 'plan', model: 'writer', code: failure.code, stdout: failure.stdout, stderr: failure.stderr });
-    expect(logs).toEqual([expect.stringMatching(/^paused: writer provider failed .*next try in 5 min$/), 'pause ended after 5 min, carrying on']);
+    expect(logs).toEqual([expect.stringMatching(/^paused: writer provider failed .*next try in 5 min$/), 'pause ended after 5 min, provider health check passed, carrying on']);
   });
 
   it.each([
@@ -99,10 +101,12 @@ describe('provider pauses', () => {
   });
 
   it('keeps raw diagnostics, redacts log text, and keeps retrying past 20 failures', async () => {
-    const { capture, invoke, services, models, waits, raw, logs } = setup();
+    const { capture, health, invoke, services, models, waits, raw, logs } = setup();
     vi.stubEnv('CUSTOM_PROVIDER_TOKEN', 'do-not-log-this');
     capture.mockImplementationOnce(() => { throw new Error('could not launch'); });
-    for (let i = 1; i < 20; i++) capture.mockResolvedValueOnce(result('', 77, 'new error\nBearer do-not-log-this'));
+    for (let i = 1; i < 20; i++) health.mockImplementationOnce((selected) => callTirion({
+      capture: () => Promise.resolve(result('', 77, 'new error\nBearer do-not-log-this')),
+    }, 'fake-tirion', 'health', selected, 'low', cwd, join(cwd, 'probe'), 'Reply with the word ok.'));
     const { call } = planCalls(models, undefined, services);
     await call('writer', models.writer.primary, invoke);
     expect(waits.map((ms) => ms / min)).toEqual([5, 10, 20, ...Array<number>(17).fill(30)]);
@@ -113,7 +117,8 @@ describe('provider pauses', () => {
     capture.mockResolvedValueOnce(result('', 1));
     await call('writer', models.writer.primary, invoke);
     expect(waits.at(-1)).toBe(5 * min);
-    expect(capture).toHaveBeenCalledTimes(23);
+    expect(capture).toHaveBeenCalledTimes(4);
+    expect(health).toHaveBeenCalledTimes(21);
   });
 
   it('uses only an explicit, independent fallback and does not pause if it succeeds', async () => {
@@ -148,6 +153,52 @@ describe('provider pauses', () => {
       await planCalls(models, saved, services).call('writer', models.writer.primary, invoke);
       expect(waits).toEqual([2 * min, 3 * min]);
     } finally { journal.close(); }
+  });
+
+  it.each(['reviewer', 'reporter', 'health', 'writer'] as const)('sets tool permissions for %s', async (role) => {
+    const capture = vi.fn<CaptureRunner['capture']>(() => Promise.resolve(result(good)));
+    await callTirion({ capture }, 'fake-tirion', role, model(role), 'medium', cwd, cwd, 'test');
+    const args = capture.mock.calls[0]?.[0].args ?? [];
+    expect(args[args.indexOf('--prompt-permission-mode') + 1]).toBe('fail-on-ask');
+    expect(args[args.indexOf('--access') + 1]).toBe(role === 'writer' ? 'workspace' : 'manual');
+    expect(args.flatMap((flag, i) => flag === '--deny-tool' ? [args[i + 1]] : [])).toEqual(
+      role === 'writer' ? [] : ['shell', 'cargo_verify', 'cargo_refresh_facts']);
+    expect(args[args.indexOf('--timeout') + 1]).toBe(role === 'health' ? '15' : '180');
+  });
+
+  it('records health calls separately and abandons a repeat request error without another wait', async () => {
+    const { capture, health, invoke, services, models, waits, pauses } = setup('fallback');
+    const { call } = planCalls(models, undefined, services);
+    const records: ModelCall[] = [];
+    services.record = (id, record) => { if (id.startsWith('call:')) records.push(record); return Promise.resolve(); };
+    health.mockRejectedValueOnce(new ModelInterruption('provider', 'provider unavailable'));
+    capture.mockResolvedValueOnce(result('', 75)).mockResolvedValueOnce(result('', 75)).mockResolvedValueOnce(result('', 1, 'same request refused'));
+    await expect(call('writer', models.writer.primary, invoke)).rejects.toMatchObject({ kind: 'request',
+      message: 'Provider health check passed, but this call failed again: same request refused' });
+    expect(waits).toEqual([5 * min, 10 * min]);
+    expect(health.mock.calls).toEqual([[model('fallback')], [model('fallback')]]);
+    expect(records.map(({ role, model: name, status }) => [role, name, status])).toEqual([
+      ['writer', 'writer', 'provider'], ['writer', 'fallback', 'provider'], ['health', 'fallback', 'provider'],
+      ['health', 'fallback', 'completed'], ['writer', 'fallback', 'provider'],
+    ]);
+    expect(pauses.at(-1)?.end).toBe(1000 + 15 * min);
+    expect(call.activeTime?.()).toBe(1000);
+    await expect(call('writer', models.writer.primary, invoke)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('honors an announced usage reset before probing', async () => {
+    const { capture, invoke, health, services, models, waits } = setup();
+    capture.mockResolvedValueOnce(result(JSON.stringify({ outcome: { status: 'incomplete' },
+      usage_limit: { reset_at: new Date(1000 + 45 * min).toISOString() } }), 1));
+    await planCalls(models, undefined, services).call('writer', models.writer.primary, invoke);
+    expect(waits).toEqual([45 * min]);
+    expect(health).toHaveBeenCalledOnce();
+  });
+
+  it('does not classify permission wording without a structured stop as permission', async () => {
+    const capture = vi.fn(() => Promise.resolve(result(envelope('failed'), 1, 'permission: shell, denied')));
+    await expect(callTirion({ capture }, 'fake-tirion', 'reviewer', model('reviewer'), 'medium', cwd, cwd, 'test'))
+      .rejects.toMatchObject({ kind: 'provider' });
   });
 
   it('ends at the deadline without trying the call again', async () => {

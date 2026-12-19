@@ -281,6 +281,8 @@ it('pauses on a repair provider failure and retries with the original combined p
   const { call } = planCalls({ writer: { primary: model }, reviewer: { primary: reviewer } }, undefined, {
     deadline: Infinity, now: () => elapsed, sleep: (ms) => { waits.push(ms); elapsed += ms; return Promise.resolve(); },
     connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
+    health: () => Promise.resolve({ status: 'completed', limit: null, diagnostic: '',
+      reply: { answer: 'ok', tokens: null, subscription_covered_usd_micros: null } }),
     pause: () => Promise.resolve(), raw: () => {}, record: () => Promise.resolve(),
   });
   expect(await ship(undefined, false, call)).toMatchObject([{ gate: 'passed' }]);

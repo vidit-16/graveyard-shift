@@ -109,7 +109,7 @@ describe('night shift', () => {
       const plan = planCalls({ writer: { primary: writer }, reviewer: { primary: { profile: 'fake', model: 'reviewer' } } }, undefined, {
         now: () => services.now(), sleep: (ms) => services.sleep(ms), deadline: job.shift.deadline,
         connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
-        record: () => Promise.resolve(), raw: () => {}, pause: (_state, message) => { messages.push(message); return Promise.resolve(); },
+        health: () => Promise.reject(new Error('Deadline should prevent the health call')), record: () => Promise.resolve(), raw: () => {}, pause: (_state, message) => { messages.push(message); return Promise.resolve(); },
       });
       await expect(plan.call('writer', writer, invoke)).rejects.toMatchObject({ kind: 'deadline' });
       return { started: 1, remaining: 1 };

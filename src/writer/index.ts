@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { HuntSettings } from '../config.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { callTirion, parseTirionResult, type TirionReply, type TirionRun } from '../tirion.js';
+import { callTirion, retryPermission, parseTirionResult, type TirionReply, type TirionRun } from '../tirion.js';
 
 export interface Failure {
   failedCheck: string;
@@ -67,5 +67,6 @@ export function parseWriterResult(stdout: string, execution?: { code: number | n
 export async function writeTest(runner: Pick<CaptureRunner, 'capture'>, settings: HuntSettings, packageDir: string,
   attemptDir: string, prompt: string, reset?: () => Promise<void>): Promise<WriterRun> {
   const call = (model: HuntSettings['writer']) => callTirion(runner, settings.tirionBin, 'writer', model, settings.effort, packageDir, attemptDir, prompt);
-  return asWriter(await (settings.plan ? settings.plan('writer', settings.writer, call, undefined, reset) : call(settings.writer)));
+  return asWriter(await (settings.plan ? settings.plan('writer', settings.writer, call, undefined, reset, { id: attemptDir })
+    : retryPermission(() => call(settings.writer), reset)));
 }

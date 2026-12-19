@@ -5,6 +5,7 @@ export const crew = {
   reviewer: { id: 'reviewer', job: 'Independently judge the test or claim.', touches: 'Read-only target checkout' },
   analyst: { id: 'analyst', job: 'Prioritize worthwhile survivors.', touches: 'Read-only survivor evidence' },
   shipper: { id: 'shipper', job: 'Deliver approved tests.', touches: 'Approved patches and delivery branches' },
+  health: { id: 'health', job: 'Check provider availability.', touches: 'No target files' },
   reporter: { id: 'reporter', job: 'Summarize the crew’s decisions.', touches: 'Run reports' },
 } as const;
 
@@ -23,9 +24,10 @@ export function tirionEnvironment(source: NodeJS.ProcessEnv, extra: readonly str
   }));
 }
 
-export type TirionRole = 'writer' | 'reviewer' | 'reporter';
-export type PlanRole = Exclude<TirionRole, 'reporter'>;
+export type PlanRole = 'writer' | 'reviewer';
+export type TirionRole = PlanRole | 'reporter' | 'health';
+export const tirionTimeout = (role: TirionRole) => role === 'health' ? 15 : TIRION_TIMEOUT_SECONDS;
 
 export function isTirionRole(role: string | undefined): role is TirionRole {
-  return role === crew.writer.id || role === crew.reviewer.id || role === crew.reporter.id;
+  return role === crew.writer.id || role === crew.reviewer.id || role === crew.reporter.id || role === crew.health.id;
 }

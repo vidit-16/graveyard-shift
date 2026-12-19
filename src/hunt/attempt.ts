@@ -14,7 +14,7 @@ import { ModelInterruption } from '../tirion.js';
 import { hasCodeExample } from './code-example.js';
 import type { Attempt, Claim } from './results.js';
 
-export type JournaledAttempt = { attempt: Attempt; diff: string | null };
+export type JournaledAttempt = { attempt: Attempt; diff: string | null; readyAt?: number };
 export type Step = <T extends JsonValue>(id: string, action: () => Promise<T> | T) => Promise<{ result: T; replayed: boolean }>;
 export type ReadStep = <T extends JsonValue>(id: string) => Promise<T | undefined>;
 export async function requireStep<T extends JsonValue>(read: ReadStep, id: string): Promise<T> {
@@ -91,15 +91,16 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
   source?: { role: 'verifier' | 'reviewer'; stepId: string }, others?: readonly Survivor[]): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
   const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
     failureReason?: (result: T) => string | undefined): Promise<T> => {
-    const start = Date.now();
+    const clock = role === 'writer' ? settings.plan?.activeTime ?? Date.now : Date.now;
+    const start = clock();
     log(role, 'started', 0);
     try {
       const result = await action();
-      log(role, outcome(result), Date.now() - start, failureReason?.(result));
+      log(role, outcome(result), clock() - start, failureReason?.(result));
       return result;
     } catch (error) {
       log(role, error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
-        Date.now() - start, error instanceof Error ? error.message : String(error));
+        clock() - start, error instanceof Error ? error.message : String(error));
       throw error;
     }
   };
@@ -109,6 +110,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
   const stepId = `attempt:${String(number)}:${identity}`;
   // Older journaled writes already include their baseline; don't run it again on upgrade.
   if (await read<Written>(writeId) === undefined) {
+    await settings.plan?.checkWriter?.();
     await step(baselineId, async () => {
       await handoff('scout', 'verifier', survivorKeyRef(survivor), baselineId);
       return timed('verifier', () => capturePassingTests(runner, packageDir, testCommand, survivor), () => 'baseline captured');
@@ -156,11 +158,12 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
           await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);
         }
         const verification = await verify(runner, packageDir, testCommand, survivor, join(attemptDir, 'mutation.json'), baseline, others);
-        return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch };
+        return { attempt: { ...attempt, verification, patchSha256: createHash('sha256').update(patch).digest('hex') }, diff: patch,
+          ...(verification.verdict === 'accepted' ? { readyAt: Date.now() } : {}) };
       }
 
       const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
-      if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null };
+      if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null, readyAt: Date.now() };
 
       const evidence = claim?.problem ?? (limit ? `Tirion reached ${limit} without changing files.`
         : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`);

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
 import type { Effort, ModelSettings } from './config.js';
-import { TIRION_TIMEOUT_SECONDS, type PlanRole, type TirionRole } from './crew.js';
+import { TIRION_TIMEOUT_SECONDS, tirionTimeout, type PlanRole, type TirionRole } from './crew.js';
 import { oneLine } from './scout/log.js';
 import type { CaptureRunner } from './scout/runner.js';
 
@@ -36,7 +36,8 @@ export type TirionRun = {
 export type TirionErrorDetails = { code: number | null; stdout: string; stderr: string };
 
 export class ModelInterruption extends Error {
-  constructor(readonly kind: 'provider' | 'timeout' | 'deadline', message: string, readonly details?: TirionErrorDetails, readonly role?: TirionRole) {
+  constructor(readonly kind: 'provider' | 'timeout' | 'deadline' | 'permission' | 'request', message: string,
+    readonly details?: TirionErrorDetails, readonly role?: TirionRole, readonly resetAt?: number | null, readonly selected?: ModelSettings) {
     super(message);
   }
 }
@@ -52,8 +53,21 @@ export function safeModelError(message: string): string {
     .replace(/(\b(?:Bearer|Basic)[ \t]+)[\w.+/~=-]{8,}/gi, '$1[redacted]');
 }
 
-export type PlanCall = (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
-  forbidden?: string, reset?: () => Promise<void>) => Promise<TirionRun>;
+export type PlanCall = {
+  (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
+    forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number }): Promise<TirionRun>;
+  activeTime?: () => number;
+  checkWriter?: () => Promise<void>;
+};
+
+export async function retryPermission<T>(run: () => Promise<T>, reset?: () => Promise<void>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    if (!(error instanceof ModelInterruption && error.kind === 'permission')) throw error;
+    await reset?.();
+    return run();
+  }
+}
 
 const planReasons = new Set(['usage_limit', 'usage_limit_exceeded', 'subscription_limit', 'plan_limit', 'quota_exceeded', 'rate_limit', 'rate_limited']);
 
@@ -91,7 +105,7 @@ export function parseTirionResult(stdout: string, execution?: { code: number | n
   return interpretResult(parseEnvelope(stdout), execution);
 }
 
-function interpretResult(result: ResultEnvelope | null, execution?: { code: number | null; elapsedMs: number }): TirionRun {
+function interpretResult(result: ResultEnvelope | null, execution?: { code: number | null; elapsedMs: number; timeout?: number }): TirionRun {
   const outcome = result?.outcome;
   const status = outcome?.status;
   if (!result || !outcome || typeof status !== 'string' || status === '') throw new Error('Tirion result JSON has no outcome status.');
@@ -99,7 +113,7 @@ function interpretResult(result: ResultEnvelope | null, execution?: { code: numb
   const reasons = [outcome.reason, result.incomplete?.reason, result.exit_classification];
   // Tirion reports the same cancellation for a timeout as for an external termination.
   const timedOut = status === 'cancelled' && execution?.code === 143 &&
-    execution.elapsedMs >= TIRION_TIMEOUT_SECONDS * 1000 * 0.95;
+    execution.elapsedMs >= (execution.timeout ?? TIRION_TIMEOUT_SECONDS) * 1000 * 0.95;
   const limit = timedOut ? '--timeout'
     : reasons.some((reason) => reason === 'step_limit' || reason === 'max_model_requests' || reason === 'max_turn_requests')
       ? '--max-model-requests' : null;
@@ -141,8 +155,9 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
       command, tirionRole: role,
       args: ['-p', prompt, '--build-provider-profile', model.profile, '--build-base-model', model.model,
         '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
-        ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual']),
-        '--timeout', String(TIRION_TIMEOUT_SECONDS), '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', cwd],
+        ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual',
+          '--deny-tool', 'shell', '--deny-tool', 'cargo_verify', '--deny-tool', 'cargo_refresh_facts']),
+        '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : '12', '--no-subagents', '--ephemeral', '-C', cwd],
       cwd,
     });
   } catch (error) {
@@ -155,23 +170,28 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   writeFileSync(join(outputDir, 'stderr.log'), stderr);
   const details = { code, stdout: stdout.slice(-65536), stderr: stderr.slice(-65536) };
   let envelope: ResultEnvelope | null = null;
-  const interrupted = (kind: 'provider' | 'timeout', reason: string) => {
+  const interrupted = (kind: 'provider' | 'timeout', reason: string, resetAt?: number | null) => {
     const exit = signal ?? (code && `exit ${String(code)}`);
     const message = shortError(envelope?.error, stderr) ?? `${reason}${exit ? ` (${exit})` : ''}`;
-    return new ModelInterruption(kind, oneLine(safeModelError(message)), details, role);
+    return new ModelInterruption(kind, oneLine(safeModelError(message)), details, role, resetAt, model);
   };
   const cutOff = workerCutOff || signal !== null || [124, 130, 137, 143].includes(code ?? 0);
   let result: TirionRun;
   try {
     envelope = parseEnvelope(stdout);
-    result = interpretResult(envelope, { code, elapsedMs });
+    if (envelope?.exit_classification === 'permission_fail' || envelope?.incomplete?.reason === 'fail_on_ask') {
+      const tool = /(?:^|\n)[^\S\r\n]*permission:\s*([\w.-]+),\s*denied\b/i.exec(stderr)?.[1];
+      throw new ModelInterruption('permission', tool ? `Permission denied for ${safeModelError(tool)}` : 'Permission denied (tool not reported)', details, role);
+    }
+    result = interpretResult(envelope, { code, elapsedMs, timeout: tirionTimeout(role) });
   } catch (error) {
+    if (error instanceof ModelInterruption) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw interrupted(workerCutOff || (code !== 75 && cutOff) ? 'timeout' : 'provider', message);
   }
   if (code !== 75 && result.limit === '--max-model-requests') return result;
   if (workerCutOff) throw interrupted('timeout', result.diagnostic);
-  if (code === 75 || result.usageLimit) throw interrupted('provider', [result.diagnostic, result.usageLimit?.reason].filter(Boolean).join(': '));
+  if (code === 75 || result.usageLimit) throw interrupted('provider', [result.diagnostic, result.usageLimit?.reason].filter(Boolean).join(': '), result.usageLimit?.resetAt);
   if (result.status === 'cancelled' || result.limit === '--timeout' || cutOff) throw interrupted('timeout', result.diagnostic);
   if (code !== 0 || result.status !== 'completed' || !result.reply.answer?.trim()) {
     throw interrupted('provider', result.status === 'completed' && !result.reply.answer?.trim() ? 'Tirion returned an empty answer' : result.diagnostic);

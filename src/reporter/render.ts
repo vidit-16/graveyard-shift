@@ -3,28 +3,47 @@ import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
 
-export type Wording = { opening: string; headline: string; holes: string[] };
+export type Wording = { opening: string | null; headline: string | null; holes: (string | null)[] };
+
+export function wordingInput(facts: Facts) {
+  return { target: facts.target, counts: facts.counts, prs: facts.shipping.map(({ file, survivors, pending }) => {
+    const evidence = facts.holes.find(({ key }) => survivors.includes(key));
+    return pending || !evidence ? null : { function: fileLabel(file), original: evidence.original, mutated: evidence.mutation,
+      status: 'these changes are now caught by the new tests' };
+  }) };
+}
 
 const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) ?? [];
 const links = (text: string) => text.match(/(?:https?:\/\/|file:\/\/)[^\s)<>"]+/g) ?? [];
 
 export function validatedWording(answer: string | null, facts: Facts): Wording | null {
   if (!answer) return null;
-  let value: Partial<Wording> | null;
-  try { value = JSON.parse(answer) as Partial<Wording> | null; } catch { return null; }
-  if (typeof value?.opening !== 'string' || typeof value.headline !== 'string' || !Array.isArray(value.holes) || value.holes.length !== facts.shipping.length) return null;
-  const pieces = [value.opening, value.headline, ...value.holes];
-  const validText = (text: unknown): text is string => typeof text === 'string' && text.length > 0 && text.length <= 350 && oneLine(text) === text;
-  if (!pieces.every(validText) || (value.opening.match(/[.!?](?: |$)/g) ?? []).length > 2 ||
-      (value.headline.match(/[.!?](?: |$)/g) ?? []).length > 1) return null;
-  const source = JSON.stringify(facts);
-  const allowedNumbers = new Set(numbers(source));
-  const allowedLinks = new Set(facts.shipping.map(({ pr }) => pr.url));
-  if (pieces.some((piece) => numbers(piece).some((number) => !allowedNumbers.has(number)) || links(piece).some((url) => !allowedLinks.has(url)) ||
-      ['score', 'improv', '%', 'www.'].some((word) => piece.toLowerCase().includes(word)) ||
-      // The code attaches verified links; exclude alternate Markdown link and HTML targets.
-      ['[', ']', '<', '>', '`'].some((symbol) => piece.includes(symbol)))) return null;
-  return { opening: value.opening, headline: value.headline, holes: value.holes };
+  let value: { opening?: unknown; headline?: unknown; holes?: unknown } | null;
+  try { value = JSON.parse(answer) as typeof value; } catch {
+    const markers = answer.match(/^\s*```[^\r\n]*$/gm);
+    const body = /^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/im.exec(answer)?.[1];
+    if (markers?.length !== 2 || body === undefined) return null;
+    try { value = JSON.parse(body) as typeof value; } catch { return null; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const input = wordingInput(facts);
+  const allowedNumbers = new Set(numbers(JSON.stringify(input)));
+  const open = /\b(?:still|not caught|(?:don['’]t|doesn['’]t|can['’]t|cannot|never|not) (?:catch(?:es)?|detects?)|uncaught|remain\w*|missing)\b/i;
+  const valid = (text: unknown, sentences: number) => typeof text === 'string' && text.length > 0 && text.length <= 350 &&
+    oneLine(text) === text && (text.match(/[.!?](?: |$)/g) ?? []).length <= sentences && !open.test(text) &&
+    numbers(text).every((number) => allowedNumbers.has(number)) && !links(text).length &&
+    !['score', 'improv', '%', 'www.', '[', ']', '<', '>', '`'].some((word) => text.toLowerCase().includes(word)) ? text : null;
+  const provided: unknown[] = Array.isArray(value.holes) ? value.holes : [];
+  const opening = valid(value.opening, 2);
+  const headline = valid(value.headline, 1);
+  const holes = input.prs.map((pr, index) => {
+    const text = valid(provided[index], 1);
+    if (!pr || !text) return null;
+    const name = pr.function.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(text) && /\bnow\b/i.test(text) && /\b(?:catch(?:es)?|caught|detects?|spot(?:s)?|flags?)\b/i.test(text)
+      ? text : null;
+  });
+  return opening || headline || holes.some(Boolean) ? { opening, headline, holes } : null;
 }
 
 const list = (values: string[]) => values.length ? values.map((item) => `- ${oneLine(item)}`).join('\n') : 'None recorded.';
@@ -100,6 +119,7 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${String(counts.approvedTests)} tests approved in ${String(counts.approvals)} proposals; ${String(counts.prs)} PRs opened. SonarQube: ${gateCounts.join(', ')}.`,
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
+    `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     '## Holes closed', holes(facts, wording), '## Possible bugs found',
@@ -109,7 +129,8 @@ export function renderReport(facts: Facts, wording: Wording | null): string {
     ...facts.waits.map(({ start, end, lengthMs, reason }) =>
       `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}`),
     ...facts.leftUnfinished.map(({ key, reason }) => `${key}: unfinished: ${reason}`),
-    ...facts.incidents, ...facts.outcomes.flatMap(({ label, rejections }) => rejections.map((reason) => `${label}: ${reason}`))]),
+    ...facts.incidents, ...facts.outcomes.flatMap(({ label, rejections }) => rejections.map((reason) =>
+      `${label}: ${reason.replace(/Exact mutant at [^\r\n]+? was Survived\./g, 'The new test passed but did not catch the change.')}`))]),
     '## Time and proof', `${new Date(shift.start).toISOString()} to ${new Date(facts.finished).toISOString()} (${duration(facts.finished - shift.start)}).`,
     list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
     `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ?? 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, and night log.`,
