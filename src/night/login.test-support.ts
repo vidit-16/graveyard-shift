@@ -1,1 +1,1 @@
-export const chatgptSignOut = String.raw`No ChatGPT sign-in at C:\Users\vidit\AppData\Local\Tirion\auth\accounts\openai_codex\TIRION_CREDENTIAL_DAD88BF375B698163ABEAF41EE243991.json · sign in again`;
+export const chatgptSignOut = String.raw`No ChatGPT sign-in at C:\Users\sample\AppData\Local\Tirion\auth\accounts\openai_codex\TIRION_CREDENTIAL_00000000000000000000000000000001.json · sign in again`;
