@@ -16,14 +16,14 @@ import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
-import { clockFor, renderReport, validatedWording, wordingInput } from './render.js';
+import { clockFor, renderReport } from './render.js';
 
 let cwd: string;
 beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-report-')); });
 afterEach(() => { rmSync(cwd, { recursive: true, force: true }); });
 
 describe('morning report', () => {
-  it('finishes a short fake night, rejects invented numbers and seals all three reports and links to the sealed log on replay', async () => {
+  it('finishes a short fake night and seals all three reports without calling a model, including on replay', async () => {
     const start = new Date(2026, 6, 11, 20).getTime();
     let now = start;
     mkdirSync(join(cwd, 'targets'));
@@ -31,12 +31,7 @@ describe('morning report', () => {
     const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
       GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_REPORT_MODEL: 'p/report' }, cwd, ['--for', '20m']);
     const run = vi.fn(() => Promise.reject(new Error('No shipped PRs to measure')));
-    const capture = vi.fn(({ cwd: input }: { cwd: string }) => {
-      expect(readFileSync(join(input, 'facts.json'), 'utf8')).toContain('"target": "demo"');
-      return Promise.resolve({ stdout: JSON.stringify({ outcome: { status: 'completed' },
-        final_text: JSON.stringify({ opening: 'A quiet 983421 hours.', headline: 'Nothing escaped.', holes: [] }), usage: { session: { input_tokens: 28, output_tokens: 9 } } }),
-      stderr: '', code: 0, signal: null });
-    });
+    const capture = vi.fn(() => Promise.reject(new Error('No model call expected')));
     const runner: CaptureRunner = { run, capture };
     const jobs: string[] = [];
     const services: NightServices = { now: () => now, sleep: (ms) => { now += ms; return Promise.resolve(); }, preflight: () => Promise.resolve(), checkLogins: () => Promise.resolve(),
@@ -59,14 +54,13 @@ describe('morning report', () => {
       } };
     await runNight({ ...settings, target: settings.name }, services);
     expect(jobs).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
-    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
     const name = nightLabel('2026-07-11', 'demo');
     const text = readFileSync(join(cwd, 'runs', `report-${name}.md`), 'utf8');
     expect(text).toContain('No tests were shipped this night.');
-    expect(text).not.toContain('983421');
     const facts = JSON.parse(readFileSync(join(cwd, 'runs', `report-${name}.json`), 'utf8')) as Facts;
-    expect(facts.models).toMatchObject([{ name: 'p/report', calls: 1, tokens: { input_tokens: 28, output_tokens: 9 } }]);
+    expect(facts.models).toEqual([]);
     expect(facts.measurement.after).toBeNull();
     expect(facts.averageRoleMinutes).toEqual({ writer: 2 });
     const path = join(cwd, 'runs', `report-${name}`);
@@ -83,7 +77,7 @@ describe('morning report', () => {
         reportHtml: hash(`${path}.html`), reportJson: hash(`${path}.json`), reportMarkdown: hash(`${path}.md`), nightLog: hash(join(cwd, 'runs', log)),
       });
     } finally { ledger.close?.(); }
-    expect(verifyLedger(settings.stateDir).count).toBe(2);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {
@@ -128,12 +122,10 @@ describe('morning report', () => {
         '- 14:40 to 15:55 (1 hour 15 min): the reviewer could not run: Unavailable; Rate limited (3 tries).',
         `- example 1:2 (${key}): unfinished: timed out`,
         '- night restarted at 03:03:45',
-        '- Report wording call failed; used the plain template.',
       ]);
       expect(text).toContain('p/r: 1 call, 1 hour 15 min');
       expect(text).not.toMatch(/\d+ (?:ms|s)\b/);
-      expect(text).toContain('Report wording call failed; used the plain template.');
-      expect(capture).toHaveBeenCalledOnce();
+      expect(capture).not.toHaveBeenCalled();
     } finally { journal.close(); night.close(); }
   });
 
@@ -166,7 +158,7 @@ describe('morning report', () => {
       if (mode === 'signed out') {
         expect(facts.accountIssues).toMatchObject([{ account: 'claude-plan', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
         const shipped = renderReport({ ...facts, shipping: [{ file: 'src/else/index.ts', pr: { url: 'file:///fixture', number: null },
-          gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] }, null);
+          gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] });
         const needs = shipped.split('## Needs you')[1]?.split('## Holes closed')[0]?.trim();
         expect(needs).toMatch(/^- Sign in to Claude: run `claude auth login` — about 1 minute\. Signed out since 22:39; 1 tested survivor is waiting for review\./);
         expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Possible bugs found'));
@@ -213,6 +205,11 @@ describe('morning report', () => {
       const evidence = await collectEvidence(state, 'demo', shift, ['claude-plan']);
       expect(evidence.counts).toMatchObject({ started: 2, unfinished: 2, neverReached: 2 });
       expect(evidence.next).toEqual({ file: ranked.file, rankedBy: 'SonarQube and Git churn' });
+      writeFileSync(join(state, 'analysis.json'), JSON.stringify({ target: 'demo', sha: 'base', source: 'churn-and-mutation', survivors: {},
+        note: 'Could not reach SonarQube or read its metrics; ranked using Git churn and mutation kind only. Git churn unavailable; churn contributed no points.' }));
+      const fallback = await collectEvidence(state, 'demo', shift);
+      expect(fallback.rankingOffReason).toBe('Could not reach SonarQube or read its metrics');
+      expect(fallback.next?.rankedBy).toBe('Git churn and mutation kind');
       expect(evidence.accountIssues[0]?.reviews).toEqual(expect.arrayContaining([{ key: tested, kind: 'test' }, { key: claimed, kind: 'claim' }]));
       const facts: Facts = { ...evidence, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
       expect(renderPage(facts)).toContain('1 tested survivor is waiting for review; 1 checked claim is waiting for review');
@@ -238,6 +235,8 @@ describe('morning report', () => {
       await nightStep(child, 'scout', () => ({ sha: base, batchIds: ['batch:one'] }));
       await nightStep(scout, 'batch:one', () => [item]);
       await nightStep(ship, 'plan', () => ({ sha: base }));
+      await nightStep(ship, `combined:${file}`, () => ({ patch: '@@ -3,0 +4,3 @@\n+it("Subtract instead of adding when requested", () => {\n+  assert();\n+});' }));
+      await nightStep(ship, `verified:${file}`, () => ({ sha, addedTests: 1, addedLines: 3 }));
       await nightStep(ship, `pr-opened:${file}`, () => ({ pr }));
       await nightStep(ship, `shipment:${file}`, () => shipment);
       await nightStep(child, `hunt:1:admitted:${key}`, () => true);
@@ -248,7 +247,9 @@ describe('morning report', () => {
         'Skipped example 17:3 after a permission stop in reviewer.', 'Retried example 17:3 after the permission stop.',
       ]);
       expect(evidence.holes).toEqual([{ key, base, file, line: 17, column: 3, endLine: 17, endColumn: 4,
-        label: 'example 17:3', original: 'a + b', mutation: 'a - b', replacement: '-', mutator: 'ArithmeticOperator' }]);
+        label: 'example 17:3', original: 'a + b', mutation: 'a - b', replacement: '-', mutator: 'ArithmeticOperator',
+        testTitle: 'Subtract instead of adding when requested' }]);
+      expect(evidence.shipping[0]?.detail.tests).toEqual([{ title: 'Subtract instead of adding when requested', survivors: [key] }]);
       const run = vi.fn<CaptureRunner['run']>().mockResolvedValueOnce('committer-time 1577835000\ncommitter-tz +0530\n')
         .mockRejectedValueOnce(new Error('No blame for this line'));
       const checkout = scoutPackage(state, 'demo', 'packages/example');
@@ -311,7 +312,7 @@ describe('morning report', () => {
     } finally { journal.close(); }
   });
 
-  it('accepts one fenced object and falls back independently for unsupported wording', () => {
+  it('uses factual Markdown summaries and preserves raw verification evidence', () => {
     const raw = 'Attempt 1: mutant: Exact mutant at 55:34–55:36 was Survived.';
     const facts = {
       target: 'demo', counts: { started: 1, finished: 1, unfinished: 0, judged: 2, prs: 2 },
@@ -321,23 +322,11 @@ describe('morning report', () => {
       shift: { start: 0 }, finished: 0, ledger: { count: 0 }, measurement: { files: [] },
       failedShipments: [], outstanding: [], pauses: [], waits: [], leftUnfinished: [], incidents: [], models: [], accountIssues: [],
     } as unknown as Facts;
-    expect(wordingInput(facts)).toEqual({ target: 'demo', counts: facts.counts, prs: ['set', 'add'].map((name) => ({
-      function: name, original: 'a + b', mutated: 'a - b', status: 'these changes are now caught by the new tests',
-    })) });
-    const opening = 'The new tests cover arithmetic behavior.';
-    const sentence = 'The set function could have used the wrong operation before, but the new test now catches that.';
-    const fenced = `Here is the result:\n\`\`\`json\n${JSON.stringify({ opening, headline: 'Improved the score.',
-      holes: [sentence, 'The add function still doesn’t catch incorrect arithmetic.'] })}\n\`\`\`\nA note after the object.`;
-    const validated = validatedWording(fenced, facts);
-    expect(validated).toEqual({ opening, headline: null, holes: [sentence, null] });
-    expect(validatedWording(`${fenced}\n${fenced}`, facts)).toBeNull();
-    expect(validatedWording(JSON.stringify({ headline: 'Arithmetic tests landed.', holes: [sentence.replace('set', 'reset'), sentence] }), facts))
-      .toEqual({ opening: null, headline: 'Arithmetic tests landed.', holes: [null, null] });
-    const markdown = renderReport(facts, validated);
-    expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }, null))
+    const markdown = renderReport(facts);
+    expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }))
       .toContain('1 test approved in 1 proposal; 1 PR opened.');
-    expect(markdown).toContain(`${sentence} file:///example/set (SonarQube not run).`);
-    expect(markdown).toContain('The tests now catch a change from `a + b` to `a - b` at add 55:34.');
+    expect(markdown).toContain('With this change in set, the expression would subtract instead of add. A test now fails. file:///example/set');
+    expect(markdown).toContain('With this change in add, the expression would subtract instead of add. A test now fails.');
     expect(markdown).toContain('The new test passed but did not catch the change.');
     expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');
     expect(facts.outcomes[0]?.rejections).toEqual([raw]);

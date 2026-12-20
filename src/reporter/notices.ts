@@ -1,3 +1,4 @@
+import { oneLine } from '../scout/log.js';
 import type { Facts } from './facts.js';
 
 type Hole = Facts['holes'][number];
@@ -88,27 +89,21 @@ function effect(hole: Hole, before: string, after: string, name: string) {
       return `the access would crash when ${optional[1]} is missing`;
     }
   }
-  const returned = /\breturn\s+(true|false|null|-?\d+(?:\.\d+)?|"[^"\r\n]*"|'[^'\r\n]*')\s*(?:;|$)/;
-  const oldLiteral = returned.exec(hole.original)?.[1];
-  const newLiteral = returned.exec(hole.mutation)?.[1];
-  if (oldLiteral && newLiteral && oldLiteral !== newLiteral && hole.original.replace(returned, 'return <literal>') === hole.mutation.replace(returned, 'return <literal>')) {
-    return `${name} would return ${newLiteral} instead of ${oldLiteral}`;
-  }
   return null;
 }
 
-export function markdownCode(text: string): string {
-  const ticks = '`'.repeat(1 + Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)));
-  const padding = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' ') && text.trim()) ? ' ' : '';
-  return `${ticks}${padding}${text}${padding}${ticks}`;
-}
-
-export function mutationSentence(hole: Hole, name: string, location = '',
-  { prose, code } = { prose: (text: string) => text, code: markdownCode }) {
+export function mutationSentence(hole: Hole, name: string, location = '', prose = (text: string) => text) {
   const { before, after } = mutationSpan(hole);
   const consequence = effect(hole, before.trim(), after.trim(), name);
-  const change = !before ? `the code gained ${code(after)}` : !after ? `${code(before)} were removed` : `${code(before)} became ${code(after)}`;
-  const where = prose(consequence?.startsWith(`${name} would `) ? location : ` in ${name}${location}`);
-  if (consequence) return `If ${change}${where}, ${prose(consequence)}. A test now fails.`;
-  return `If ${change}${where}, a test now fails.`;
+  if (consequence) {
+    const context = consequence.startsWith(`${name} would `) ? location : ` in ${name}${location}`;
+    return prose(`With this change${context}, ${consequence}. A test now fails.`);
+  }
+  const title = oneLine(hole.testTitle ?? '').trim();
+  const phrase = /^(return|preserve|keep|include|exclude|reject|accept|throw|handle|use|round|subtract|add|format|parse|start|end|treat|default)s?\s+([^.!?]+)$/i
+    .exec(title.replace(/^should\s+/i, '').replace(/[.!]$/, ''));
+  if (phrase?.[1] && phrase[2]) {
+    return prose(`Without this line${location}, ${name} would no longer ${`${phrase[1]} ${phrase[2]}`.toLowerCase()}. A test now fails.`);
+  }
+  return prose(title ? `Caught by the test “${title}”${location}.` : `A shipped test catches this change in ${name}${location}.`);
 }

@@ -7,7 +7,7 @@ import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
-import { frontStory, renderPage } from './page.js';
+import { frontStory, renderPage, standfirst } from './page.js';
 import { renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
 
@@ -34,13 +34,18 @@ describe('the night edition', () => {
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
     expect(html).toContain('60% → 80%');
     expect(html).toContain('12 files touched');
-    expect(notices).toContain('This line has been here since 2019. Until tonight, no test would notice if it broke.');
-    expect(notices).toContain('Until tonight, no test would notice if this line broke.');
+    expect(notices).toContain('This line has been here since 2019. <a ');
+    expect(notices).toMatch(/^<p>Until tonight, no test would notice if this line broke\.<\/p><div class="notices">/);
+    expect(html.match(/Until tonight, no test would notice/g)).toHaveLength(1);
     expect(notices).toContain('32 │ if ((<u>years + year</u>) !== 0) {');
     expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
     expect(notices).toContain('51 │ if (diff === 0) return <u>0</u>;');
     expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
-    expect(notices).toContain('If <code>years + year</code> became <code>years - year</code> in add, the expression would subtract');
+    expect(notices).toContain('With this change in add, the expression would subtract instead of add. A test now fails.');
+    expect(notices).toContain('Without this line, compareAsc would no longer return 0 for equal dates. A test now fails.');
+    expect(notices).toContain('Caught by the test “Invalid dates and their reference date type”.');
+    expect(html).toContain('<p class="standfirst">Not one got away.</p>');
+    expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in add, <a href="https://example.test/pull/1">PR #1</a>.');
     expect(notices).toContain('SonarQube passed on <code>4f2a91c</code>');
     expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
@@ -91,7 +96,9 @@ describe('the night edition', () => {
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
     expect(html).toContain('<th scope="row">Not out</th><td>1 survivor started but unfinished.');
     expect(html).toContain('3 survivors left. Next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
-    expect(html).not.toMatch(/<h2>(Holes closed|Let go)|Review \d+ PR|Average time|not measured/);
+    expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
+    expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
+    expect(html).not.toMatch(/<h2>(Holes closed|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);
     expect(html.match(/claude auth login/g)).toHaveLength(1);
   });
 
@@ -124,7 +131,8 @@ describe('the night edition', () => {
     expect(needs).toContain('Preserve the date subclass when the amount is invalid.');
     expect(needs).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
     expect(needs).toContain('Review 3 PRs: 26 lines total, tests only — about 3 minutes.');
-    expect(html).toContain('Crew 3/2 in 9.0 hours');
+    expect(html).toContain('Crew 3/1 in 9.0 hours');
+    expect(html).toContain('Third umpire overruled 2</th><td>The reviewer rejected 2 tests.');
     expect(html).toContain('ranked by SonarQube and Git churn');
     expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
     expect(html).toContain('Chai breaks: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
@@ -135,12 +143,13 @@ describe('the night edition', () => {
     expect(wrong).toContain('Restarted at 03:48 after the process was stopped; 21 finished steps kept, nothing redone among those steps.');
     expect(wrong).toContain('Skipped sub after a permission stop in reviewer.');
     expect(wrong).toContain('Retried sub after the permission stop.');
-    expect(wrong).toContain('09:10 — set 1:1');
+    expect(wrong).toContain('09:10 — set line 1');
     expect(html.match(/>Night log<\/a>/g)).toHaveLength(1);
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
-    const letGo = region(html, '<h2>Let go</h2>', '</section>');
-    expect(letGo).toContain('The assertion checks the mock rather than the real return value.');
-    expect(letGo).toContain('Both expressions return the same day.');
+    const harmless = region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
+    expect(harmless).toContain('getDay line 2: Both expressions return the same day.');
+    expect(wrong).toContain('isAfter line 3: The assertion checks the mock rather than the real return value…');
+    expect(html).not.toContain('The new test passed without noticing the mutation.');
     expect(html.match(/The assertion checks the mock/g)).toHaveLength(1);
     expect(html).not.toContain('It cannot support the claim.');
   });
@@ -173,7 +182,7 @@ describe('the night edition', () => {
     expect(needs).toContain('Open <a href="file:///local">Local PR for add</a> and check its branch');
     expect(needs).toContain('Push failed for else: rerun shipping — about 1 minute.');
     expect(needs).not.toContain('Checkout failed');
-    expect(needs).toContain('diff: changed source');
+    expect(needs).not.toContain('diff: changed source');
     expect(needs).toContain('Shipment record is incomplete; Result missing.');
     expect(needs).toContain('Review 1 PR: line count not recorded, tests only — about 1 minute minimum.');
     expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.');
@@ -191,6 +200,51 @@ describe('the night edition', () => {
     expect(html).toContain(`Chai breaks: 1 (${label})</th>`);
   });
 
+  it('chooses the first true standfirst rule and hides it when none applies', () => {
+    const bad = fixture('bad');
+    const good = fixture('good');
+    const rough = fixture('rough');
+    const [issue] = bad.accountIssues;
+    if (!issue) throw new Error('Missing signed-out fixture');
+    expect(standfirst(bad)).toBe('The crew waited at the gate all night. You have the key.');
+    expect(standfirst({ ...bad, accountIssues: [{ ...issue, reviews: [], writer: false }] })).toBe('');
+    expect(standfirst({ ...bad, accountIssues: [{ ...issue, end: bad.finished }] })).toBe('');
+    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3.');
+    expect(standfirst({ ...rough, accountIssues: [issue] })).toBe(standfirst(bad));
+    expect(standfirst({ ...rough, pauses: [], counts: { ...rough.counts, killed: 0 } })).toBe('');
+    expect(standfirst({ ...rough, counts: { ...rough.counts, killed: 0 } })).toBe('');
+    const start = rough.shift.start;
+    const pause = (lengthMs: number) => ({ start, end: start + lengthMs, lengthMs, failures: [] });
+    const clean = { ...rough, outcomes: [], failedShipments: [] };
+    const twoHours = 7_200_000;
+    expect(standfirst({ ...clean, pauses: [pause(twoHours - 1)] })).toBe('Not one got away.');
+    expect(standfirst({ ...clean, pauses: [pause(twoHours)] })).toBe('Rain stopped play for 2 hours. The crew still buried 3.');
+    expect(standfirst(good)).toBe('Not one got away.');
+    const wickets = Array.from({ length: 10 }, (_, index) => ({ key: String(index), label: String(index), verdict: 'stubborn' as const,
+      reason: 'Survived verification.', reviewerReason: null, approvedTests: null, time: start, rejections: [] }));
+    expect(standfirst({ ...clean, pauses: [], outcomes: wickets.slice(1) })).toBe('');
+    expect(standfirst({ ...clean, pauses: [], outcomes: wickets })).toBe('A hard night at the crease.');
+    expect(standfirst({ ...clean, outcomes: wickets })).toBe(standfirst(rough));
+    expect(renderPage({ ...rough, pauses: [] })).not.toContain('<p class="standfirst">');
+    expect(renderPage({ ...bad, shift: { ...bad.shift, rehearsal: true } })).not.toContain('SonarQube ranking was off');
+  });
+
+  it('chooses an individual test, not a PR total, with ties broken by shipment time', () => {
+    const facts = fixture('good');
+    const [first, second, third] = facts.shipping;
+    if (!first?.detail || !second?.detail || !third?.detail) throw new Error('Missing shipment details');
+    const shipping = [
+      { ...first, detail: { ...first.detail, shippedAt: 200, tests: [{ survivors: first.survivors }] } },
+      { ...second, detail: { ...second.detail, shippedAt: 100, tests: [{ survivors: second.survivors }] } },
+      { ...third, survivors: ['a', 'b', 'c'], detail: { ...third.detail, shippedAt: 50, addedTests: 3,
+        tests: ['a', 'b', 'c'].map((key) => ({ survivors: [key] })) } },
+    ];
+    const html = renderPage({ ...facts, shipping });
+    expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in compareAsc, <a href="https://example.test/pull/2">PR #2</a>.');
+    const unknown = { ...third, survivors: ['a', 'b', 'c'], detail: { ...third.detail, addedTests: 3 } };
+    expect(renderPage({ ...facts, shipping: [second, unknown] })).toContain('Player of the match</th><td>Not recorded:');
+  });
+
   it('labels a long network interruption and reports an open provider pause from the recorded timestamps', () => {
     const facts = fixture('bad');
     const start = facts.shift.start;
@@ -204,29 +258,34 @@ describe('the night edition', () => {
     expect(html).not.toContain('Night log</a>');
   });
 
-  it('caps wickets at all out and collapses further let-go entries', () => {
+  it('keeps failed verification in the scorecard and caps displayed reviewer reasons at five', () => {
     const facts = fixture('rough');
+    const stubborn = facts.outcomes.find(({ verdict }) => verdict === 'stubborn');
     const rejected = facts.outcomes.find(({ verdict }) => verdict === 'rejected-by-reviewer');
-    if (!rejected) throw new Error('Missing rejected fixture');
-    const extra = Array.from({ length: 8 }, (_, i) => ({ ...rejected, key: `extra-${String(i)}`, label: `extra-${String(i)}` }));
-    const html = renderPage({ ...facts, outcomes: [...facts.outcomes, ...extra] });
+    if (!rejected || !stubborn) throw new Error('Missing failed-test fixture');
+    const extra = Array.from({ length: 9 }, (_, i) => ({ ...stubborn, key: `extra-${String(i)}`,
+      reviewRejections: i < 5 ? [`Rejected reason ${String(i)}`] : [] }));
+    const html = renderPage({ ...facts, pauses: [], outcomes: [...facts.outcomes, ...extra] });
     expect(html).toContain('Crew 3 all out in 9.0 hours');
     expect(html).toContain('10 survivors tried but not killed');
-    const letGo = region(html, '<h2>Let go</h2>', '</section>');
-    expect(letGo.split('<details>')[0]?.match(/<li>/g)).toHaveLength(5);
-    expect(letGo).toContain('<details><summary>and 6 more</summary>');
+    expect(html).toContain('Third umpire overruled 7');
+    expect(html).toContain('<p class="standfirst">A hard night at the crease.</p>');
+    const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
+    expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(5);
+    expect(wrong).toContain('<details><summary>and 2 more</summary>');
+    expect(wrong).not.toContain('The new test passed without noticing the mutation.');
   });
 
-  it('describes only consequences supported by the mutation and falls back to the replacement', () => {
-    const hole = { key: 'change', label: 'change', line: 1, endLine: 1, column: 8, endColumn: 12 };
-    const text = (original: string, mutation: string, mutator: string, replacement: string, endColumn = 12) =>
-      mutationSentence({ ...hole, endColumn, original, mutation, mutator, replacement }, 'example');
-    expect(text('return true;', 'return false;', 'BooleanLiteral', 'false')).toBe('If `true` became `false`, example would return false instead of true. A test now fails.');
-    expect(text('return a?.b;', 'return a.b;', 'OptionalChaining', 'a.b')).toContain('would crash when a is missing');
-    expect(text('return "hi";', 'return "";', 'StringLiteral', '""')).toContain('would return "" instead of "hi"');
+  it('uses a test title for literal and call changes, and does not invent missing titles', () => {
+    const text = (original: string, mutation: string, testTitle?: string) =>
+      mutationSentence({ key: 'change', label: 'change', original, mutation, ...(testTitle ? { testTitle } : {}) }, 'example');
+    expect(text('return true;', 'return false;', 'Should Accept Invalid Dates')).toBe('Without this line, example would no longer accept invalid dates. A test now fails.');
+    expect(text('return a?.b;', 'return a.b;')).toContain('would crash when a is missing');
+    expect(text('return "hi";', 'return "";', 'Greeting with no name')).toBe('Caught by the test “Greeting with no name”.');
     expect(mutationSentence({ key: 'comparison', label: 'comparison', original: 'return a < b;', mutation: 'return a <= b;',
-      line: 1, endLine: 1, column: 10, endColumn: 11, replacement: '<=' }, 'isBefore')).toBe('If `<` became `<=`, isBefore would treat equal dates as before. A test now fails.');
-    expect(text('return a();', 'return b();', 'MethodExpression', 'b()', 11)).toBe('If `a()` became `b()` in example, a test now fails.');
+      line: 1, endLine: 1, column: 10, endColumn: 11, replacement: '<=' }, 'isBefore')).toBe('With this change, isBefore would treat equal dates as before. A test now fails.');
+    expect(text('return a();', 'return;', 'Keep the supplied default')).toBe('Without this line, example would no longer keep the supplied default. A test now fails.');
+    expect(text('return a();', 'return b();')).toBe('A shipped test catches this change in example.');
   });
 
   it.each([
@@ -268,15 +327,14 @@ describe('the night edition', () => {
       { ...first, pr: { ...first.pr, url: 'https://example.test/?q="&v=<x>' } },
       { ...second, pr: { ...second.pr, url: 'javascript:alert(9)' } }, ...rest,
     ], holes: [{ key: hole.key, label: hole.label, line: 62, column: 10, endLine: 63, endColumn: 15,
-      original: '  return <script>code & "test"\n  continuation;', mutation: '  return 0;', replacement: '0' }, ...holes],
-    wording: { headline: null, opening: null, holes: ['<img src=x onerror=alert(1)>'] },
+      original: '  return <script>code & "test"\n  continuation;', mutation: '  return 0;', replacement: '0', testTitle: '<img src=x onerror=alert(1)>' }, ...holes],
     incidents: [{ time: facts.finished, text: '<script> & "reason"' }] });
     expect(html).toContain('date&lt;&amp;&gt;&quot;&#39;');
     expect(html).toContain('href="./night%20%3C%26%3E%22.log">Night log');
     expect(html).toContain('href="https://example.test/?q=&quot;&amp;v=&lt;x&gt;"');
     expect(html).toContain('&lt;script&gt; &amp; &quot;reason&quot;');
     expect(html).toContain('62 │ return <u>&lt;script&gt;code &amp; &quot;test&quot;</u></code>');
-    expect(html).toContain('<p class="mutation">If <code>&lt;script&gt;code &amp; &quot;test&quot;\n  continuation</code> became <code>0</code>');
+    expect(html).toContain('<p class="mutation">Caught by the test “&lt;img src=x onerror=alert(1)&gt;”.');
     expect(html).not.toMatch(/href="(?:javascript:|\/\/)|<script|<img/);
   });
 

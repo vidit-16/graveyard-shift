@@ -27,7 +27,7 @@
   ],
   "ledger": { "count": 3, "latestHash": null },
   "nightLogName": "night-2026-01-01.log",
-  "wording": null,
   "next": { "file": "src/add/index.ts", "rankedBy": "Git churn and mutation kind" },
+  "rankingOffReason": "No SonarQube project configured",
   "phaseSpans": []
 }

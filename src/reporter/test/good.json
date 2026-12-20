@@ -22,19 +22,18 @@
   ],
   "holes": [
     { "key": "add-a", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "mutator": "ArithmeticOperator", "replacement": "years - year", "year": 2019 },
-    { "key": "compareAsc-a", "label": "compareAsc: equal dates", "line": 51, "original": "  if (diff === 0) return 0;", "mutation": "  if (diff === 0) return -1;" },
+    { "key": "compareAsc-a", "label": "compareAsc: equal dates", "line": 51, "original": "  if (diff === 0) return 0;", "mutation": "  if (diff === 0) return -1;", "testTitle": "Returns 0 for equal dates" },
     { "key": "eachDayOfInterval-a", "label": "eachDayOfInterval: interval end", "line": 75, "column": 14, "endLine": 75, "endColumn": 16, "original": "  while (day <= end) {", "mutation": "  while (day < end) {" },
-    { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "line": 49, "original": "  const start = weekStartsOn ?? 0;", "mutation": "  const start = 0;" },
+    { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "line": 49, "original": "  const start = weekStartsOn ?? 0;", "mutation": "  const start = 0;", "testTitle": "Use the configured start of the week" },
     { "key": "format-a", "label": "format: token processing", "line": 410, "original": "  if (token.length > 1) {", "mutation": "  if (token.length >= 1) {" },
-    { "key": "formatDistanceStrict-a", "label": "formatDistanceStrict: rounding", "line": 148, "original": "  const count = round(value);", "mutation": "  const count = floor(value);" },
+    { "key": "formatDistanceStrict-a", "label": "formatDistanceStrict: rounding", "line": 148, "original": "  const count = round(value);", "mutation": "  const count = floor(value);", "testTitle": "Round to the nearest unit" },
     { "key": "intlFormatDistance-a", "label": "intlFormatDistance: unit selection", "line": 157, "original": "  if (months === 0) {", "mutation": "  if (months !== 0) {" },
     { "key": "isSameDay-a", "label": "isSameDay: normalized dates", "line": 46, "original": "  return left === right;", "mutation": "  return left !== right;" },
-    { "key": "parse-a", "label": "parse: invalid date", "line": 392, "original": "  if (!valid) return constructFrom(reference, NaN);", "mutation": "  if (!valid) return new Date(NaN);" },
-    { "key": "set-a", "label": "set: invalid date", "line": 62, "column": 10, "endLine": 62, "endColumn": 49, "original": "  return constructFrom(options?.in || date, NaN);", "mutation": "  return new Date(NaN);" },
-    { "key": "startOfDay-a", "label": "startOfDay: hours", "line": 37, "original": "  date.setHours(0);", "mutation": "  date.setHours(1);" },
-    { "key": "subDays-a", "label": "subDays: sign", "line": 36, "original": "  return addDays(date, -days);", "mutation": "  return addDays(date, days);" }
+    { "key": "parse-a", "label": "parse: invalid date", "line": 392, "original": "  if (!valid) return constructFrom(reference, NaN);", "mutation": "  if (!valid) return new Date(NaN);", "testTitle": "Invalid dates and their reference date type" },
+    { "key": "set-a", "label": "set: invalid date", "line": 62, "column": 10, "endLine": 62, "endColumn": 49, "original": "  return constructFrom(options?.in || date, NaN);", "mutation": "  return new Date(NaN);", "testTitle": "Preserve the date subclass when returning an invalid date" },
+    { "key": "startOfDay-a", "label": "startOfDay: hours", "line": 37, "original": "  date.setHours(0);", "mutation": "  date.setHours(1);", "testTitle": "Return midnight on the same day" },
+    { "key": "subDays-a", "label": "subDays: sign", "line": 36, "original": "  return addDays(date, -days);", "mutation": "  return addDays(date, days);", "testTitle": "Subtract days from the input date" }
   ],
-  "wording": { "headline": null, "opening": null, "holes": ["A year could have been subtracted by add, but the new test now catches that change.", null, null, null, null, null, null, null, null, null, null, null] },
   "outcomes": [
     { "key": "src/addBusinessDays/index.ts:1:1:claim", "label": "addBusinessDays", "time": 1767296500000, "verdict": "possible-bug", "reason": "An invalid amount can lose the date subclass.", "reviewerReason": "The example matches the checked behavior.", "approvedTests": null, "rejections": [] },
     { "key": "src/getDay/index.ts:2:1:claim", "label": "getDay", "time": 1767296580000, "verdict": "unrealistic", "reason": "The writer’s explanation.", "reviewerReason": "The mocked value cannot come from a real date. This claim does not need a test.", "approvedTests": null, "rejections": [] }

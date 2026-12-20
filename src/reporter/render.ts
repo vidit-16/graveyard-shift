@@ -4,57 +4,12 @@ import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
-import { markdownCode } from './notices.js';
+import { mutationSentence } from './notices.js';
 import { minutes, timelineTotals } from './timeline.js';
 import type { Gate } from '../shipper/index.js';
 
-export type Wording = { opening: string | null; headline: string | null; holes: (string | null)[] };
-
 export function shipmentHole(facts: Facts, shipment: Facts['shipping'][number]) {
   return facts.holes.find(({ key, base }) => (base === undefined || base === shipment.base) && shipment.survivors.includes(key));
-}
-
-export function wordingInput(facts: Facts) {
-  return { target: facts.target, counts: facts.counts, prs: facts.shipping.map((shipment) => {
-    const evidence = shipmentHole(facts, shipment);
-    return shipment.pending || !evidence ? null : { function: fileLabel(shipment.file), original: evidence.original, mutated: evidence.mutation,
-      status: 'these changes are now caught by the new tests' };
-  }) };
-}
-
-const numbers = (text: string) => text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
-const links = (text: string) => text.match(/(?:https?:\/\/|file:\/\/)[^\s)<>"]+/g) ?? [];
-
-export function validatedWording(answer: string | null, facts: Facts): Wording | null {
-  if (!answer) return null;
-  let value: { opening?: unknown; headline?: unknown; holes?: unknown } | null;
-  try { value = JSON.parse(answer) as typeof value; } catch {
-    const markers = answer.match(/^\s*```[^\r\n]*$/gm);
-    const body = /^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/im.exec(answer)?.[1];
-    if (markers?.length !== 2 || body === undefined) return null;
-    try { value = JSON.parse(body) as typeof value; } catch { return null; }
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const input = wordingInput(facts);
-  const allowedNumbers = new Set(numbers(JSON.stringify(input)));
-  const open = /\b(?:still|not caught|(?:don['’]t|doesn['’]t|can['’]t|cannot|never|not) (?:catch(?:es)?|detects?)|uncaught|remain\w*|missing)\b/i;
-  const valid = (text: unknown, sentences: number, recordedNumbers = allowedNumbers) => typeof text === 'string' && text.length > 0 && text.length <= 350 &&
-    oneLine(text) === text && (text.match(/[.!?](?: |$)/g) ?? []).length <= sentences && !open.test(text) &&
-    numbers(text).every((number) => recordedNumbers.has(number)) && !links(text).length &&
-    !['score', 'improv', '%', 'www.', '[', ']', '<', '>', '`'].some((word) => text.toLowerCase().includes(word)) ? text : null;
-  const provided: unknown[] = Array.isArray(value.holes) ? value.holes : [];
-  const opening = valid(value.opening, 2);
-  const headline = valid(value.headline, 1);
-  const gapAge = /\b(?:since|decades?-long|years?-long|months?-long|longstanding|long-standing)\b|\b(?:for|after) (?:[\p{N}\p{L}-]+ ){0,4}(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|ages)\b/iu;
-  const holes = input.prs.map((pr, index) => {
-    if (!pr) return null;
-    const text = valid(provided[index], 1, new Set(numbers(JSON.stringify(pr))));
-    if (!text || gapAge.test(text)) return null;
-    const name = pr.function.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(text) && /\bnow\b/i.test(text) && /\b(?:catch(?:es)?|caught|detects?|spot(?:s)?|flags?)\b/i.test(text)
-      ? text : null;
-  });
-  return opening || headline || holes.some(Boolean) ? { opening, headline, holes } : null;
 }
 
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -90,15 +45,15 @@ function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number
   return `${range}${elapsed}: ${reasons}${next} (${counted(failures.length, 'try', 'tries')}).`;
 }
 
-export function shipmentSentence(facts: Facts, index: number, wording: Wording | null): string {
+function shipmentSentence(facts: Facts, index: number): string {
   const shipment = facts.shipping[index];
   if (!shipment) return '';
   const { file, survivors, pending, detail } = shipment;
   const name = detail?.function ?? fileLabel(file);
   const evidence = shipmentHole(facts, shipment);
   if (pending) return `The PR for ${name} opened, but its final shipment record is incomplete.`;
-  return wording?.holes[index] ?? (evidence ? `The tests now catch a change from ${markdownCode(oneLine(evidence.original))} to ${markdownCode(oneLine(evidence.mutation))} at ${evidence.label}.`
-    : survivors.length ? `The shipped tests were checked against changes in ${name}.` : `No mutant details were recorded for ${name}.`);
+  return evidence ? mutationSentence(evidence, name, evidence.line === undefined ? '' : ` at line ${String(evidence.line)}`, escapeHtml)
+    : survivors.length ? `The shipped tests were checked against changes in ${name}.` : `No mutant details were recorded for ${name}.`;
 }
 
 export function accountActions(facts: Facts) {
@@ -240,19 +195,15 @@ export function problems(facts: Facts) {
   ].sort((a, b) => (a.time || Infinity) - (b.time || Infinity)).map(({ text }) => text);
 }
 
-export function reportWording(facts: Facts) {
-  return facts.wording ? validatedWording(JSON.stringify(facts.wording), facts) : null;
-}
-
-export function renderReport(facts: Facts, wording = reportWording(facts)): string {
+export function renderReport(facts: Facts): string {
   const { counts, measurement, shift, ledger } = facts;
   const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
-  const headline = accountStory?.headline ?? (counts.prs ? wording?.headline ?? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.');
+  const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const bugs = possibleBugs(facts);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
-  return redactSignInFile([`# ${headline}`, accountStory?.lede ?? wording?.opening ?? '',
+  return redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
@@ -264,7 +215,7 @@ export function renderReport(facts: Facts, wording = reportWording(facts)): stri
     '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
       const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';
-      return `${shipmentSentence(facts, index, wording)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
+      return `${shipmentSentence(facts, index)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
     })), '## Possible bugs found',
     bugs.length ? bugs.map(({ label, reason, known }) => `### ${label}\n\n${quote(reason)}${known ? `\n\nAlready reported upstream: ${known.note} ${known.url}` : ''}`).join('\n\n') : 'None reported.',
     '## Let go', list(letGo(facts).flatMap(({ verdict, count, reasons }) => [`${String(count)} ${verdict}`, ...reasons])),

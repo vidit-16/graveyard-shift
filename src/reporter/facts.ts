@@ -5,7 +5,7 @@ import type { Analysis } from '../analyst/index.js';
 import { orderCandidates } from '../hunt/order.js';
 import { timedRoles, type TimedRole, type Timing } from '../night/time.js';
 import type { JournaledAttempt } from '../hunt/attempt.js';
-import type { Outcome } from '../hunt/results.js';
+import { huntIdentity, type Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
 import { accountTracker, remoteAttention, type AccountSignal, type RemoteAccount, type ReviewWork } from '../night/attention.js';
 import type { PriorCoverage } from '../night/coverage.js';
@@ -18,7 +18,7 @@ import type { KnownIssue } from '../scout/target.js';
 import { addedLines, fileLabel } from '../shipper/delivery.js';
 import type { Combined } from '../shipper/combine.js';
 import type { Measurement } from './measure.js';
-import type { Wording } from './render.js';
+import { shippedTests, type ProposalRecord, type ShippedTest } from './shipped-tests.js';
 import { phaseSpans, type Span } from './timeline.js';
 
 export type Shipment = Omit<ShipResult, 'pr'> & { base: string | null; pr: NonNullable<ShipResult['pr']>; pending: boolean;
@@ -47,17 +47,25 @@ function pendingShipment(batch: Row[], file: string, base: string | null, pr: Sh
     survivors: combined?.claims.map(survivorKey) ?? [], dropped: combined?.dropped ?? [] };
 }
 
-type PRFacts = { function: string; openedAt: number | null; addedTests: number | null; addedLines: number | null; mutants: number };
+type PRFacts = { function: string; openedAt: number | null; addedTests: number | null; addedLines: number | null; mutants: number;
+  shippedAt?: number; tests?: ShippedTest[] };
 type MutationPosition = Pick<Survivor, 'column' | 'endLine' | 'endColumn'>;
 
-function shipmentFacts(batch: Row[], shipment: Shipment): PRFacts {
+function shipmentFacts(batch: Row[], shipment: Shipment, approvals: ReadonlyMap<string, Outcome>): PRFacts {
   const { file, pr, survivors } = shipment;
   const opened = batch.find(({ stepId }) => stepId === `pr-opened:${file}`);
+  const finished = batch.find(({ stepId }) => stepId === `shipment:${file}`);
   const repaired = find(batch, `repair-pushed:${file}`) === null;
-  const stats = find(batch, `${repaired ? 'repair-' : ''}verified:${file}`) as { addedTests?: number | null; addedLines?: number | null } | undefined;
+  const stats = find(batch, `${repaired ? 'repair-' : ''}verified:${file}`) as { sha?: string; addedTests?: number | null; addedLines?: number | null } | undefined;
   const combined = find(batch, `combined:${file}`) as Combined | undefined;
+  const plan = find(batch, 'plan') as { files?: { file: string; proposals: ProposalRecord[] }[] } | undefined;
+  const proposals = plan?.files?.find((entry) => entry.file === file)?.proposals;
+  const patch = repaired ? (find(batch, `repair-written:${file}`) as { patch?: string } | undefined)?.patch : combined?.patch;
+  const addedTests = stats?.addedTests ?? (repaired ? null : combined?.testCount ?? null);
+  const tests = stats?.sha && addedTests !== null ? shippedTests(shipment, addedTests, patch ?? '',
+    !repaired && combined && proposals ? { combined, proposals, approvals } : undefined) : [];
   return { function: fileLabel(file), openedAt: pr.openedAt ?? (opened ? Date.parse(opened.updatedAt) : null), mutants: new Set(survivors).size,
-    addedTests: stats?.addedTests ?? (repaired ? null : combined?.testCount ?? null),
+    ...(finished ? { shippedAt: Date.parse(finished.updatedAt) } : {}), ...(tests.length ? { tests } : {}), addedTests,
     addedLines: stats?.addedLines ?? (repaired || !combined?.patch ? null : addedLines(combined.patch)) };
 }
 
@@ -67,8 +75,16 @@ function gateEvidence(batch: Row[], { file }: Shipment) {
   return { repairAttempted, ...(gate?.reason ? { gateReason: gate.reason } : {}) };
 }
 
-function shipments(rows: Row[], shift: Shift) {
+function shipments(rows: Row[], hunt: Row[], shift: Shift) {
   const all = successful(rows);
+  const approvedByBase = new Map<string, Map<string, Outcome>>();
+  for (const { result } of successful(hunt).filter(({ stepId }) => stepId.startsWith('src/'))) {
+    const outcome = result as Outcome;
+    if (outcome.verdict !== 'approved') continue;
+    const approvals = approvedByBase.get(outcome.sha) ?? new Map<string, Outcome>();
+    approvals.set(huntIdentity(outcome.key, outcome.promptHash), outcome);
+    approvedByBase.set(outcome.sha, approvals);
+  }
   const result = new Map<string, Shipment & { detail: PRFacts }>();
   for (const row of inShift(all, shift)) {
     if (!row.stepId.startsWith('pr-opened:')) continue;
@@ -79,7 +95,7 @@ function shipments(rows: Row[], shift: Shift) {
     const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
     const final = find(batch, `shipment:${file}`) as ShipResult | undefined;
     const shipment = final ? { ...final, base, pr, pending: false } : pendingShipment(batch, file, base, pr);
-    result.set(pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment) });
+    result.set(pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment, approvedByBase.get(base ?? '') ?? new Map()) });
   }
   // A PR opened before this shift may have finished a recovered shipment during it.
   for (const row of inShift(all, shift)) {
@@ -89,7 +105,7 @@ function shipments(rows: Row[], shift: Shift) {
     const batch = all.filter(({ epochId }) => epochId === row.epochId);
     const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
     const shipment = { ...final, base, pr: final.pr, pending: false };
-    result.set(final.pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment) });
+    result.set(final.pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment, approvedByBase.get(base ?? '') ?? new Map()) });
   }
   return [...result.values()];
 }
@@ -108,14 +124,19 @@ function pushFailures(rows: Row[], shift: Shift): PushFailure[] {
   return [...failures.values()];
 }
 
-function nextSurvivor(stateDir: string, target: string, sha: string | null, items: Survivor[], outstanding: string[]): NextSurvivor | undefined {
-  if (!outstanding.length) return;
-  let analysis: Pick<Analysis, 'source' | 'survivors'> | undefined;
+type Ranking = Pick<Analysis, 'source' | 'survivors'> & { note?: string };
+function savedRanking(stateDir: string, target: string, sha: string | null): Ranking | undefined {
   try {
-    const saved = JSON.parse(readFileSync(join(stateDir, 'analysis.json'), 'utf8')) as (Partial<Omit<Analysis, 'source'>> & { source?: string }) | null;
+    const saved = JSON.parse(readFileSync(join(stateDir, 'analysis.json'), 'utf8')) as (Partial<Omit<Analysis, 'source'>> & { source?: unknown }) | null;
     if (saved?.target === target && saved.sha === sha && saved.survivors &&
-      (saved.source === 'sonar-and-churn' || saved.source === 'churn-and-mutation')) analysis = { source: saved.source, survivors: saved.survivors };
+      (saved.source === 'sonar-and-churn' || saved.source === 'churn-and-mutation')) {
+      return { source: saved.source, survivors: saved.survivors, ...(typeof saved.note === 'string' ? { note: saved.note } : {}) };
+    }
   } catch { /* Hunt can run without an analysis. */ }
+}
+
+function nextSurvivor(analysis: Ranking | undefined, items: Survivor[], outstanding: string[]): NextSurvivor | undefined {
+  if (!outstanding.length) return;
   const remaining = new Set(outstanding);
   const first = orderCandidates(items.flatMap((item) => {
     const key = survivorKey(item);
@@ -199,6 +220,8 @@ function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
     reason: outcome.coveredBy ? `Covered by the test for ${labelFor(outcome.coveredBy)}.`
       : outcome.explanation ?? outcome.review?.reason ?? verification?.evidence ?? 'No additional evidence.',
     approvedTests: outcome.verdict === 'approved' && verification?.verdict === 'accepted' ? verification.addedTests ?? null : null,
+    reviewRejections: outcome.attempts.flatMap(({ verification: check, review }) =>
+      check?.verdict === 'accepted' && review?.decision === 'reject' ? [review.reason] : []),
     rejections: outcome.attempts.flatMap(({ number, verification: check, review }) => [
       ...(check?.verdict === 'rejected' ? [`Attempt ${String(number)}: ${check.failedCheck}: ${check.evidence}`] : []),
       ...(review?.decision === 'reject' ? [`Attempt ${String(number)}: Reviewer rejected: ${review.reason}`] : []),
@@ -227,13 +250,14 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
-export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes'> & {
+export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes'> & {
+  outcomes: (Omit<Evidence['outcomes'][number], 'reviewRejections'> & { reviewRejections?: string[] })[];
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
   holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
     Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string })[];
   waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
-  timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; wording?: Wording | null;
+  timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string;
 };
 export type Incident = { time: number; text: string };
 
@@ -340,7 +364,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     const reported = new Set(accountIssues.filter(({ end }) => end === null).flatMap(({ reviews }) => reviews.map(({ key }) => key)));
     signedOutReviewer.reviews.push(...pendingReviews(hunt, shift, admitted, resolved).filter(({ key }) => !reported.has(key)));
   }
-  const shipping = shipments(ship, shift);
+  const shipping = shipments(ship, hunt, shift);
   const resolvedShips = shipping.filter(({ pending }) => !pending);
   const holes = [...new Set(resolvedShips.map(({ base }) => base))].flatMap((base) => {
     if (!base) return [];
@@ -353,7 +377,11 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       const item = unique.get(key);
       if (!item) return [];
       const { file, line, column, endLine, endColumn, originalLine, mutatedLine, replacement, mutatorName } = item;
-      return [{ key, base, file, line, column, endLine, endColumn, label: labels(key), original: originalLine, mutation: mutatedLine, replacement, mutator: mutatorName }];
+      const titles = new Set(resolvedShips.filter((ship) => ship.base === base).flatMap(({ detail }) =>
+        detail.tests?.flatMap(({ title, survivors }) => title && survivors.includes(key) ? [title] : []) ?? []));
+      const testTitle = titles.size === 1 ? [...titles][0] : undefined;
+      return [{ key, base, file, line, column, endLine, endColumn, label: labels(key), original: originalLine, mutation: mutatedLine,
+        replacement, mutator: mutatorName, ...(testTitle ? { testTitle } : {}) }];
     });
   });
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
@@ -368,9 +396,13 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const shippedMutants = new Set(resolvedShips.flatMap(({ base, survivors: items }) => items.map((key) => JSON.stringify([base, key]))));
   const testCounts = shipping.flatMap(({ detail }) => detail.addedTests === null ? [] : [detail.addedTests]);
   const lineCounts = shipping.flatMap(({ detail }) => detail.addedLines === null ? [] : [detail.addedLines]);
+  const ranking = savedRanking(stateDir, target, sha);
+  const rankingOffReason = ranking?.source !== 'sonar-and-churn'
+    ? /(?:^|\. )([^.;]+); ranked using Git churn and mutation kind only\./.exec(ranking?.note ?? analysis)?.[1] : undefined;
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
+    ...(rankingOffReason ? { rankingOffReason } : {}),
     pauses: pauseGroups, waits, leftUnfinished, accountIssues, phaseSpans: phaseSpans(night),
-    next: nextSurvivor(stateDir, target, sha, survivors, outstanding) ?? null,
+    next: nextSurvivor(ranking, survivors, outstanding) ?? null,
     pushFailures: pushFailures(ship, shift), averageRoleMinutes: averageRoleMinutes(childSteps, ship, shipping),
     waitingReviews: pendingReviews(hunt, shift, admitted, resolved),
     counts: { started: admitted.size, finished: admitted.size - leftUnfinished.length, unfinished: leftUnfinished.length,

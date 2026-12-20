@@ -40,7 +40,7 @@ it.each(['state', 'temp', 'project', null])('checks available disk blocks agains
   expect(stat.mock.calls.flat()).toEqual(low ? directories.slice(0, directories.indexOf(low) + 1) : directories);
 });
 
-it.each(['before', 'after'])('resumes %s report sealing without redoing wording or adding a second seal', async (cut) => {
+it.each(['before', 'after'])('resumes %s report sealing without a model call or a second seal', async (cut) => {
   const cwd = mkdtempSync(join(tmpdir(), 'gs-report-restart-'));
   const shift = { date: '2026-07-11', start: Date.now(), deadline: Date.now() + 60_000, roundSize: 1, max: null };
   mkdirSync(join(cwd, 'targets'));
@@ -48,7 +48,7 @@ it.each(['before', 'after'])('resumes %s report sealing without redoing wording 
   const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
     GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_REPORT_MODEL: 'p/report' }, cwd);
   const runner = {
-    capture: vi.fn(() => Promise.resolve({ stdout: JSON.stringify({ outcome: { status: 'completed' }, final_text: '{}' }), stderr: '', code: 0, signal: null })),
+    capture: vi.fn(() => Promise.reject(new Error('unexpected report model call'))),
     run: vi.fn(() => Promise.reject(new Error('unexpected measurement'))),
   };
   const report = join(cwd, 'runs', `report-${shift.date}-demo`);
@@ -69,7 +69,7 @@ it.each(['before', 'after'])('resumes %s report sealing without redoing wording 
       expect(await first.completedResult('report-publication')).toBeDefined();
     } finally { first.close(); }
     const anchor = verifyLedger(settings.stateDir);
-    expect(anchor.count).toBe(cut === 'before' ? 1 : 2);
+    expect(anchor.count).toBe(cut === 'before' ? 0 : 1);
     expect(files.map((file) => existsSync(file))).toEqual(Array<boolean>(3).fill(cut === 'after'));
     const existing = cut === 'after' ? files.map((file) => {
       utimesSync(file, 1_600_000_000, 1_600_000_000);
@@ -78,10 +78,10 @@ it.each(['before', 'after'])('resumes %s report sealing without redoing wording 
     const resumed = await open();
     try { await runReporter(cwd, settings, resumed, shift, runner); }
     finally { resumed.close(); }
-    expect(runner.capture).toHaveBeenCalledOnce();
+    expect(runner.capture).not.toHaveBeenCalled();
     expect(runner.run).not.toHaveBeenCalled();
     expect(files.every((file) => readFileSync(file, 'utf8').length > 0)).toBe(true);
-    expect(verifyLedger(settings.stateDir).count).toBe(2);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
     if (existing) {
       expect(files.map((file) => ({ text: readFileSync(file, 'utf8'), modified: statSync(file).mtimeMs }))).toEqual(existing);
       expect(verifyLedger(settings.stateDir)).toEqual(anchor);
