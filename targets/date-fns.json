@@ -6,9 +6,18 @@
   "addStryker": "npx --yes pnpm@10 add -D -w @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1",
   "mutate": ["src/**/index.ts", "!src/locale/**", "!src/fp/**", "!src/_lib/**", "!src/tp/**"],
   "testCommand": "npx vitest run -c vitest.stryker.config.ts",
+  "upstreamRepo": "date-fns/date-fns",
   "knownIssues": [{
     "function": "addBusinessDays",
     "note": "A fix is already open upstream.",
     "url": "https://github.com/date-fns/date-fns/pull/4349"
+  }, {
+    "function": "eachHourOfInterval",
+    "note": "Section C6 reports incorrect hours when the endpoint falls in a repeated hour.",
+    "url": "https://github.com/date-fns/date-fns/issues/4452"
+  }, {
+    "function": "eachMinuteOfInterval",
+    "note": "This PR fixes repeated-hour handling for minute intervals.",
+    "url": "https://github.com/date-fns/date-fns/pull/4496"
   }]
 }

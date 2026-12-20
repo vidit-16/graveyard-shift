@@ -12,9 +12,11 @@ import { makeTempDir } from '../temp-dir.js';
 import { callTirion, retryPermission, type CallOptions, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
+import type { BugDecision } from './bug.js';
+
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
 export type ReviewCall = { reply: TirionReply | null; error: string | null; model?: string };
-export type Review = (Decision | { decision: 'unreviewed'; reason: string }) & {
+export type Review = (Decision | BugDecision | { decision: 'unreviewed'; reason: string }) & {
   model: string;
   promptHash: string;
   calls: ReviewCall[];
@@ -73,7 +75,7 @@ export function snapshot(root: string, omit?: string): string {
 
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
   packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork,
-  options: CallOptions = {}): Promise<ReviewCall & { decision: Decision | null }> {
+  options: CallOptions = {}, parse: (answer: string | null) => Decision | BugDecision = parseDecision): Promise<ReviewCall & { decision: Decision | BugDecision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const prefix = join(tmpdir(), 'gs-review-');
   let copy = makeTempDir(prefix);
@@ -108,7 +110,7 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
       return { ...actual, decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
     }
     try {
-      return { ...actual, decision: parseDecision(reply.answer), reply, error: null };
+      return { ...actual, decision: parse(reply.answer), reply, error: null };
     } catch (error) {
       return { ...actual, decision: null, reply, error: error instanceof Error ? error.message : String(error) };
     }

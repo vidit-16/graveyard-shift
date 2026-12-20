@@ -298,7 +298,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             let pending = await journal.completedResult(decisionId) as Pending | undefined;
             if (!pending) {
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
-                testCommand: target.testCommand, survivor, identity, others: candidates.filter((candidate) =>
+                projectDir, target, survivor, identity, others: candidates.filter((candidate) =>
                   candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item),
                 writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog,
                 callOptions(role) {

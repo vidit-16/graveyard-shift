@@ -4,8 +4,13 @@ import type { Verification } from '../verifier/index.js';
 import type { WriterResult } from '../writer/index.js';
 import type { Review } from '../reviewer/index.js';
 
+import { createHash } from 'node:crypto';
+import { bugVerdicts } from '../reviewer/bug.js';
+import type { UpstreamSearch } from './upstream.js';
+import type { RunReceipt } from '../verifier/reproduction.js';
+
 export type Claim = { verdict: 'equivalent-claimed' | 'unrealistic-claimed' | 'possible-bug-claimed'; explanation: string };
-export const verdicts = ['approved', 'covered', 'equivalent', 'unrealistic', 'possible-bug', 'stubborn', 'rejected-by-reviewer', 'disputed', 'unreviewed'] as const;
+export const verdicts = ['approved', 'covered', 'equivalent', 'unrealistic', ...bugVerdicts, 'not-reproduced', 'stubborn', 'rejected-by-reviewer', 'disputed', 'unreviewed'] as const;
 type WriterRejection = { verdict: 'rejected'; failedCheck: 'writer'; evidence: string };
 
 export type Attempt = {
@@ -13,6 +18,8 @@ export type Attempt = {
   writer: WriterResult;
   writerModel: string;
   patchSha256?: string;
+  reproduction?: RunReceipt;
+  upstream?: UpstreamSearch;
   review?: Review;
 } & ({ verification: Verification | WriterRejection } | { verification: null; claim: Claim });
 
@@ -21,7 +28,7 @@ export type Outcome = {
   target: string;
   sha: string;
   promptHash: string;
-  verdict: (typeof verdicts)[number];
+  verdict: (typeof verdicts)[number] | 'possible-bug'; // Older journal and ledger entries remain readable.
   explanation?: string;
   coveredBy?: string;
   attempts: Attempt[];
@@ -30,6 +37,10 @@ export type Outcome = {
 
 export function huntIdentity(key: string, promptHash: string): string {
   return `${key}:${promptHash}`;
+}
+
+export function verdictReceiptId({ target, sha, key, promptHash }: Outcome): string {
+  return createHash('sha256').update(JSON.stringify([target, sha, key, promptHash])).digest('hex');
 }
 
 function artifactKey(key: string): string {

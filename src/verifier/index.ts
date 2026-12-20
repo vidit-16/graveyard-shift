@@ -38,12 +38,16 @@ function shortEvidence(error: unknown): string {
   return text.length > 2000 ? `${text.slice(0, 1999)}…` : text;
 }
 
-function testRunner(runner: Runner, cwd: string, testCommand: string) {
+export function testRequest(cwd: string, testCommand: string, options: string[]) {
   const [command, ...args] = testCommand.trim().split(/\s+/);
-  return (options: string[]) => runner.run({ command: command || 'npx', args: [...args, ...options], cwd });
+  return { command: command || 'npx', args: [...args, ...options], cwd };
 }
 
-function testReport(cwd: string, testFile?: string) {
+function testRunner(runner: Runner, cwd: string, testCommand: string) {
+  return (options: string[]) => runner.run(testRequest(cwd, testCommand, options));
+}
+
+export function testReport(cwd: string, testFile?: string) {
   // Keep the command argument relative: the encoded attempt path contains %,
   // which the Windows package-command shim deliberately refuses.
   const output = 'node_modules/.graveyard-vitest.json';
@@ -63,6 +67,7 @@ function readTestReport(report: string) {
   const passed: string[] = [];
   const filterNames = new Map<string, Set<string>>();
   const failures: string[] = [];
+  const assertionErrors: string[] = [];
   for (const suite of json.testResults) {
     let failed = false;
     for (const { status, fullName, ancestorTitles, title, failureMessages } of suite.assertionResults) {
@@ -77,12 +82,14 @@ function readTestReport(report: string) {
       }
       if (status === 'failed') {
         failed = true;
-        failures.push(`${fullName}: ${failureMessages?.join('\n') || 'No error details reported.'}`);
+        const detail = `${fullName}: ${failureMessages?.join('\n') || 'No error details reported.'}`;
+        failures.push(detail);
+        if (failureMessages?.some((message) => message.startsWith('AssertionError:'))) assertionErrors.push(detail);
       }
     }
     if (!failed && suite.status === 'failed' && suite.message) failures.push(`${suite.name ?? 'Test file'}: ${suite.message}`);
   }
-  return { passed, filterNames, failure: failures.join('\n') };
+  return { passed, filterNames, failure: failures.join('\n'), failed: failures.length, assertionErrors };
 }
 
 async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string, options: string[] = []) {

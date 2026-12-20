@@ -11,7 +11,11 @@ import type { Role } from '../scout/log.js';
 import { capturePassingTests, changedTestProblem, verify } from '../verifier/index.js';
 import { testFileFor, writeTest, type Failure, type WriterRun } from '../writer/index.js';
 import { ModelInterruption, type CallOptions } from '../tirion.js';
-import { hasCodeExample } from './code-example.js';
+import type { Target } from '../scout/target.js';
+import { reproduce } from '../verifier/reproduction.js';
+import { codeExample } from './code-example.js';
+import { checkUpstream } from './upstream.js';
+import { fileLabel } from '../shipper/delivery.js';
 import type { Attempt, Claim } from './results.js';
 
 export type JournaledAttempt = { attempt: Attempt; diff: string | null; readyAt?: number };
@@ -77,8 +81,12 @@ function readClaim(answer: string | null): Claim | { problem: string } | undefin
   const marker = (['EQUIVALENT:', 'UNREALISTIC:', 'POSSIBLE BUG:'] as const).find((prefix) => text.startsWith(prefix));
   if (!marker) return undefined;
   const explanation = text.slice(marker.length).trimStart();
-  if (marker === 'POSSIBLE BUG:' && !hasCodeExample(explanation)) {
-    return { problem: 'POSSIBLE BUG claim is missing a code example. Include a minimal fenced example showing the actual and expected results.' };
+  if (marker === 'POSSIBLE BUG:') {
+    if (!codeExample(explanation)) return { problem: 'POSSIBLE BUG claim is missing a code example. Include a fenced standalone Vitest test asserting the promised result.' };
+    const lines = explanation.split('\n').map((line) => line.trim());
+    if (!['Promise:', 'When:'].every((prefix) => lines.some((line) => line.startsWith(prefix) && line.slice(prefix.length).trim()))) {
+      return { problem: 'POSSIBLE BUG claim needs a Promise: quotation and a plain one-line When: condition.' };
+    }
   }
   if (!explanation) return undefined;
   const verdict = marker === 'EQUIVALENT:' ? 'equivalent-claimed'
@@ -87,9 +95,10 @@ function readClaim(answer: string | null): Claim | { problem: string } | undefin
 }
 
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
-  worktree: string, testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
+  worktree: string, projectDir: string, target: Target, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
   log: RoleLog, step: Step, read: ReadStep, handoff: Handoff, identity: string,
   source?: { role: 'verifier' | 'reviewer'; stepId: string }, others?: readonly Survivor[], callOptions?: () => CallOptions): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
+  const { testCommand } = target;
   const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
     failureReason?: (result: T) => string | undefined): Promise<T> => {
     const clock = role === 'writer' ? settings.plan?.activeTime ?? Date.now : Date.now;
@@ -176,12 +185,21 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
 
       // A saved write from before the interruption check can still be replayed.
       const claim = status === 'completed' && !limit ? readClaim(writer.answer) : undefined;
-      if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null, readyAt: Date.now() };
+      if (claim && 'verdict' in claim) {
+        if (claim.verdict !== 'possible-bug-claimed') return { attempt: { ...attempt, verification: null, claim }, diff: null, readyAt: Date.now() };
+        const { receipt, problem } = await reproduce(runner, git, projectDir, worktree, target, testFile, codeExample(claim.explanation) ?? '');
+        const evidence = receipt ? { reproduction: receipt } : {};
+        if (problem) return { attempt: { ...attempt, ...evidence, verification: { verdict: 'rejected', failedCheck: 'writer', evidence: problem } }, diff: null };
+        if (receipt?.result === 'not-reproduced') return { attempt: { ...attempt, ...evidence, verification: null, claim }, diff: null };
+        const upstream = await checkUpstream(target, fileLabel(survivor.file));
+        return { attempt: { ...attempt, ...evidence, verification: null, claim, upstream }, diff: null, readyAt: Date.now() };
+      }
 
       const evidence = claim?.problem ?? (limit ? `Tirion reached ${limit} without changing files.`
         : `Tirion completed without changing files or providing a claim.${writer.answer ? ` Reply: ${writer.answer.slice(0, 1000)}` : ''}`);
       return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'writer', evidence } }, diff: null };
-    }, ({ attempt: { verification } }) => verification?.failedCheck ? `rejected (${verification.failedCheck})` : verification?.verdict ?? 'claim passed to review',
+    }, ({ attempt: { verification, reproduction } }) => verification?.failedCheck ? `rejected (${verification.failedCheck})`
+      : reproduction?.result === 'not-reproduced' ? 'not reproduced' : verification?.verdict ?? 'claim passed to review',
     ({ attempt: { verification } }) => verification?.verdict === 'rejected' ? verification.evidence : undefined);
   });
   return { ...verified, stepId };

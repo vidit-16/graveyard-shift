@@ -7,7 +7,7 @@ function fenceOn(line: string): { width: number; suffix: string } | undefined {
   return { width: end - start, suffix: line.slice(end) };
 }
 
-export function hasCodeExample(text: string): boolean {
+export function codeExample(text: string): string | undefined {
   // Keep the separators: a fence can start after any JS line terminator, but
   // the opening info string ends only at LF or CRLF and cannot contain CR or backticks.
   const lines = text.split(/(\r\n|[\r\n\u2028\u2029])/);
@@ -41,10 +41,8 @@ export function hasCodeExample(text: string): boolean {
   let consumed = -1;
   for (const { opening, body, closing } of matches.reverse()) {
     if (opening <= consumed) continue;
-    for (let i = body; i < closing; i += 2) {
-      if (lines[i]?.trim()) return true;
-    }
+    const code = lines.slice(body, closing).join('').trim();
+    if (code) return code;
     consumed = closing;
   }
-  return false;
 }

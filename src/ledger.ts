@@ -9,7 +9,7 @@ import { createPromotionLedger, createPromotionLedgerSqliteStore, verifyPromotio
   type PromotionChainVerification, type PromotionLedger } from '@future-agi/omega-core/harness-os-runtime';
 import type { ModelSettings } from './config.js';
 import { crew } from './crew.js';
-import { approvedPatch, type Attempt, type Outcome } from './hunt/results.js';
+import { approvedPatch, verdictReceiptId, type Attempt, type Outcome } from './hunt/results.js';
 import type { ModelCall } from './night/limits.js';
 import type { ShipResult } from './shipper/index.js';
 import { verifierChecks } from './verifier/index.js';
@@ -19,6 +19,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 
 const actions: Record<Outcome['verdict'], PromotionDecisionKind> = {
   approved: 'promote', covered: 'promote', equivalent: 'reject', unrealistic: 'reject', 'possible-bug': 'reject', stubborn: 'reject',
+  bug: 'reject', 'known-upstream': 'reject', 'not-a-bug': 'reject', 'needs-maintainer': 'needs_human', 'not-reproduced': 'reject',
   'rejected-by-reviewer': 'reject', disputed: 'needs_human', unreviewed: 'oracle_insufficient',
 };
 
@@ -117,7 +118,7 @@ export function recordModelCall(stateDir: string, target: string, night: string,
 /** Hunt holds its state-owner lock across the idempotency check and append. */
 export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: string | null,
   writer: ModelSettings, reviewer: ModelSettings): { count: number; latestHash: string | null } {
-  const id = digest(JSON.stringify([outcome.target, outcome.sha, outcome.key, outcome.promptHash]));
+  const id = verdictReceiptId(outcome);
   const prior = requireIntact(ledger);
   if (prior.entries.some(({ decision }) => decision.id === id)) return { count: prior.count, latestHash: prior.latestHash };
   const subject = { kind: 'graveyard-shift-survivor', id: outcome.key, ref: outcome.sha };
@@ -125,6 +126,9 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
     ? [{ id: 'covered', assertions: [`The approved test for ${outcome.coveredBy} killed this survivor.`], status: 'passed' }]
     : outcome.attempts.flatMap(checksFor);
   const finalAttempt = outcome.attempts.at(-1);
+  if ((outcome.verdict === 'bug' || outcome.verdict === 'known-upstream') && finalAttempt?.reproduction?.result !== 'reproduced') {
+    throw new Error('A bug verdict cannot be sealed without a reproduced run receipt.');
+  }
   const patchSha256 = diff === null ? null : digest(outcome.verdict === 'approved' ? approvedPatch(outcome, diff) : diff);
   const reason = outcome.review?.reason ?? outcome.explanation ?? 'No reviewable test or claim.';
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-hunt', subject, checks,
@@ -132,6 +136,10 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
       approvedTests: outcome.verdict === 'approved' && finalAttempt?.verification?.verdict === 'accepted'
         ? finalAttempt.verification.addedTests ?? null : null,
       promptHash: outcome.promptHash, coveredBy: outcome.coveredBy ?? null, patchSha256, reviewerReason: outcome.review?.reason ?? null,
+      bugDecision: outcome.review && (outcome.review.decision === 'bug' || outcome.review.decision === 'known-upstream')
+        ? outcome.review.decision === 'bug' ? { promise: outcome.review.promise, when: outcome.review.when } : { upstream: outcome.review.upstream } : null,
+      reproductions: outcome.attempts.flatMap(({ number, reproduction, upstream }) => reproduction
+        ? [{ number, ...reproduction, upstream: upstream ?? null }] : []),
       patches: outcome.attempts.map(({ number, patchSha256 }) => ({ number, sha256: patchSha256 ?? null })) },
     metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
       number, writerModel, writer: writer.tokens, reviewerModel: review?.model ?? null,

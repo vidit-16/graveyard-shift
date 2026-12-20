@@ -25,7 +25,9 @@ const survivor = { ...mutation, key: survivorKey(mutation) };
 const sibling = { ...survivor, line: 12, endLine: 12, key: '' };
 sibling.key = survivorKey(sibling);
 const diff = 'diff --git a/pkgs/core/src/add/test.ts b/pkgs/core/src/add/test.ts\n@@ -1,0 +2 @@\n+new test\n';
-const bugExplanation = 'The docs say “returns the sum”.\n```ts\nadd(1, 2); // actual: -1; expected: 3\n```';
+const bugExplanation = 'The docs disagree.\nPromise: “returns the sum”.\nWhen: adding 1 and 2.\n```ts\nimport { it, expect } from "vitest";\nimport { add } from "./index.js";\nit("adds", () => expect(add(1, 2)).toBe(3));\n```';
+const bugDecision = response({ outcome: { status: 'completed' }, final_text: JSON.stringify({ decision: 'bug',
+  reason: 'The current code returns the wrong sum', promise: 'returns the sum', when: 'adding 1 and 2' }) });
 
 type Captured = Awaited<ReturnType<CaptureRunner['capture']>>;
 
@@ -45,6 +47,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
   let missingMutant: boolean;
   let survivedMutant: boolean;
   let headEntries: string;
+  let reproduction: 'fails' | 'passes' | 'load-error';
   let runner: CaptureRunner;
   let captureOverride: ((call: number) => Captured) | undefined;
   let reviewOverride: ((call: number, request: Command) => Captured) | undefined;
@@ -69,13 +72,14 @@ describe('Hunt', { timeout: 15_000 }, () => {
     missingMutant = false;
     survivedMutant = false;
     headEntries = '';
+    reproduction = 'fails';
     captureOverride = undefined;
     reviewOverride = undefined;
     mkdirSync(settings.stateDir);
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ target: 'date-fns', sha, survivors: [survivor] }));
     mkdirSync(join(root, 'targets'));
     mkdirSync(join(root, 'templates'));
-    writeFileSync(join(root, 'targets', 'date-fns.json'), JSON.stringify(loadTarget(process.cwd(), 'date-fns')));
+    writeFileSync(join(root, 'targets', 'date-fns.json'), JSON.stringify({ ...loadTarget(process.cwd(), 'date-fns'), upstreamRepo: undefined }));
     for (const file of ['writer-prompt.md', 'reviewer-prompt.md', 'stryker.gs.mjs.template', 'vitest.stryker.config.ts.template']) {
       writeFileSync(join(root, 'templates', file), readFileSync(join('templates', file), 'utf8').replaceAll('\r\n', '\n'));
     }
@@ -120,6 +124,16 @@ describe('Hunt', { timeout: 15_000 }, () => {
         await Promise.resolve();
         calls.push(request);
         if (request.tirionRole === 'reviewer') return reviewOverride?.(reviews().length, request) ?? reviewReply('approve');
+        if (!request.tirionRole) {
+          const output = request.args.find((arg) => arg.startsWith('--outputFile='))?.slice('--outputFile='.length) ?? '';
+          expect(request.cwd).toContain('gs-repro-');
+          expect(request.args).toContain('src/add/test.ts');
+          expect(readFileSync(join(request.cwd, 'src', 'add', 'test.ts'), 'utf8')).toContain('expect(add(1, 2)).toBe(3)');
+          const test = { fullName: 'adds', status: reproduction === 'passes' ? 'passed' : 'failed',
+            failureMessages: reproduction === 'fails' ? ['AssertionError: expected -1 to be 3'] : ['TypeError: invalid call'] };
+          writeFileSync(join(request.cwd, output), JSON.stringify({ testResults: [{ assertionResults: [test] }] }));
+          return { code: reproduction === 'passes' ? 0 : 1, signal: null, stdout: '', stderr: '' };
+        }
         const call = prompts().length;
         edited = call > failUntil;
         return captureOverride?.(call) ?? response({ final_text: 'Checks negative inputs.',
@@ -720,7 +734,6 @@ describe('Hunt', { timeout: 15_000 }, () => {
 
   it.each([
     ['EQUIVALENT', 'equivalent', 'Same result.'], ['UNREALISTIC', 'unrealistic', 'Requires undocumented inputs.'],
-    ['POSSIBLE BUG', 'possible-bug', bugExplanation],
   ])('records an approved %s revision as %s in the outcome and ledger', async (marker, verdict, explanation) => {
     captureOverride = (call) => {
       edited = call === 1;
@@ -884,10 +897,10 @@ describe('Hunt', { timeout: 15_000 }, () => {
   });
 
   it.each([
-    ['EQUIVALENT', 'equivalent', 'medium'], ['UNREALISTIC', 'unrealistic', 'medium'], ['POSSIBLE BUG', 'possible-bug', 'high'],
+    ['EQUIVALENT', 'equivalent', 'medium'], ['UNREALISTIC', 'unrealistic', 'medium'],
   ] as const)('records %s plus the reason without retries or verification', async (marker, verdict, effort) => {
     failUntil = 2;
-    const explanation = marker === 'POSSIBLE BUG' ? bugExplanation : 'The two branches produce the same documented value.\nHere is why.';
+    const explanation = 'The two branches produce the same documented value.\nHere is why.';
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `${marker}: ${explanation}` });
     expect(await hunt()).toMatchObject([{ verdict, explanation, attempts: [{ number: 1, verification: null }] }]);
     await hunt();
@@ -908,8 +921,9 @@ describe('Hunt', { timeout: 15_000 }, () => {
     failUntil = 2;
     captureOverride = (call) => response({ outcome: { status: 'completed' },
       final_text: `POSSIBLE BUG: ${call === 1 ? `The docs say “returns the sum”.${example}` : bugExplanation}` });
+    reviewOverride = () => bugDecision;
     const [outcome] = await hunt();
-    expect(outcome).toMatchObject({ verdict: 'possible-bug', attempts: [
+    expect(outcome).toMatchObject({ verdict: 'bug', attempts: [
       { number: 1, verification: { verdict: 'rejected', failedCheck: 'writer' } }, { number: 2, verification: null },
     ] });
     expect(outcome?.attempts[0]?.verification?.evidence).toContain('missing a code example');
@@ -921,11 +935,53 @@ describe('Hunt', { timeout: 15_000 }, () => {
     failUntil = 2;
     const explanation = `${'````ts\nexample()\n'.repeat(10_000)}${bugExplanation}`;
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: ` \nPOSSIBLE BUG:\t\n${explanation}\n ` });
+    reviewOverride = () => bugDecision;
     const [outcome] = await hunt();
-    expect(outcome?.verdict).toBe('possible-bug');
-    expect(outcome?.explanation).toBe(explanation);
+    expect(outcome?.verdict).toBe('bug');
+    expect(outcome?.attempts[0]).toMatchObject({ claim: { explanation }, reproduction: { exitCode: 1, output: 'adds: AssertionError: expected -1 to be 3' } });
+    expect(reviews()[0]?.args).toContain('high');
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
+  });
+
+  it.each(['process.env.TZ', 'readFileSync(".env")', 'readFileSync("../outside.txt")'])('never runs a reproduction that reads %s', async (source) => {
+    failUntil = 2;
+    const example = bugExplanation.replace('it("adds",', `import { readFileSync } from "node:fs";\n${source};\nit("adds",`);
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `POSSIBLE BUG: ${example}` });
+    const [outcome] = await hunt();
+    expect(outcome).toMatchObject({ verdict: 'stubborn', attempts: [{ verification: { verdict: 'rejected' } }, { verification: { verdict: 'rejected' } }] });
+    expect(reviews()).toHaveLength(0);
+    expect(calls.some(({ cwd }) => cwd.includes('gs-repro-'))).toBe(false);
+  });
+
+  it.each(['passes', 'load-error'] as const)('does not report a bug when the reproduction %s', async (result) => {
+    reproduction = result;
+    failUntil = 2;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `POSSIBLE BUG: ${bugExplanation}` });
+    const [outcome] = await hunt();
+    expect(outcome?.verdict).toBe(result === 'passes' ? 'not-reproduced' : 'stubborn');
+    expect(reviews()).toHaveLength(0);
+    const entry = verifyLedger(settings.stateDir, {}).entries[0];
+    const receipt = parseOmegaProofReceipt(entry?.decision.metadata?.evidenceProofReceipt);
+    const runs = result === 'passes' ? 1 : 2;
+    expect(receipt.metadata).toMatchObject({ reproductions: Array.from({ length: runs }, () => ({ exitCode: result === 'passes' ? 0 : 1,
+      result: result === 'passes' ? 'not-reproduced' : 'invalid' })) });
+    expect(calls.filter(({ command, cwd }) => command === 'npx' && cwd.includes('gs-repro-')).every(({ cwd }) => !existsSync(cwd))).toBe(true);
+  });
+
+  it.each([true, false])('retries an incomplete bug verdict once (retry succeeds: %s)', async (valid) => {
+    failUntil = 2;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `POSSIBLE BUG: ${bugExplanation}` });
+    reviewOverride = (call) => valid && call === 2 ? bugDecision : reviewReply('bug');
+    const [outcome] = await hunt();
+    expect(outcome?.verdict).toBe(valid ? 'bug' : 'needs-maintainer');
+    if (!valid) expect(outcome?.explanation).toBe("the reviewer's verdict was incomplete");
+    expect(reviews()).toHaveLength(2);
+    expect(reviews()[1]?.args[1]).toContain('Your previous verdict was incomplete');
+    expect(reviews()[0]?.args[1]).toContain('upstream not checked');
+    expect(reviews()[0]?.args[1]).toContain('AssertionError: expected -1 to be 3');
+    expect(await hunt()).toEqual([outcome]);
+    expect(reviews()).toHaveLength(2);
   });
 
   it('lets the Verifier decide when an edit accompanies a claim', async () => {

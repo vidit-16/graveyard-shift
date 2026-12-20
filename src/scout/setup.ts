@@ -47,9 +47,21 @@ export function readTemplate(projectDir: string, name: string): string {
   return readFileSync(join(projectDir, 'templates', name), 'utf8').replaceAll('\r\n', '\n');
 }
 
+export async function installTarget(runner: Runner, target: Target, cwd: string) {
+  for (const line of [target.install, target.addStryker]) {
+    const [command, ...args] = line.trim().split(/\s+/);
+    if (!command) throw new Error('Empty target install command.');
+    await runner.run({ command, args, cwd });
+  }
+}
+
+export function testConfigs(projectDir: string) {
+  return configs.map((file) => ({ file, content: readTemplate(projectDir, `${file}.template`) }));
+}
+
 export function checkoutActivities(projectDir: string, worktree: string, packageDir: string, target: Target,
   sha: string, git: Git, runner: Runner, logged: (id: string, handler: OmegaDurableTaskStepHandler) => OmegaDurableTaskStepDefinition) {
-  const templates = configs.map((file) => ({ file, content: readTemplate(projectDir, `${file}.template`) }));
+  const templates = testConfigs(projectDir);
   return [
     logged('prepare', async () => {
       if (!existsSync(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
@@ -69,11 +81,7 @@ export function checkoutActivities(projectDir: string, worktree: string, package
     logged('install', async () => {
       // A killed addStryker can leave a manifest/lockfile pair half-written.
       await git(['restore', '--source=HEAD', '--staged', '--worktree', '--', '.'], worktree);
-      for (const line of [target.install, target.addStryker]) {
-        const [command, ...args] = line.trim().split(/\s+/);
-        if (!command) throw new Error('Empty target install command.');
-        await runner.run({ command, args, cwd: packageDir });
-      }
+      await installTarget(runner, target, packageDir);
       return { result: null };
     }),
     // Refresh changed templates without reinstalling dependencies or rerunning batches.

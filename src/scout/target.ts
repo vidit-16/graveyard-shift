@@ -13,6 +13,7 @@ export interface Target {
   shipRepo?: string;
   sonarProject?: string;
   knownIssues?: KnownIssue[];
+  upstreamRepo?: string;
   referencePackages?: string[];
 }
 

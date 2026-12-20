@@ -16,5 +16,5 @@ Rules:
 When done, reply with the test name and one sentence on the bug it catches.
 If no test can tell the two versions apart, change nothing and reply with EQUIVALENT: followed by only the reason.
 If only unrealistic inputs can tell the two versions apart, change nothing and reply with UNREALISTIC: followed by only the reason.
-If the CURRENT code, not the mutation, contradicts the documentation, change nothing and reply with POSSIBLE BUG: followed by the reason, a quotation from the documentation, and a minimal code example fenced with backticks that shows the actual and expected results.
+If the CURRENT code, not the mutation, contradicts the documentation or an existing test, change nothing and reply with POSSIBLE BUG: followed by the reason, a one-line Promise: quotation with its source, and a plain one-line When: condition. Include one fenced TypeScript block containing a standalone Vitest test for the sibling test file: import what it needs and use an assertion of the promised result that fails on the current code and shows actual versus expected. The same test content rules apply: no .env, process.env, or access outside the package.
 For claims, omit status updates about files or test runs.
