@@ -12,6 +12,7 @@ import type { Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 import { runShip } from './index.js';
+import { approvalId, shipInputs } from './prepare.js';
 import type { Fetch } from './remote.js';
 import type { GithubSettings } from './settings.js';
 
@@ -36,6 +37,7 @@ let elapsed: number;
 let writerCalls: number;
 let writerFailure: 'provider' | 'timeout' | undefined;
 let outOfScope: boolean;
+let repairMode: 'unchanged' | 'survives' | 'reject' | undefined;
 let reviewerCalls: number;
 let issuesRead: number;
 let confirmStatus: string[];
@@ -95,6 +97,7 @@ beforeEach(async () => {
   writerCalls = 0;
   writerFailure = undefined;
   outOfScope = false;
+  repairMode = undefined;
   reviewerCalls = 0;
   issuesRead = 0;
 }, 60_000);
@@ -204,7 +207,9 @@ function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) 
         return writerFailure === 'provider' ? { code: 75, signal: null, stderr: 'unknown provider error', stdout: '' }
           : { code: 143, signal: null, stderr: '', stdout: '{"outcome":{"status":"cancelled"}}' };
       }
-      writeFileSync(path, text.replace('test 1\n', 'test 1\nquality repair\n'));
+      if (repairMode !== 'unchanged') {
+        writeFileSync(path, text.replace('test 1\n', repairMode === 'survives' ? 'quality repair\n' : 'test 1\nquality repair\n'));
+      }
       if (outOfScope) writeFileSync(join(cwd, source), 'Out of scope.\n');
     } else if (tirionRole === 'reviewer') {
       reviewerCalls++;
@@ -212,7 +217,8 @@ function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) 
       expect(args.join(' ')).not.toContain(secret);
     } else throw new Error('Unexpected agent.');
     return { code: 0, signal: null, stderr: '', stdout: JSON.stringify({ outcome: { status: 'completed' },
-      final_text: tirionRole === 'reviewer' ? '{"decision":"approve","reason":"Valid repair."}' : 'Fixed.' }) };
+      final_text: tirionRole === 'reviewer' ? JSON.stringify(repairMode === 'reject'
+        ? { decision: 'reject', reason: 'Insufficient assertion.' } : { decision: 'approve', reason: 'Valid repair.' }) : 'Fixed.' }) };
   };
   const clock = { now: () => elapsed, wait: (ms: number) => { elapsed += ms; return Promise.resolve(); } };
   const agentSettings = () => ({ stateDir: settings.stateDir, target: settings.target, writer: model, reviewer,
@@ -220,6 +226,51 @@ function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) 
   const delivery = local ? { mode: 'local', target: settings.target, stateDir: settings.stateDir } as const : settings;
   return runShip(root, delivery, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
 }
+
+it('selects only approvals for this target and commit and skips accounted-for ones before reading artifacts', () => {
+  const key = survivorKey(mutant(1));
+  const outcomes = join(settings.stateDir, 'outcomes.jsonl');
+  const approved = JSON.parse(readFileSync(outcomes, 'utf8').trim()) as Outcome;
+  writeFileSync(outcomes, [approved, { ...approved, target: 'other', promptHash: 'other' }, { ...approved, sha: 'other', promptHash: 'older' }]
+    .map((item) => JSON.stringify(item)).join('\r\n') + '\r\n');
+  const inputs = (attempted = new Set<string>(), excluded = new Set<string>()) =>
+    shipInputs(settings.stateDir, settings.target, settings.repo, attempted, { excluded, closed: new Set() });
+  expect(inputs().files).toMatchObject([{ file: source, proposals: [{ key: `${key}:prompt`, claims: [mutant(1)] }] }]);
+  rmSync(join(settings.stateDir, 'approved'), { recursive: true });
+  expect(inputs(new Set([approvalId(scanned, `${key}:prompt`)])).files).toEqual([]);
+  expect(inputs(undefined, new Set([key])).files).toEqual([]);
+  expect(() => inputs()).toThrow(/ENOENT/);
+}, 60_000);
+
+it('claims only verified sibling mutants with a matching covered outcome', () => {
+  const primary = mutant(1);
+  const sibling = mutant(2);
+  const other = mutant(3);
+  scout([primary, sibling, other]);
+  const outcomeFile = join(settings.stateDir, 'outcomes.jsonl');
+  const approved = JSON.parse(readFileSync(outcomeFile, 'utf8').trim()) as Outcome;
+  const proof = approved.attempts[0]?.verification;
+  if (proof?.verdict !== 'accepted') throw new Error('Missing verifier proof');
+  proof.killed = [survivorKey(sibling), survivorKey(other), 'unscanned'];
+  const covered: Outcome = { ...approved, key: survivorKey(sibling), verdict: 'covered', coveredBy: approved.key };
+  writeFileSync(outcomeFile, [approved, covered, { ...covered, key: survivorKey(other), promptHash: 'older' }].map((item) => JSON.stringify(item)).join('\n'));
+  const inputs = (excluded: string[]) => shipInputs(settings.stateDir, settings.target, settings.repo, new Set(),
+    { excluded: new Set(excluded), closed: new Set() });
+  const claims = (excluded: string[]) => inputs(excluded).files[0]?.proposals[0]?.claims.map(survivorKey);
+  expect(claims([])).toEqual([survivorKey(primary), survivorKey(sibling)]);
+  expect(claims([survivorKey(sibling)])).toEqual([survivorKey(primary)]);
+}, 60_000);
+
+it('rejects approved artifacts that no longer match their verifier proof', () => {
+  const dir = join(settings.stateDir, 'approved', settings.target, scanned);
+  const artifact = readdirSync(dir).find((name) => name.endsWith('.patch'));
+  if (!artifact) throw new Error('Missing approved patch');
+  const path = join(dir, artifact);
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\nChanged after verification.`);
+  expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved patch does not match the verified outcome');
+  scout([]);
+  expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved survivor is not in the Scout summary.');
+}, 60_000);
 
 it('resumes after every delivery checkpoint and reconciles both lost remote responses', async () => {
   for (const stage of ['plan', 'prepare', 'install', 'write-configs', 'combined', 'verified']) {
@@ -394,6 +445,21 @@ it('discards an out-of-scope repair without a second commit or review', async ()
   expect(labels).toEqual(['needs-you']);
   expect(reviewerCalls).toBe(0);
   expect(pushed).toHaveLength(1);
+}, 60_000);
+
+it.each([
+  ['unchanged', 'did not change the test file', 0],
+  ['survives', 'Repair failed', 0],
+  ['reject', 'did not receive Reviewer approval', 1],
+] as const)('does not publish a %s SonarQube repair', async (mode, reason, reviews) => {
+  statuses = ['ERROR', 'OK'];
+  repairMode = mode;
+  const [result] = await ship();
+  expect(result?.gate).toBe('failed');
+  expect(result?.error).toContain(reason);
+  expect(reviewerCalls).toBe(reviews);
+  expect(pushed).toHaveLength(1);
+  expect(labels).toEqual(['needs-you']);
 }, 60_000);
 
 it.each(['NONE', 'missing', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { chatgptSignOut } from './login.test-support.js';
 import { checkLogins, claudeCredentialsPath } from './logins.js';
 
 const time = (hour: number, minute = 0) => new Date(2026, 6, 11, hour, minute).getTime();
@@ -35,6 +36,14 @@ describe('night login check', () => {
     health.mockRejectedValue(new Error('provider unavailable\ntry later'));
     await expect(run([model, report])).rejects.toThrow(`Login check failed for ${model.profile} (provider unavailable try later); run ${login}, then start again.`);
     expect(health.mock.calls).toEqual([[model], [model]]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('gives the ChatGPT login command without revealing the sign-in file', async () => {
+    const { run, health, log } = fixture();
+    health.mockRejectedValue(new Error(chatgptSignOut));
+    await expect(run([chat, report])).rejects.toThrow('Login check failed for chatgpt (No ChatGPT sign-in at <sign-in file> · sign in again); run tirion auth login chatgpt, then start again.');
+    expect(health.mock.calls).toEqual([[chat], [chat]]);
     expect(log).not.toHaveBeenCalled();
   });
 

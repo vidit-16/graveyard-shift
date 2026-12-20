@@ -2,6 +2,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { chatgptSignOut } from '../night/login.test-support.js';
+import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
@@ -25,7 +27,7 @@ describe('the night edition', () => {
     expect(new Set(sentences).size).toBe(sentences.length);
     expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(6);
     expect(region(notices, '<details><summary>and 6 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(6);
-    expect(html).toContain('Review 12 PRs: 72 lines total, tests only, about 12 minutes.');
+    expect(html).toContain('Review 12 PRs: 72 lines total, tests only — about 12 minutes.');
     expect(html).toContain('Night Edition · IST · ₹0');
     expect(html).toContain('date-fns · <time>2026-01-01</time> · 00:30–01:30');
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
@@ -39,9 +41,9 @@ describe('the night edition', () => {
     expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
     expect(notices).toContain('If `years + year` became `years - year` in add, the expression would subtract');
     expect(notices).toContain('SonarQube passed on <code>4f2a91c</code>');
-    expect(notices).toContain('Receipt <code>6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427</code>');
+    expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
-    expect(html).toContain('Latest hash: <code>3f5c6a13ad1a</code>');
+    expect(html).toContain(`Latest hash: <code title="${facts.ledger.latestHash ?? ''}">3f5c6a13ad1a</code>`);
     expect(html).not.toMatch(/<h2>What went wrong|Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
     expect(md).toContain('Already reported upstream: A fix is already open upstream.');
@@ -49,13 +51,28 @@ describe('the night edition', () => {
     expect(md).toContain('add: 2 mutants, opened 19:46; added tests: 1, added lines: 6.');
   });
 
-  it('uses at least 16px body text and 14px secondary text at both widths', () => {
+  it('keeps all prose at 16px or more and labels and code at 15px or more', () => {
     const html = renderPage(fixture('good'));
     const css = region(html, '<style>', '</style>');
     const root = Number(/:root\{[^}]*font-size:([\d.]+)px/.exec(css)?.[1]);
     const body = Number(/\bbody\{[^}]*font:([\d.]+)rem\//.exec(css)?.[1]);
     expect(root * body).toBeGreaterThanOrEqual(16);
-    for (const size of css.matchAll(/font-size:([\d.]+)rem/g)) expect(Number(size[1]) * root).toBeGreaterThanOrEqual(14);
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+    const sizes = new Map<string, number>();
+    for (const [, selectors = '', declarations = ''] of rules) {
+      const size = /(?:^|;)font-size:(?:clamp\()?([\d.]+)(rem|px)/.exec(declarations);
+      if (!size) continue;
+      for (const selector of selectors.trim().split(',')) {
+        const px = Number(size[1]) * (size[2] === 'rem' ? root : 1);
+        expect(px, selector).toBeGreaterThanOrEqual(selector === '.numbers dt' || selector === 'code' ? 15 : 16);
+        sizes.set(selector, px);
+      }
+    }
+    for (const prose of ['.edition', '.glossary', '.next', '.needs small', '.notice .proof', 'footer']) {
+      expect(sizes.get(prose), prose).toBeGreaterThanOrEqual(16);
+    }
+    expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(15);
+    expect(sizes.get('code')).toBeGreaterThanOrEqual(15);
     expect(css.match(/\bbody\{/g)).toHaveLength(1);
     expect(html).toContain('width=device-width, initial-scale=1');
     expect(css).toContain('overflow-wrap:anywhere');
@@ -67,7 +84,7 @@ describe('the night edition', () => {
   it('shows a measured, unchanged baseline and an actionable sign-in on a bad night', () => {
     const html = renderPage(fixture('bad'));
     expect(html).toContain('<h1>Sign-in needed. No pull requests opened.</h1>');
-    expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to Claude: run claude auth login.');
+    expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to Claude: run <code>claude auth login</code> — about 1 minute.<small>Signed out since 00:42;');
     expect(html).toContain('1 tested survivor is waiting for review');
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
@@ -77,23 +94,41 @@ describe('the night edition', () => {
     expect(html.match(/claude auth login/g)).toHaveLength(1);
   });
 
-  it('orders account, push, gate, bug and review actions and keeps the recorded details', () => {
+  it('shows a redacted ChatGPT sign-out on the bad-night fixture', () => {
+    const bad = fixture('bad');
+    const [account] = bad.accountIssues;
+    const fix = humanFix(chatgptSignOut);
+    if (!account || !fix) throw new Error('Missing ChatGPT sign-in fixture');
+    const html = renderPage({ ...bad, accountIssues: [{ ...account, ...fix, account: 'chatgpt' }], pauses: [],
+      incidents: [{ time: bad.finished, text: chatgptSignOut }] });
+    expect(html).toContain('<li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since 00:42; 1 tested survivor is waiting for review.');
+    expect(html).toContain('No ChatGPT sign-in at &lt;sign-in file&gt; · sign in again');
+    expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
+  });
+
+  it('orders account, push, gate, review and bug actions and keeps the recorded details', () => {
     const rough = fixture('rough');
-    const html = renderPage({ ...rough, accountIssues: fixture('bad').accountIssues });
+    const known = rough.outcomes.find(({ verdict }) => verdict === 'possible-bug');
+    if (!known) throw new Error('Missing upstream bug fixture');
+    const html = renderPage({ ...rough, accountIssues: fixture('bad').accountIssues,
+      outcomes: [...rough.outcomes, { ...known, key: 'src/add/index.ts:1:1:claim' }] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Check the upstream report for', 'Review 3 PRs:'];
+    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 3 PRs:', 'Check a possible bug in add —', 'Check the upstream report for'];
     const positions = actions.map((text) => needs.indexOf(text));
     expect(positions[0]).toBeGreaterThan(-1);
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(true);
-    expect(needs).toContain('GitHub refused the push: the token lacks write access. Push the branch graveyard-shift/2026-01-02/subDays or rerun shipping (about 1 minute to start).');
-    expect(needs).toContain('The crew tried one repair; the gate still fails. Check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a>');
+    expect(needs).toContain('push <code>graveyard-shift/2026-01-02/subDays</code> or rerun shipping — about 1 minute.<small>GitHub refused the push: the token lacks write access.');
+    expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.<small>The crew tried one repair; the gate still fails.');
     expect(needs).toContain('new_coverage: 72% (threshold 80%).');
     expect(needs).toContain('Preserve the date subclass when the amount is invalid.');
     expect(needs).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
-    expect(needs).toContain('Review 3 PRs: 26 lines total, tests only, about 3 minutes.');
+    expect(needs).toContain('Review 3 PRs: 26 lines total, tests only — about 3 minutes.');
     expect(html).toContain('Crew 3/2 in 9.0 hours');
     expect(html).toContain('ranked by SonarQube and Git churn');
+    expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
+    expect(html).toContain('Chai breaks: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
+    expect(wrong).not.toMatch(/Chai breaks|Rain stopped play/);
     expect(wrong).toContain('00:50 to 01:05 (15 min): Internet connection lost.');
     expect(wrong).toContain('04:30 to 08:30 (4 hours):');
     expect(wrong).toContain('Restarted at 03:48 after the process was stopped; 21 finished steps kept, nothing redone among those steps.');
@@ -107,6 +142,41 @@ describe('the night edition', () => {
     expect(letGo).toContain('Both expressions return the same day.');
     expect(html.match(/The assertion checks the mock/g)).toHaveLength(1);
     expect(html).not.toContain('It cannot support the claim.');
+  });
+
+  it('puts incomplete deliveries and waiting reviews in Needs you without overstating the work shipped', () => {
+    const facts = fixture('rough');
+    const [first, second] = facts.shipping;
+    if (!first || !second) throw new Error('Missing shipment fixtures');
+    const local = { ...first, head: '', gate: 'not-run' as const, pr: { number: null, url: 'file:///local' } };
+    const unknownLines = { ...first, gate: 'not-run' as const };
+    delete unknownLines.detail;
+    const html = renderPage({ ...facts, shipping: [local, { ...second, pending: true, gate: 'no-verdict', error: 'Result missing' }, unknownLines],
+    failedShipments: [{ ...first, pr: null, survivors: [], error: 'Checkout failed' }, { ...first, pr: null, head: 'other', survivors: [], dropped: [{ key: 'x', reason: 'diff: changed source' }] }],
+    pushFailures: [{ file: first.file, head: first.head, reason: 'Not allowed' }, { file: 'src/else/index.ts', head: '', reason: 'No branch' }],
+    waitingReviews: [{ key: 'waiting', kind: 'claim' }], accountIssues: [], next: null });
+    const needs = region(html, '<aside class="needs">', '</aside>');
+    expect(needs).toContain('Open <a href="file:///local">Local PR for add</a> and check its branch');
+    expect(needs).toContain('Push failed for else: rerun shipping — about 1 minute.');
+    expect(needs).not.toContain('Checkout failed');
+    expect(needs).toContain('diff: changed source');
+    expect(needs).toContain('Shipment record is incomplete; Result missing.');
+    expect(needs).toContain('Review 1 PR: line count not recorded, tests only — about 1 minute minimum.');
+    expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.');
+    expect(html).not.toContain('Next night starts with');
+  });
+
+  it('labels a long network interruption and reports an open provider pause from the recorded timestamps', () => {
+    const facts = fixture('bad');
+    const start = facts.shift.start;
+    const html = renderPage({ ...facts, accountIssues: [], waits: [{ start, end: start + 31 * 60_000, lengthMs: 31 * 60_000,
+      phase: 'network', reason: 'Offline.' }], pauses: [{ start: start + 20 * 60_000, end: null, lengthMs: null, failures: [] }],
+    nightLogName: '..', measurement: { ...facts.measurement, error: 'Scout did not finish.' } });
+    expect(html).toContain('Rain stopped play 00:30–01:01</th><td>The crew could not run for 31 minutes (network unavailable).');
+    expect(html).toContain('Rain stopped play 00:50–01:30</th><td>The crew could not run for 40 minutes (provider unavailable).');
+    expect(html).toContain('00:50 to still open: the provider was unavailable (0 tries).');
+    expect(html).toContain('Scout did not finish.');
+    expect(html).not.toContain('Night log</a>');
   });
 
   it('caps wickets at all out and collapses further let-go entries', () => {
@@ -126,12 +196,27 @@ describe('the night edition', () => {
     const hole = { key: 'change', label: 'change', line: 1, endLine: 1, column: 8, endColumn: 12 };
     const text = (original: string, mutation: string, mutator: string, replacement: string, endColumn = 12) =>
       mutationSentence({ ...hole, endColumn, original, mutation, mutator, replacement }, 'example');
-    expect(text('return true;', 'return false;', 'BooleanLiteral', 'false')).toContain('the boolean value would flip');
-    expect(text('return a?.b;', 'return a.b;', 'OptionalChaining', 'a.b')).toContain('would no longer short-circuit');
-    expect(text('return "hi";', 'return "";', 'StringLiteral', '""')).toContain('the string would be empty');
+    expect(text('return true;', 'return false;', 'BooleanLiteral', 'false')).toBe('If `true` became `false`, example would return false instead of true. A test now fails.');
+    expect(text('return a?.b;', 'return a.b;', 'OptionalChaining', 'a.b')).toContain('would crash when a is missing');
+    expect(text('return "hi";', 'return "";', 'StringLiteral', '""')).toContain('would return "" instead of "hi"');
     expect(mutationSentence({ key: 'comparison', label: 'comparison', original: 'return a < b;', mutation: 'return a <= b;',
-      line: 1, endLine: 1, column: 10, endColumn: 11, replacement: '<=' }, 'example')).toContain('the comparison would include equality');
-    expect(text('return a();', 'return b();', 'MethodExpression', 'b()', 11)).toBe('If `a()` became `b()` in example, a test would now fail.');
+      line: 1, endLine: 1, column: 10, endColumn: 11, replacement: '<=' }, 'isBefore')).toBe('If `<` became `<=`, isBefore would treat equal dates as before. A test now fails.');
+    expect(text('return a();', 'return b();', 'MethodExpression', 'b()', 11)).toBe('If `a()` became `b()` in example, a test now fails.');
+  });
+
+  it.each([
+    ['return a >= b;', 'return a > b;', 'EqualityOperator', 'exclude equal values'],
+    ['return a === b;', 'return a !== b;', 'EqualityOperator', 'the check would be reversed'],
+    ['return a != b;', 'return a == b;', 'EqualityOperator', 'the check would be reversed'],
+    ['return a * b;', 'return a / b;', 'ArithmeticOperator', 'divide instead of multiply'],
+    ['return a / b;', 'return a * b;', 'ArithmeticOperator', 'multiply instead of divide'],
+    ['return a - b;', 'return a + b;', 'ArithmeticOperator', 'add instead of subtract'],
+    ['return options.zone ?? home;', 'return options.zone;', 'NullishCoalescing', 'a missing options.zone would no longer default to home'],
+    ['return options.zone ?? home;', 'return options.zone ?? other;', 'NullishCoalescing', 'a missing options.zone would no longer default to home'],
+    ['if (ready) start();', 'if (true) start();', 'ConditionalExpression', 'the condition would always pass'],
+    ['if (ready) start();', 'if (false) start();', 'ConditionalExpression', 'the condition would never pass'],
+  ])('explains a recorded change from %s to %s', (original, mutation, mutator, consequence) => {
+    expect(mutationSentence({ key: 'changed', label: 'changed', original, mutation, mutator }, 'example')).toContain(`${consequence}. A test now fails.`);
   });
 
   it('distinguishes recovered accounts and does not claim a repair without a record', () => {

@@ -8,6 +8,7 @@ import { gateTimeout, gateWait, shortGateTimeout, sonarCloud } from './sonar.js'
 
 const settings: GithubSettings = { mode: 'github', repo: 'example/fork', stateDir: 'none', target: 'demo', token: 'fake-token', sonarProject: 'demo' };
 const sha = 'fake-sha';
+const urlText = (url: Parameters<typeof fetch>[0]) => typeof url === 'string' ? url : 'url' in url ? url.url : url.href;
 
 it('tolerates one failed gate request and confirms the exact SHA', async () => {
   let time = 0;
@@ -33,6 +34,42 @@ it.each([true, false])('polls for a slow gate up to its deadline (arrives in tim
   expect(time).toBe(arrival);
   expect(waits).toEqual(Array<number>(arrival / 15_000).fill(15_000));
   expect(fetcher.mock.calls.filter(([url]) => gateStatus(url))).toHaveLength(inTime ? 1 : 0);
+});
+
+it('discards stale analysis and confirms a failed gate with its exact reasons', async () => {
+  let time = 0;
+  const analysis = (analysisDate: string, status = 'ERROR', commit = sha) =>
+    Response.json({ pullRequests: [{ key: '1', commit: { sha: commit }, analysisDate, status: { qualityGateStatus: status } }] });
+  const gate = () => Response.json({ projectStatus: { status: 'ERROR', conditions: [
+    { status: 'OK', metricKey: 'ignored' }, { status: 'ERROR', metricKey: 'new_coverage', actualValue: '72', errorThreshold: '80' }, { status: 'ERROR' },
+  ] } });
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(analysis('latest')))
+    .mockResolvedValueOnce(analysis('old commit', 'OK', 'other'))
+    .mockResolvedValueOnce(analysis('first'))
+    .mockResolvedValueOnce(Response.json({ projectStatus: { status: 'OK' } }))
+    .mockResolvedValueOnce(analysis('first')).mockResolvedValueOnce(gate()).mockResolvedValueOnce(analysis('latest'))
+    .mockResolvedValueOnce(analysis('latest')).mockResolvedValueOnce(gate());
+  const sonar = sonarCloud({ ...settings, sonarToken: 'fixture-token' }, fetcher, { now: () => time, wait: (ms) => { time += ms; return Promise.resolve(); } });
+  expect(await sonar.gate(1, sha, 0)).toEqual({ verdict: 'no-verdict', noAnalysis: true });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await sonar.gate(1, sha, gateTimeout)).toEqual({ verdict: 'failed', noAnalysis: false,
+    reason: 'SonarQube quality gate failed: new_coverage: 72 (threshold 80); metric: unknown (threshold unknown).' });
+  expect(time).toBe(45_000);
+  const confirmations = fetcher.mock.calls.filter(([url]) => urlText(url).includes('pullRequest=1'));
+  expect(confirmations).toHaveLength(3);
+  expect(confirmations.every(([, init]) => init?.signal instanceof AbortSignal)).toBe(true);
+});
+
+it('gives an analysis without a gate one minute and gathers paginated issues', async () => {
+  let time = 0;
+  const issue = { key: 'one', component: 'demo:src/test.ts', rule: 'rule', message: 'Add an assertion.' };
+  const fetcher = vi.fn<typeof fetch>((url) => Promise.resolve(urlText(url).includes('issues')
+    ? Response.json(urlText(url).includes('p=1&') ? { paging: { total: 2 }, issues: [issue] } : { issues: [{ ...issue, key: 'two', line: 4 }] })
+    : Response.json({ pullRequests: [{ key: '1', commit: { sha }, analysisDate: 'now', status: { qualityGateStatus: 'NONE' } }] })));
+  const sonar = sonarCloud(settings, fetcher, { now: () => time, wait: (ms) => { time += ms; return Promise.resolve(); } });
+  expect(await sonar.gate(1, sha, gateTimeout)).toEqual({ verdict: 'no-verdict', noAnalysis: false });
+  expect(time).toBe(60_000);
+  expect(await sonar.issues(1)).toEqual([{ ...issue, line: null }, { ...issue, key: 'two', line: 4 }]);
 });
 
 it('only reports an outage after two minutes of failed polls', async () => {

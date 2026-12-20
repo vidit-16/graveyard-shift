@@ -2,11 +2,14 @@ import type { ModelCall } from './limits.js';
 
 export type RemoteAccount = 'GitHub' | 'SonarQube';
 export type ReviewWork = { key: string; kind: 'test' | 'claim' };
-type Fix = { service: 'Claude' | RemoteAccount; title: string; action: string; state: string };
+type Fix = { service: 'Claude' | 'ChatGPT' | RemoteAccount; title: string; action: string; state: string };
 
 // Match known, sanitized diagnostics, not broad words like "unavailable" or a bare HTTP 403.
 export function humanFix(message: string): Fix | undefined {
   const reason = message.replace(/[’‘]/g, "'").replaceAll('`', '').trim();
+  if (/^(?:error:\s*)?No ChatGPT sign-in\b/i.test(reason)) {
+    return { service: 'ChatGPT', title: 'Sign in to ChatGPT', action: 'run tirion auth login chatgpt', state: 'Signed out' };
+  }
   const claude = { service: 'Claude', title: 'Sign in to Claude', action: 'run claude auth login' } as const;
   if (/^Claude Code isn't signed in(?:\s*[·.]|$)/i.test(reason)) return { ...claude, state: 'Signed out' };
   if (/^Claude Code's sign-in has expired\b/i.test(reason)) return { ...claude, state: 'Sign-in expired' };

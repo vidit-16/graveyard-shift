@@ -45,25 +45,54 @@ export function mutationSpan({ original, mutation, line, column, endLine, endCol
   return { source, start, end, before: source.slice(from, to), after: replacement ?? mutation.slice(from, replacementEnd) };
 }
 
-function effect(hole: Hole, before: string, after: string) {
+function effect(hole: Hole, before: string, after: string, name: string) {
   const swap = (from: string, to: string) => before === from && after === to;
-  // Restrict comparison claims to a direct numeric/date comparison, not a nested or compound expression.
-  if (/^\s*(?:return\s+|(?:if|while)\s*\()?[\w$.]+\s*(?:<=?|>=?)\s*[\w$.]+\s*[;){}]*\s*$/.test(hole.original)) {
-    if (swap('<', '<=') || swap('>', '>=')) return 'the comparison would include equality';
-    if (swap('<=', '<') || swap('>=', '>')) return 'the comparison would exclude equality';
+  if (swap('<', '<=') || swap('>', '>=') || swap('<=', '<') || swap('>=', '>')) {
+    const direction = before.startsWith('<') ? 'before' : 'after';
+    if (name === (direction === 'before' ? 'isBefore' : 'isAfter')) {
+      return `${name} would ${after.length === 1 ? 'no longer ' : ''}treat equal dates as ${direction}`;
+    }
+    return `the comparison would ${after.length === 1 ? 'exclude' : 'include'} equal values`;
   }
-  if (swap('true', 'false') || swap('false', 'true')) return 'the boolean value would flip';
-  if (hole.mutator === 'ConditionalExpression' && /^\s*(?:if|while)\s*\(/.test(hole.original)) {
-    if (after === 'true') return 'the condition would always pass';
-    if (after === 'false') return 'the condition would never pass';
+  if (swap('===', '!==') || swap('!==', '===') || swap('==', '!=') || swap('!=', '==')) return 'the check would be reversed';
+  for (const [from, to, meaning] of [['+', '-', 'subtract instead of add'], ['-', '+', 'add instead of subtract'],
+    ['*', '/', 'divide instead of multiply'], ['/', '*', 'multiply instead of divide']] as const) {
+    const binary = /^([\w$.]+\s*)([+*/-])(\s*[\w$.]+)$/.exec(before);
+    if (swap(from, to) || (binary?.[1] && binary[2] === from && binary[3] && after === `${binary[1]}${to}${binary[3]}`)) {
+      return `the expression would ${meaning}`;
+    }
   }
-  if (swap('?.', '.') || (before.includes('?.') && after === before.replace('?.', '.') && !after.includes('?.'))) {
-    return 'the access would no longer short-circuit on null or undefined';
+  if (hole.mutator === 'ConditionalExpression' && (after === 'true' || after === 'false')) {
+    return `the condition would ${after === 'true' ? 'always' : 'never'} pass`;
   }
-  if (hole.mutator === 'StringLiteral' && /^(?:""|'')$/.test(after) && before.length > 2) return 'the string would be empty';
-  if (hole.mutator === 'ArithmeticOperator') {
-    if (swap('+', '-') || (/^\w+ \+ \w+$/.test(before) && after === before.replace(' + ', ' - '))) return 'the expression would subtract instead of using +';
-    if (swap('-', '+')) return 'the expression would use + instead of subtracting';
+  const atom = /(?:[\w$.]+|"[^"\r\n]*"|'[^'\r\n]*')/.source;
+  const defaulted = new RegExp(`(?<![\\w$.])([\\w$.]+)\\s*\\?\\?\\s*(${atom})(?=\\s*(?:[;,)\\]}]|$))`).exec(hole.original);
+  if (defaulted?.[1] && defaulted[2]) {
+    const [, leftSide, oldDefault] = defaulted;
+    const expression = defaulted[0];
+    const prefix = hole.original.slice(0, defaulted.index);
+    const suffix = hole.original.slice(defaulted.index + expression.length);
+    if (hole.mutation.startsWith(prefix) && hole.mutation.endsWith(suffix)) {
+      const changed = hole.mutation.slice(prefix.length, hole.mutation.length - suffix.length).trim();
+      const fallback = new RegExp(`^([\\w$.]+)\\s*\\?\\?\\s*(${atom})$`).exec(changed);
+      if (changed === leftSide || (fallback && fallback[1] === leftSide && fallback[2] !== oldDefault)) {
+        return `a missing ${leftSide} would no longer default to ${oldDefault}`;
+      }
+    }
+  }
+  for (const optional of hole.original.matchAll(/\b([\w$.]+)\?\.(?=[\w$[(])/g)) {
+    if (!optional[1]) continue;
+    const prefix = hole.original.slice(0, optional.index);
+    const suffix = hole.original.slice(optional.index + optional[0].length);
+    if (hole.mutation === `${prefix}${optional[1]}${/^[[(]/.test(suffix) ? '' : '.'}${suffix}`) {
+      return `the access would crash when ${optional[1]} is missing`;
+    }
+  }
+  const returned = /\breturn\s+(true|false|null|-?\d+(?:\.\d+)?|"[^"\r\n]*"|'[^'\r\n]*')\s*(?:;|$)/;
+  const oldLiteral = returned.exec(hole.original)?.[1];
+  const newLiteral = returned.exec(hole.mutation)?.[1];
+  if (oldLiteral && newLiteral && oldLiteral !== newLiteral && hole.original.replace(returned, 'return <literal>') === hole.mutation.replace(returned, 'return <literal>')) {
+    return `${name} would return ${newLiteral} instead of ${oldLiteral}`;
   }
   return null;
 }
@@ -72,7 +101,8 @@ export function mutationSentence(hole: Hole, name: string, location = '') {
   const span = mutationSpan(hole);
   const before = span.before;
   const after = span.after;
-  const consequence = effect(hole, before.trim(), after.trim());
+  const consequence = effect(hole, before.trim(), after.trim(), name);
   const change = !before ? `the code gained \`${after}\`` : !after ? `\`${before}\` were removed` : `\`${before}\` became \`${after}\``;
-  return `If ${change} in ${name}${location}, ${consequence ? `${consequence} and ` : ''}a test would now fail.`;
+  if (consequence) return `If ${change}${consequence.startsWith(`${name} would `) ? location : ` in ${name}${location}`}, ${consequence}. A test now fails.`;
+  return `If ${change} in ${name}${location}, a test now fails.`;
 }

@@ -28,7 +28,14 @@ describe('night shift', () => {
       execute(job) { jobs.push(job); return Promise.resolve(job.phase === 'hunt' ? { started: 0, remaining: 0 } : {}); },
       log(_date, message) { messages.push(message); }, heartbeat: () => Promise.resolve(() => Promise.resolve()) };
   });
-  afterEach(() => { rmSync(options.stateDir, { recursive: true, force: true }); });
+  let recovery: Promise<void> | undefined;
+  afterEach(async () => {
+    try { await recovery?.catch(() => undefined); }
+    finally {
+      recovery = undefined;
+      rmSync(options.stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 60_000);
 
   it('finishes an empty night and refuses to re-run a completed shift', async () => {
     expect(await runNight(options, services)).toBe('finished');
@@ -85,12 +92,35 @@ describe('night shift', () => {
   });
 
   it.each(['start', 'announced', 'scout:attempt:1', 'scout', 'analyst:attempt:1', 'analyst', 'round:1', 'hunt:1:attempt:1', 'hunt:1',
-    'ship:1:attempt:1', 'ship:1', 'exhausted', 'reporter:attempt:1', 'reporter', 'finished'])('recovers after interruption at %s', async (cut) => {
-    services.afterStep = (id) => { if (id === cut) throw new Error('interrupted'); };
-    await expect(runNight(options, services)).rejects.toThrow('interrupted');
-    delete services.afterStep;
-    await runNight(options, services);
-    expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
+    'ship:1:attempt:1', 'ship:1', 'exhausted', 'reporter:attempt:1', 'reporter', 'finished'])('recovers after interruption at %s', (cut) => {
+    const state = options;
+    const worker = services;
+    const executed = jobs;
+    recovery = (async () => {
+      worker.afterStep = (id) => { if (id === cut) throw new Error('interrupted'); };
+      await expect(runNight(state, worker)).rejects.toThrow('interrupted');
+      delete worker.afterStep;
+      await runNight(state, worker);
+      expect(executed.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
+    })();
+    return recovery;
+  }, 30_000);
+
+  it('ships ready work before waiting to recheck a sign-in', async () => {
+    const normal = services.execute;
+    services.execute = (job) => {
+      if (job.id !== 'hunt:1') return normal(job);
+      jobs.push(job);
+      return Promise.resolve({ started: 1, remaining: 1, signInRetryAt: start + 5 * 60_000 });
+    };
+    const wait = services.sleep.bind(services);
+    services.sleep = (ms) => {
+      expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1']);
+      return wait(ms);
+    };
+    await expect(runNight(options, services)).resolves.toBe('finished');
+    expect(pauses).toEqual([5 * 60_000]);
+    expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1', 'hunt:2', 'ship:2', 'reporter']);
   });
 
   it('refuses a concurrent owner and preserves the original deadline across noon', async () => {

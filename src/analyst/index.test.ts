@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { analysisScores, runAnalyst } from './index.js';
+import { sonarMetrics } from './sonar.js';
 
 const item: Survivor = { file: 'src/add/index.ts', line: 62, endLine: 62, column: 1, endColumn: 4, originalLine: 'x == y',
   mutatedLine: 'x != y', replacement: '!=', mutatorName: 'EqualityOperator', status: 'NoCoverage' };
@@ -24,6 +25,27 @@ it.each([undefined, 'missing-project'])('keeps rankings when the Sonar project i
     expect(analysisScores(stateDir, 'test', 'abc')).toEqual(result.survivors);
     expect(analysisScores(stateDir, 'test', 'old')).toEqual({});
   } finally { rmSync(stateDir, { recursive: true, force: true }); }
+});
+
+it('merges paginated file metrics with public findings even when revision history is unavailable', async () => {
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const page = url.searchParams.get('p');
+    if (url.pathname.includes('component_tree')) return Promise.resolve(Response.json(page === '1'
+      ? { paging: { total: 501 }, components: [{ key: 'missing-path' }, { key: 'add', path: 'pkg\\src\\add\\index.ts',
+        measures: [{ metric: 'uncovered_lines', value: '8' }, { metric: 'cognitive_complexity', value: '-1' }] }] }
+      : { components: [{ key: 'sub', path: 'src/sub/index.ts' }] }));
+    if (url.pathname.includes('issues')) return Promise.resolve(Response.json({ issues: [{ component: 'demo:pkg/src/add/index.ts' }, { component: 'unknown' }] }));
+    if (url.pathname.includes('hotspots')) return Promise.resolve(Response.json({ hotspots: [{ component: 'unknown' }, { component: 'sub' }] }));
+    return Promise.resolve(new Response(null, { status: 503 }));
+  });
+  const result = await sonarMetrics('demo', 'pkg', fetcher);
+  expect(result.revision).toBeNull();
+  expect([...result.metrics]).toEqual([
+    ['src/add/index.ts', { complexity: 0, uncovered: 8, bugs: 1, hotspots: 0, smells: 0 }],
+    ['src/sub/index.ts', { complexity: 0, uncovered: null, bugs: 0, hotspots: 1, smells: 0 }],
+  ]);
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
 
 it('uses Sonar measures and findings without inventing coverage for automatic analysis', async () => {

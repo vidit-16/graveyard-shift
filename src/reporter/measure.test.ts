@@ -6,7 +6,21 @@ import { activity, openScoutJournal } from '../journal.js';
 import { parseNightSettings } from '../night/settings.js';
 import type { Command } from '../scout/runner.js';
 import type { Shipment } from './facts.js';
-import { measure } from './measure.js';
+import { compareReports, measure } from './measure.js';
+
+it('compares only matching mutants and ignores compile errors in the score', () => {
+  const file = 'src/add/index.ts';
+  const reports = (...mutants: { identity: string; status: string }[]) => new Map([[file, mutants]]);
+  const before = reports({ identity: 'first', status: 'Timeout' }, { identity: 'second', status: 'NoCoverage' }, { identity: 'third', status: 'CompileError' });
+  const after = reports({ identity: 'third', status: 'CompileError' }, { identity: 'second', status: 'Killed' }, { identity: 'first', status: 'Killed' });
+  expect(compareReports([file], before, after)).toMatchObject({ before: { percent: 50, total: 2 }, after: { percent: 100, total: 2 } });
+  expect(compareReports([file], before, new Map()).error).toContain('do not cover the same scored mutants');
+  expect(compareReports([file], before, reports({ identity: 'first', status: 'Killed' })).error).toContain('do not cover the same scored mutants');
+  const missing = compareReports([file], new Map(), after);
+  expect(missing).toMatchObject({ before: null, after: null });
+  expect(missing.error).toContain('do not cover the same scored mutants');
+  expect(compareReports([file], reports({ identity: 'only', status: 'CompileError' })).before).toEqual({ total: 0, detected: 0, percent: null });
+});
 
 it('reruns the affected source files after applying the shipped tests together', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'gs-measure-'));

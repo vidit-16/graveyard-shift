@@ -45,6 +45,10 @@ export class ModelInterruption extends Error {
   }
 }
 
+export function redactSignInFile(message: string): string {
+  return message.replace(/(\bNo ChatGPT sign-in at )[^\r\n]+?(?=\s*·\s*sign in again\b|\s*["\r\n]|$)/gi, '$1<sign-in file>');
+}
+
 export function safeModelError(message: string): string {
   const secrets = Object.entries(process.env).flatMap(([name, value]) =>
     value && value.length >= 8 && /token|key|secret|password/i.test(name) ? [value] : []);
@@ -52,7 +56,7 @@ export function safeModelError(message: string): string {
     .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const formats = /(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]{12,}|xox[baprs]-[\w-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/.source;
   const wholeSecret = `(?<![\\w-])(?:${[...literals, formats].join('|')})(?![\\w-])`;
-  return message.replace(new RegExp(wholeSecret, 'g'), '[redacted]')
+  return redactSignInFile(message).replace(new RegExp(wholeSecret, 'g'), '[redacted]')
     .replace(/(\b(?:Bearer|Basic)[ \t]+)[\w.+/~=-]{8,}/gi, '$1[redacted]');
 }
 
@@ -178,7 +182,9 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
     const message = error instanceof Error ? error.message : String(error);
     throw new ModelInterruption('provider', safeModelError(`Could not start Tirion (${command}): ${message}`), { code: null, stdout: '', stderr: message }, role);
   }
-  const { stdout, stderr, code, signal, cutOff: workerCutOff } = execution;
+  const { code, signal, cutOff: workerCutOff } = execution;
+  const stdout = redactSignInFile(execution.stdout);
+  const stderr = redactSignInFile(execution.stderr);
   const elapsedMs = performance.now() - started;
   writeFileSync(join(outputDir, 'stdout.json'), stdout);
   writeFileSync(join(outputDir, 'stderr.log'), stderr);

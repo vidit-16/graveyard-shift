@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScoutJournal } from '../journal.js';
 import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
+import { chatgptSignOut } from '../night/login.test-support.js';
 import { parseNightSettings } from '../night/settings.js';
 import { nightLabel } from '../scout/log.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
@@ -136,7 +137,7 @@ describe('morning report', () => {
     } finally { journal.close(); night.close(); }
   });
 
-  it.each(['signed out', 'recovered', 'usage limit', 'outage'] as const)('reports account attention for %s', async (mode) => {
+  it.each(['signed out', 'chatgpt', 'recovered', 'usage limit', 'outage'] as const)('reports account attention for %s', async (mode) => {
     const time = (minute: number) => new Date(2026, 6, 11, 22, minute).getTime();
     const shift = { date: '2026-07-11', start: time(30), deadline: time(55), roundSize: 2, max: null };
     mkdirSync(join(cwd, 'targets'));
@@ -146,8 +147,9 @@ describe('morning report', () => {
     const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
     try {
       const key = 'src/example/index.ts:1:2';
-      const reason = mode === 'usage limit' ? 'usage limit reached' : mode === 'outage' ? 'HTTP 503' : "Claude Code isn't signed in · sign in with `claude auth login`";
-      const call = { role: 'reviewer', profile: 'claude-plan', model: 'r', started: time(39), elapsed: 0, status: 'provider',
+      const profile = mode === 'chatgpt' ? 'chatgpt' : 'claude-plan';
+      const reason = mode === 'chatgpt' ? chatgptSignOut : mode === 'usage limit' ? 'usage limit reached' : mode === 'outage' ? 'HTTP 503' : "Claude Code isn't signed in · sign in with `claude auth login`";
+      const call = { role: 'reviewer', profile, model: 'r', started: time(39), elapsed: 0, status: 'provider',
         reason, tokens: null, blockedUntil: null, review: { key, kind: 'test' } };
       await nightStep(journal, `hunt:1:admitted:${key}`, () => true);
       await nightStep(journal, 'call:first', () => call);
@@ -166,8 +168,16 @@ describe('morning report', () => {
         const shipped = renderReport({ ...facts, shipping: [{ file: 'src/else/index.ts', pr: { url: 'file:///fixture', number: null },
           gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] }, null);
         const needs = shipped.split('## Needs you')[1]?.split('## Holes closed')[0]?.trim();
-        expect(needs).toMatch(/^- Sign in to Claude: run claude auth login\. Signed out since 22:39; 1 tested survivor is waiting for review\.\n- Review 1 pull request/);
+        expect(needs).toMatch(/^- Sign in to Claude: run `claude auth login` — about 1 minute\. Signed out since 22:39; 1 tested survivor is waiting for review\./);
         expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Possible bugs found'));
+      } else if (mode === 'chatgpt') {
+        expect(facts.accountIssues).toMatchObject([{ service: 'ChatGPT', account: 'chatgpt', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
+        expect(facts.pauses).toEqual([]);
+        const html = readFileSync(`${path}.html`, 'utf8');
+        expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since');
+        expect(text).toContain('Sign in to ChatGPT: run `tirion auth login chatgpt` — about 1 minute. Signed out since 22:39; 1 tested survivor is waiting for review.');
+        expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play/);
+        expect(facts.calls).toContainEqual(expect.objectContaining({ reason: 'No ChatGPT sign-in at <sign-in file> · sign in again' }));
       } else {
         expect(text).toContain('## Needs you\n\nNone recorded.');
         if (mode === 'recovered') {

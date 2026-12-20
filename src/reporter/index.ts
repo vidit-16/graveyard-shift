@@ -12,7 +12,7 @@ import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createNightLog, nightLabel, nightLogLock } from '../scout/log.js';
 import { createRunner, type CaptureRunner } from '../scout/runner.js';
 import { makeTempDir } from '../temp-dir.js';
-import { callTirion, ModelInterruption, retryPermission } from '../tirion.js';
+import { callTirion, ModelInterruption, redactSignInFile, retryPermission } from '../tirion.js';
 import { collectEvidence, summarizeCalls, type Facts } from './facts.js';
 import { measure } from './measure.js';
 import { renderReport, validatedWording, wordingInput } from './render.js';
@@ -21,7 +21,7 @@ import { buildTimeline } from './timeline.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
-const json = (data: Facts) => JSON.stringify(data, null, 2) + '\n';
+const json = (data: Facts) => JSON.stringify(data, (_key, value: unknown) => typeof value === 'string' ? redactSignInFile(value) : value, 2) + '\n';
 
 function publish(file: string, text: string) {
   mkdirSync(dirname(file), { recursive: true });

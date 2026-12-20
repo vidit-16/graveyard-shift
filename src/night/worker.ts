@@ -16,7 +16,7 @@ import { runShip } from '../shipper/index.js';
 import { priorCoverage } from './coverage.js';
 import { claimDeadlineReview, nightStep, type Job, type PhaseResult } from './index.js';
 import { loadNightSettings, type NightSettings } from './settings.js';
-import { pauseHistory, planCalls } from './limits.js';
+import { pauseHistory, planCalls, signInDeferred } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
 import { checkModelHealth, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
@@ -39,7 +39,9 @@ async function sleep(ms: number) {
 async function configurePlan(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job) {
   const records = await journalRecords(settings.stateDir, `night-phase:${settings.name}`, job.shift.date);
   const history = pauseHistory(records);
+  const signIns = pauseHistory(records, 'sign-in-check:');
   let sequence = history.length;
+  let loginSequence = signIns.length;
   const log = createNightLog(cwd, job.shift.date, settings.name);
   const tracker = accountTracker(records);
   const observe = (signal: AccountSignal | undefined) => {
@@ -51,9 +53,11 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
   const plan = planCalls(settings.plans, history.at(-1), {
     now: Date.now, sleep, deadline: job.shift.deadline, scope: job.id, connected: network.sample, waitForNetwork: network.wait,
     async pause(state, message) {
-      await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state);
+      const id = state.account ? `sign-in-check:${String(++loginSequence)}` : `provider-pause:${String(++sequence)}`;
+      await nightStep(journal, id, () => state);
       log.write('system', message);
     },
+    deferSignIn: job.phase === 'hunt',
     healthBudgetMs: (tirionTimeout('health') + 15) * 1000,
     health: (model) => checkModelHealth(createRunner(settings.stateDir), settings.hunt.tirionBin, model,
       join(settings.stateDir, 'health', randomUUID())),
@@ -66,7 +70,7 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
         recordModelCall(settings.stateDir, settings.name, job.shift.date, id, call);
       }
     },
-  });
+  }, signIns);
   settings.hunt.plan = plan.call;
   const onAccess = async (service: RemoteAccount, operation: string, reason?: string) => {
     const signal = remoteAttention(service, operation, Date.now(), reason);
@@ -91,7 +95,9 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
     try { await plan.wait(); }
     catch (error) { if (!(error instanceof ModelInterruption && error.kind === 'deadline')) throw error; }
   }
-  return { started: queue.started(), remaining };
+  const next = plan.nextSignIn();
+  const signInRetryAt = unfinished.some(({ error }) => error?.startsWith(signInDeferred)) && Number.isFinite(next) ? next : undefined;
+  return { started: queue.started(), remaining, ...(signInRetryAt === undefined ? {} : { signInRetryAt }) };
 }
 
 async function execute(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job): Promise<PhaseResult> {

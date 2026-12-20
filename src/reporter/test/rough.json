@@ -26,7 +26,7 @@
   ],
   "counts": { "started": 8, "finished": 7, "unfinished": 1, "judged": 7, "approvals": 3, "approvedTests": 3, "coveredByPriorPR": 0, "unknownApprovedTestCounts": 0, "prs": 4, "newTests": 3, "killed": 3, "neverReached": 2, "addedLines": 26 },
   "measurement": { "files": ["src/add/index.ts", "src/sub/index.ts", "src/isBefore/index.ts"], "before": { "detected": 4, "total": 10, "percent": 40 }, "after": { "detected": 7, "total": 10, "percent": 70 }, "error": null },
-  "waits": [{ "start": 1767295200000, "end": 1767296100000, "lengthMs": 900000, "phase": "network", "reason": "Internet connection lost." }],
+  "waits": [{ "start": 1767295200000, "end": 1767296100000, "lengthMs": 900000, "phase": "network", "reason": "Internet connection lost." }, { "start": 1767303600000, "end": 1767303840000, "lengthMs": 240000, "phase": "network", "reason": "Internet connection lost again." }],
   "pauses": [{ "start": 1767308400000, "end": 1767322800000, "lengthMs": 14400000, "failures": [{ "start": 1767308400000, "end": null, "step": 0, "until": 1767322800000, "role": "reviewer", "reason": "The provider was unavailable." }] }],
   "incidents": [
     { "time": 1767297000000, "text": "Skipped sub after a permission stop in reviewer." },

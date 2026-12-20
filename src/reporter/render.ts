@@ -1,3 +1,4 @@
+import { redactSignInFile } from '../tirion.js';
 import { humanFix } from '../night/attention.js';
 import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
@@ -55,6 +56,10 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
   return opening || headline || holes.some(Boolean) ? { opening, headline, holes } : null;
 }
 
+const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const escapeHtml = (text: string) => redactSignInFile(text).replace(/[&<>"']/g, (char) => entities[char] ?? char);
+export const displayHash = (value: string) => `<code title="${escapeHtml(value)}">${escapeHtml(value.slice(0, 12))}</code>`;
+
 const list = (values: string[]) => values.length ? values.map((item) => `- ${oneLine(item)}`).join('\n') : 'None recorded.';
 const quote = (text: string) => text.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
 export const percent = (value: Score | null) => value?.percent === null || value?.percent === undefined ? 'not measured'
@@ -97,22 +102,23 @@ export function shipmentSentence(facts: Facts, index: number, wording: Wording |
 
 export function accountActions(facts: Facts) {
   const clock = clockFor(facts);
-  return facts.accountIssues.filter(({ end }) => end === null).map(({ title, action, state, start, reviews, writer, service }) => {
+  const priority = (service: string) => service === 'Claude' || service === 'ChatGPT' ? 0 : 1;
+  return facts.accountIssues.filter(({ end }) => end === null).sort((a, b) => priority(a.service) - priority(b.service)).map(({ title, action, state, start, reviews, writer, service }) => {
       const held = (['test', 'claim'] as const).flatMap((kind) => {
         const count = reviews.filter((review) => review.kind === kind).length;
         return count ? [`${counted(count, kind === 'test' ? 'tested survivor' : 'checked claim')} ${count === 1 ? 'is' : 'are'} waiting for review`] : [];
       });
       if (writer) held.push('test writing was blocked');
-      if (!held.length) held.push(service === 'Claude' ? 'model work was blocked' : 'shipping was blocked');
-      return `${title}: ${action}. ${state} since ${clock.format(start)}; ${held.join('; ')}.`;
+      if (!held.length) held.push(service === 'Claude' || service === 'ChatGPT' ? 'model work was blocked' : 'shipping was blocked');
+      return { title, action, detail: `${state} since ${clock.format(start)}; ${held.join('; ')}.` };
     });
 }
 
 export function otherActions(facts: Facts) {
   return [
+    ...facts.failedShipments.map(({ file, error, dropped }) => `${file}: ${error ?? dropped.map(({ reason }) => reason).join('; ')}`),
     ...facts.shipping.filter(({ gate, error, pending }) => pending || gate === 'failed' || gate === 'no-verdict' || error).map(({ file, detail, gate, error, pending }) =>
       `${detail?.function ?? fileLabel(file)}: ${pending ? 'check the incomplete shipment record' : 'check the shipped commit'} (SonarQube ${gateLabel(gate)})${error ? `; ${error}` : ''}.`),
-    ...facts.failedShipments.map(({ file, error, dropped }) => `${file}: ${error ?? dropped.map(({ reason }) => reason).join('; ')}`),
     ...facts.outcomes.filter(({ verdict }) => verdict === 'unreviewed' || verdict === 'disputed').map(({ label, reason, verdict }) =>
       `${label}: inspect the proposal and Reviewer evidence (${verdict}): ${reason}`),
   ];
@@ -121,10 +127,11 @@ export function otherActions(facts: Facts) {
 function attention(facts: Facts) {
   const count = facts.shipping.length;
   return list([
-    ...accountActions(facts),
+    ...accountActions(facts).map(({ title, action, detail }) => `${title}: ${action.startsWith('run ') ? `run \`${action.slice(4)}\`` : action} — about 1 minute. ${detail}`),
+    ...otherActions({ ...facts, outcomes: [] }),
     ...(count ? [`Review ${counted(count, 'pull request')}; added lines: ${numberOrUnknown(facts.counts.addedLines)}. ${facts.shipping.map(({ pr }) => pr.url).join(', ')}`] : []),
+    ...otherActions({ ...facts, shipping: [], failedShipments: [] }),
     ...possibleBugs(facts).map(({ function: name, known, reason }) => `Check a possible bug in ${name}: ${reason}${known ? ` Already reported upstream: ${known.note} ${known.url}` : ''}`),
-    ...otherActions(facts),
   ]);
 }
 
@@ -148,7 +155,7 @@ export function possibleBugs(facts: Facts) {
   return facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug').map((outcome) => {
     const name = fileLabel(outcome.key.slice(0, outcome.key.indexOf(':')));
     return { ...outcome, function: name, known: facts.knownIssues?.find((issue) => issue.function === name) };
-  });
+  }).sort((a, b) => Number(Boolean(a.known)) - Number(Boolean(b.known)));
 }
 
 export function shortReason(reason: string): string {
@@ -244,7 +251,7 @@ export function renderReport(facts: Facts, wording = reportWording(facts)): stri
   const bugs = possibleBugs(facts);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
-  return [`# ${headline}`, accountStory?.lede ?? wording?.opening ?? '',
+  return redactSignInFile([`# ${headline}`, accountStory?.lede ?? wording?.opening ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
@@ -264,6 +271,6 @@ export function renderReport(facts: Facts, wording = reportWording(facts)): stri
     '## Time and proof', `${shift.date}: ${clockFor(facts).format(shift.start)} to ${clockFor(facts).format(facts.finished)} local time (${duration(facts.finished - shift.start)}).`,
     list(timeline.map(({ name, ms }) => `${name}: ${minutes(ms)}`)),
     list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
-    `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ?? 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, HTML, and night log${facts.nightLogName ? ` (${facts.nightLogName})` : ''}.`,
-  ].filter(Boolean).join('\n\n') + '\n';
+    `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ? displayHash(ledger.latestHash) : 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, HTML, and night log${facts.nightLogName ? ` (${facts.nightLogName})` : ''}.`,
+  ].filter(Boolean).join('\n\n') + '\n');
 }

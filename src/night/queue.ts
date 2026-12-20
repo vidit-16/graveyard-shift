@@ -3,7 +3,7 @@ import type { PlanRole } from '../crew.js';
 import type { HuntOptions } from '../hunt/index.js';
 import type { ScoutJournal } from '../journal.js';
 import { nightStep, type Job } from './index.js';
-import type { Pause } from './limits.js';
+import { signInDeferred, type Pause } from './limits.js';
 
 export type SurvivorResult = { index: number; key: string; kind: Parameters<NonNullable<HuntOptions['onResult']>>[1]; reason: string | null;
   role: PlanRole | null; detail: string | null; retryLimit?: number; selected?: ModelSettings };
@@ -64,7 +64,8 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
   const onResult: NonNullable<HuntOptions['onResult']> = async (key, kind, reason, role, detail, selected) => {
     if (!admitted.has(key) || results.has(key)) return;
     const id = `${job.id}${resultMarker}${key}`;
-    const retryLimit = kind === 'request' ? Math.min(retryLimits.get(key) ?? 3, (used.get(key) ?? 0) + 1) : undefined;
+    const retryLimit = kind !== 'request' ? undefined : reason?.startsWith(signInDeferred)
+      ? (retryLimits.get(key) ?? 3) + 1 : Math.min(retryLimits.get(key) ?? 3, (used.get(key) ?? 0) + 1);
     const event: SurvivorResult = { index: events.length, key, kind, reason: reason ?? null, role: role ?? null, detail: detail ?? null,
       ...(retryLimit === undefined ? {} : { retryLimit }), ...(selected ? { selected } : {}) };
     if (retryLimit !== undefined) retryLimits.set(key, retryLimit);

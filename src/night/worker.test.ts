@@ -1,0 +1,134 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { journalRecords, openScoutJournal } from '../journal.js';
+import type { HuntOptions } from '../hunt/index.js';
+import type { ModelSettings } from '../config.js';
+import type { ShipOptions } from '../shipper/index.js';
+import type { Job, Phase } from './index.js';
+import { chatgptSignOut } from './login.test-support.js';
+import { pauseHistory } from './limits.js';
+import { parseNightSettings, type NightSettings } from './settings.js';
+
+const boundary = vi.hoisted(() => ({ settings: vi.fn(), scout: vi.fn(), candidates: vi.fn(), hunt: vi.fn(), ship: vi.fn(), analyst: vi.fn(), report: vi.fn() }));
+vi.mock('./settings.js', async (load) => ({ ...await load<typeof import('./settings.js')>(), loadNightSettings: boundary.settings }));
+vi.mock('../scout/index.js', () => ({ runScout: boundary.scout }));
+vi.mock('../hunt/index.js', () => ({ runHunt: boundary.hunt, loadCandidates: boundary.candidates }));
+vi.mock('../shipper/index.js', () => ({ runShip: boundary.ship }));
+vi.mock('../analyst/index.js', () => ({ runAnalyst: boundary.analyst }));
+vi.mock('../reporter/index.js', () => ({ runReporter: boundary.report }));
+vi.mock('./coverage.js', () => ({ priorCoverage: () => Promise.resolve({ excluded: new Set(), closed: new Set() }) }));
+vi.mock('../scout/log.js', async (load) => {
+  const actual = await load<typeof import('../scout/log.js')>();
+  return { ...actual, createNightLog: (_cwd: string, date?: string, name?: string) => {
+    const settings = boundary.settings() as NightSettings;
+    return actual.createNightLog(settings.stateDir, date, name);
+  } };
+});
+
+let dir: string;
+let settings: NightSettings;
+let shift: Job['shift'];
+
+beforeEach(() => {
+  for (const mock of Object.values(boundary)) mock.mockReset();
+  dir = mkdtempSync(join(tmpdir(), 'gs-worker-'));
+  mkdirSync(join(dir, 'targets'));
+  writeFileSync(join(dir, 'targets', 'fixture.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+  settings = parseNightSettings({ GS_TARGET: 'fixture', GS_STATE_DIR: dir, GS_WRITER_PROFILE: 'writer', GS_WRITER_MODEL: 'w',
+    GS_REVIEWER_PROFILE: 'chatgpt', GS_REVIEWER_MODEL: 'r', GS_SONAR_PROJECT: 'fixture' }, dir);
+  boundary.settings.mockReturnValue(settings);
+  boundary.candidates.mockReturnValue({ survivors: [] });
+  boundary.analyst.mockResolvedValue({ note: 'ranked' });
+  shift = { start: Date.now(), deadline: Date.now() + 60 * 60_000, date: '2026-07-11', roundSize: 4, max: null, rehearsal: true };
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+});
+
+const rows = () => journalRecords(dir, 'night-phase:fixture', shift.date);
+const logs = () => readdirSync(join(dir, 'runs')).map((name) => readFileSync(join(dir, 'runs', name), 'utf8')).join('\n');
+
+const getExitCode = () => process.exitCode;
+
+async function worker(phase: Phase, id: string = phase) {
+  const argv = process.argv;
+  const exit = process.exitCode;
+  try {
+    process.argv = [process.execPath, 'worker.js', JSON.stringify({ phase, id, limit: 4, shift }), String(process.pid)];
+    process.exitCode = undefined;
+    vi.resetModules();
+    await import('./worker.js');
+    return getExitCode();
+  } finally {
+    process.argv = argv;
+    process.exitCode = exit;
+  }
+}
+
+it('journals each phase once and runs no Hunt or Analyst without a completed scan', async () => {
+  const scout = await openScoutJournal(dir, 'night-phase:fixture', shift.date);
+  try {
+    await worker('hunt', 'hunt:empty');
+    await worker('analyst', 'analyst:empty');
+    await worker('scout', 'scout:empty');
+    expect(boundary.hunt).not.toHaveBeenCalled();
+    expect(boundary.analyst).not.toHaveBeenCalled();
+    boundary.candidates.mockReturnValue({ sha: 'scanned', survivors: [] });
+    await worker('scout');
+    await worker('analyst');
+    await worker('analyst');
+    await worker('reporter');
+    expect(boundary.analyst).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sha: 'scanned', rehearsal: true, project: 'fixture' }));
+    expect(boundary.report).toHaveBeenCalledOnce();
+    expect(await scout.completedResult('scout:empty')).toEqual({});
+    expect(await scout.completedResult('scout')).toEqual({ sha: 'scanned', batchIds: [] });
+    expect(await scout.completedResult('analyst')).toEqual({ note: 'ranked' });
+  } finally { scout.close(); }
+}, 30_000);
+
+it('records ChatGPT sign-in separately, passes the recheck time to the parent, and ships independently', async () => {
+  boundary.candidates.mockReturnValue({ sha: 'scanned', batchIds: ['proof'], survivors: [] });
+  expect(await worker('scout')).toBeUndefined();
+  const key = 'src/add/index.ts:1:1';
+  boundary.hunt.mockImplementation(async (_cwd: string, current: NightSettings['hunt'], _limit: number, _runner: unknown,
+    report: (unfinished: { key: string; error: string }[]) => void, queue: HuntOptions) => {
+    expect(await queue.admit?.(key)).toBe(true);
+    const { ModelInterruption } = await import('../tirion.js');
+    const fail = () => Promise.reject(new ModelInterruption('provider', chatgptSignOut));
+    try { await current.plan?.('reviewer', current.reviewer, fail, undefined, undefined, { id: key, review: { key, kind: 'test' } }); }
+    catch (error) {
+      if (!(error instanceof Error)) throw error;
+      await queue.onResult?.(key, 'request', error.message, 'reviewer');
+      report([{ key, error: error.message }]);
+    }
+  });
+  expect(await worker('hunt', 'hunt:1')).toBeUndefined();
+  const history = await rows();
+  expect(pauseHistory(history)).toEqual([]);
+  const signIn = pauseHistory(history, 'sign-in-check:')[0];
+  expect(signIn).toMatchObject({ account: 'chatgpt', end: null, review: { key, kind: 'test' } });
+  expect(history.find(({ stepId }) => stepId === 'hunt:1')?.result).toEqual({ started: 1, remaining: 1, signInRetryAt: signIn?.until });
+  expect(logs()).toContain('needs you: run tirion auth login chatgpt');
+  expect(logs()).not.toMatch(/TIRION_CREDENTIAL|provider failed|paused:/);
+  expect(readFileSync(join(dir, 'provider-errors.jsonl'), 'utf8')).not.toContain('TIRION_CREDENTIAL');
+  boundary.ship.mockImplementationOnce(async (_cwd: string, _ship: unknown, opts: ShipOptions) => {
+    await opts.onAccess?.('GitHub', 'push', 'unexpected diagnostic');
+    await opts.onAccess?.('GitHub', 'push');
+    await opts.onAccess?.('GitHub', 'push', 'Remote Git push was refused (HTTP 403). Check repository access and token permissions.');
+    await opts.onAccess?.('GitHub', 'push');
+    await opts.onAccess?.('SonarQube', 'access');
+    await opts.recordTime?.({ role: 'shipping', keys: [key], elapsedMs: 100, delivery: 'pr' });
+    opts.onDeferred?.('first');
+  }).mockImplementationOnce((_cwd: string, _ship: unknown, opts: ShipOptions) => {
+    expect(opts.skipBatches?.has('first')).toBe(true);
+    expect(opts.agentSettings?.().reviewer).toEqual({ profile: 'chatgpt', model: 'r' } satisfies ModelSettings);
+  });
+  expect(await worker('ship', 'ship:1')).toBeUndefined();
+  expect(boundary.ship).toHaveBeenCalledTimes(2);
+  expect((await rows()).filter(({ stepId }) => stepId.startsWith('ship-access:'))).toHaveLength(3);
+  expect(logs()).toContain('needs you: check the GitHub token and repository permissions');
+}, 30_000);

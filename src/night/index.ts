@@ -16,7 +16,7 @@ export const quarterHour = 15 * 60_000;
 export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null; rehearsal?: boolean; timeSpent?: TimeSpent };
 export type Phase = 'scout' | 'analyst' | 'hunt' | 'ship' | 'reporter';
 export type Job = { phase: Phase; id: string; shift: Shift; limit: number };
-export type PhaseResult = { started?: number; remaining?: number; sha?: string; batchIds?: string[]; note?: string };
+export type PhaseResult = { started?: number; remaining?: number; signInRetryAt?: number; sha?: string; batchIds?: string[]; note?: string };
 export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null; rehearsal?: boolean };
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
@@ -149,7 +149,14 @@ async function rounds(journal: ScoutJournal, services: NightServices, shift: Shi
       if (!await journal.completedResult(`round:${String(round + 1)}`)) return;
       continue;
     }
-    if (hunted?.remaining !== undefined) { stalled = 0; continue; }
+    if (hunted?.remaining !== undefined) {
+      stalled = 0;
+      if (hunted.signInRetryAt !== undefined) {
+        const until = Math.min(hunted.signInRetryAt, shift.deadline);
+        if (until > services.now()) await services.sleep(until - services.now());
+      }
+      continue;
+    }
     const delay = backoff(stalled++);
     const { until } = await nightStep(journal, `round:${id}:backoff`, async () => {
       const prefix = `hunt:${id}:attempt:`;

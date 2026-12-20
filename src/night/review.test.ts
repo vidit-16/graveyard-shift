@@ -93,7 +93,7 @@ it.each([true, false])('uses the deadline reviewer probe and ships only if it su
     expect(phases).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
     if (healthy) {
       expect(modelCalls).toEqual(['writer', 'reviewer', 'reviewer']);
-      expect(logs).toContainEqual(expect.stringContaining('provider health check passed'));
+      expect(logs).toContainEqual(expect.stringContaining('claude-plan sign-in check: passed'));
       expect(unfinished).toEqual([]);
       expect(shipped).toMatchObject([{ survivors: [survivor.key], pr: { number: null }, gate: 'not-run' }]);
       const url = shipped[0]?.pr?.url;

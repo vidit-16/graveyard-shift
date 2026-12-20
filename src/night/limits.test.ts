@@ -6,6 +6,7 @@ import { journalRecords, openScoutJournal } from '../journal.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { callTirion, ModelInterruption, parseTirionResult, safeModelError, type TirionRun } from '../tirion.js';
 import { claimDeadlineReview, nightStep } from './index.js';
+import { chatgptSignOut } from './login.test-support.js';
 import { humanFix } from './attention.js';
 import { runReporter } from '../reporter/index.js';
 import { parseNightSettings } from './settings.js';
@@ -72,8 +73,8 @@ describe('provider pauses', () => {
   });
 
   it.each([
-    [result(envelope('failed', "Claude Code isn't signed in · sign in with claude auth login (session id: session-123)"), 1,
-      'tirion: progress\nerror: stderr disagrees\nwarning: retry'), "Claude Code isn't signed in · sign in with claude auth login"],
+    [result(envelope('failed', 'Provider unavailable (session id: session-123)'), 1,
+      'tirion: progress\nerror: stderr disagrees\nwarning: retry'), 'Provider unavailable'],
     [result(JSON.stringify({ error: 'The provider refused the request' }), 1, 'error: stderr disagrees'), 'The provider refused the request'],
     [result('{truncated', 1, 'error: earlier\r\n  error: last error (workspace_id=workspace-123)\r\ntrace\r\nwarning: noisy'), 'last error'],
     [result('', 1, 'first line\n provider unavailable \n\nworkspace id: workspace-123\nsession: session-123\ntirion: done\nwarning: noisy'), 'provider unavailable'],
@@ -86,6 +87,55 @@ describe('provider pauses', () => {
     expect(logs[0]).toBe(`paused: reviewer provider failed (${reason}); next try in 5 min`);
     expect(pauses[0]?.reason).toBe(reason);
     expect(raw[0]).toMatchObject({ code: failure.code, stderr: failure.stderr, stdout: failure.stdout });
+  });
+
+  it('defers ChatGPT review without an outage and rechecks only that profile on back-off', async () => {
+    const { capture, invoke, models, services, health, logs, raw, waits, pauses } = setup();
+    models.reviewer.primary = { profile: 'chatgpt', model: 'reviewer' };
+    services.deferSignIn = true;
+    const context = { id: 'review', review: { key: 'survivor', kind: 'test' as const } };
+    const failed = JSON.stringify({ outcome: { status: 'failed' }, model_steps: 0, tools: { calls: 0 }, error: chatgptSignOut });
+    capture.mockResolvedValueOnce(result(failed, 1, `error: ${chatgptSignOut}`));
+    let plan = planCalls(models, undefined, services);
+    const review = () => plan.call('reviewer', models.reviewer.primary, invoke, undefined, undefined, context);
+    await expect(review()).rejects.toMatchObject({ kind: 'request', message: 'Waiting for sign-in: No ChatGPT sign-in at <sign-in file> · sign in again' });
+    expect(pauses).toMatchObject([{ account: 'chatgpt', step: 0, until: 1000 + 5 * min }]);
+    expect(waits).toEqual([]);
+    expect(plan.nextSignIn()).toBe(1000 + 5 * min);
+    await expect(plan.call('writer', models.writer.primary, invoke)).resolves.toMatchObject({ status: 'completed' });
+    expect(health).not.toHaveBeenCalled();
+    plan = planCalls(models, undefined, services, [...pauses]);
+    await services.sleep(5 * min);
+    health.mockRejectedValueOnce(new ModelInterruption('provider', chatgptSignOut));
+    await expect(review()).rejects.toMatchObject({ kind: 'request' });
+    expect(plan.nextSignIn()).toBe(1000 + 15 * min);
+    await services.sleep(10 * min);
+    await expect(review()).resolves.toMatchObject({ status: 'completed' });
+    expect(health.mock.calls).toEqual([[models.reviewer.primary], [models.reviewer.primary]]);
+    expect(pauses.every(({ account }) => account === 'chatgpt')).toBe(true);
+    expect(logs.join('\n')).not.toMatch(/paused:|provider failed|TIRION_CREDENTIAL/);
+    expect(JSON.stringify(raw)).not.toContain('TIRION_CREDENTIAL');
+    expect(raw[0]?.stderr).toBe('error: No ChatGPT sign-in at <sign-in file> · sign in again');
+    expect(plan.nextSignIn()).toBe(Infinity);
+  });
+
+  it('uses a different profile for review without rechecking the signed-out one first', async () => {
+    const { models, services, health, waits, pauses } = setup();
+    const primary = { profile: 'chatgpt', model: 'reviewer' };
+    const alternate = { profile: 'other', model: 'independent' };
+    models.reviewer = { primary, fallback: alternate };
+    const run = vi.fn<(selected: typeof primary) => Promise<TirionRun>>()
+      .mockRejectedValueOnce(new ModelInterruption('provider', chatgptSignOut)).mockResolvedValue(parseTirionResult(good));
+    const { call } = planCalls(models, undefined, services);
+    await expect(call('reviewer', primary, run)).resolves.toMatchObject({ model: alternate.model });
+    await expect(call('reviewer', primary, run)).resolves.toMatchObject({ model: alternate.model });
+    expect(run.mock.calls).toEqual([[primary], [alternate], [alternate]]);
+    expect(pauses).toMatchObject([{ account: 'chatgpt' }]);
+    expect(waits).toEqual([]);
+    expect(health).not.toHaveBeenCalled();
+    await services.sleep(5 * min);
+    await expect(call('reviewer', primary, run)).resolves.toMatchObject({ model: primary.model });
+    expect(health).toHaveBeenCalledExactlyOnceWith(primary);
   });
 
   it.each(['The ChatGPT session needs a new sign-in', 'The cached ChatGPT login is past its expiry'])('pauses for unrecognized ChatGPT login errors and retains the reason in the report: %s', async (reason) => {

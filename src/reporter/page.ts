@@ -4,7 +4,7 @@ import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, gateLabel, numberOrUnknown, otherActions, possibleBugs, problems, shipmentHole, shortReason } from './render.js';
+import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, otherActions, possibleBugs, problems, shipmentHole, shortReason } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -15,22 +15,22 @@ h1,h2,h3,p,ul,ol,dl,dd{margin:0}
 a{color:inherit;text-underline-offset:.16em}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--red);outline-offset:3px}
 .masthead{text-align:center;font-weight:bold;font-size:clamp(2.4rem,6vw,4.6rem);line-height:1;letter-spacing:-.055em;border-bottom:4px double;padding:.06em 0 .14em}
-.edition{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.15rem 1rem;border-bottom:1px solid;padding:.33rem 0;font-size:.92rem}
+.edition{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.15rem 1rem;border-bottom:1px solid;padding:.33rem 0;font-size:1rem}
 .edition strong{color:var(--red)}
-.glossary,.next{margin-top:.5rem}
+.glossary,.next{margin-top:.5rem;font-size:1rem}
 .lead{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(1rem,4vw,2.8rem);align-items:start;padding:.8rem 0}
 h1{font-size:clamp(2rem,4.4vw,3.6rem);line-height:1;letter-spacing:-.045em;text-wrap:balance}
 h2{font-size:1.55rem;line-height:1.12}h3{font-size:1.12rem;line-height:1.18}
 .needs{border-top:2px solid var(--red);padding-top:.35rem;min-width:0}
 .needs ol,section ul{padding-left:1.2rem;margin-top:.3rem}
 .needs li+li,section li+li{margin-top:.22rem}
-.needs small{display:block;font-size:.875rem}
+.needs small{display:block;font-size:1rem}
 .needs .pr-links{list-style:none;padding:0;margin:.12rem 0 0;display:flex;flex-wrap:wrap;gap:.06rem .7rem}
 .needs .pr-links li{margin:0}
 .numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid}
 .numbers div{padding:.5rem .6rem;min-width:0}
 .numbers div+div{border-inline-start:1px solid}
-.numbers dt,small{font-size:.875rem}.numbers dd{font-size:clamp(1rem,1.8vw,1.5rem);font-weight:bold;line-height:1.15;font-variant-numeric:tabular-nums}
+.numbers dt,code{font-size:.9375rem}.numbers dd{font-size:clamp(1rem,1.8vw,1.5rem);font-weight:bold;line-height:1.15;font-variant-numeric:tabular-nums}
 section{margin-top:1rem}section h2{margin-bottom:.35rem}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 th,td{border-top:1px solid;text-align:left;vertical-align:top;padding:.25rem .55rem .25rem 0}
@@ -38,18 +38,16 @@ tbody th{width:37%;font-weight:normal;font-variant-numeric:tabular-nums}
 tbody tr:last-child{border-bottom:1px solid}
 .notices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.45rem}
 .notice{border:2px solid var(--ink);padding:.42rem .58rem;min-width:0}
-.notice-source{font-size:.875rem;white-space:pre}
+.notice-source{white-space:pre}
 .notice>.notice-source{display:block;border-bottom:1px solid;padding-bottom:.24rem;margin-bottom:.25rem;overflow-x:auto}
 .notice h3{font-weight:bold;font-variant:small-caps}
-.notice .proof{font-size:.875rem;margin-top:.22rem}
+.notice .proof{font-size:1rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
-footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:.875rem}
+footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 @media(max-width: 54rem){.lead{grid-template-columns:minmax(0,1fr);gap:.7rem}}
 @media(max-width: 35rem){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}.numbers div:nth-child(odd){border-inline-start:0}.numbers div:nth-child(n+3){border-top:1px solid}}
 `;
 
-const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const e = (text: string) => text.replace(/[&<>"']/g, (char) => entities[char] ?? char);
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
 const ist = 'Asia/Kolkata';
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: ist });
@@ -90,17 +88,17 @@ function review(items: Shipment[]) {
   const known = lines.every((count) => count !== null);
   const total = lines.reduce<number>((sum, count) => sum + (count ?? 0), 0);
   const links = items.map((item) => prLink(item, item.pr.number === null ? prText(item) : `#${String(item.pr.number)}`));
-  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''}, ${estimate(total, n)}${known ? '' : ' minimum'}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
+  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${estimate(total, n)}${known ? '' : ' minimum'}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
 }
 
 function pushAction({ file, head, reason }: { file: string; head: string; reason: string }, local = '') {
-  const next = head ? `Push the branch ${e(head)} or rerun shipping` : 'Rerun shipping';
-  return `Push failed for ${e(fileLabel(file))}: ${display(period(oneLine(reason)))} ${next} (${minutes(1)} to start).${local ? ` ${local}` : ''}`;
+  const next = head ? `push <code>${e(head)}</code> or rerun shipping` : 'rerun shipping';
+  return `Push failed for ${e(fileLabel(file))}: ${next} — ${minutes(1)}.<small>${display(period(oneLine(reason)))}${local ? ` ${local}` : ''}</small>`;
 }
 
 function needs(facts: Facts) {
   const active = facts.accountIssues.filter(({ end }) => end === null);
-  const actions = accountActions(facts).map((text) => display(`${text} (${minutes(1)} to start)`));
+  const actions = accountActions(facts).map(({ title, action, detail }) => `${e(title)}: ${action.startsWith('run ') ? `run <code>${e(action.slice(4))}</code>` : e(action)} — ${minutes(1)}.<small>${display(detail)}</small>`);
   const attached = new Set(active.flatMap(({ reviews }) => reviews.map(({ key }) => key)));
   const failed = facts.pushFailures ?? [];
   const local = facts.shipping.filter(({ pr }) => pr.number === null);
@@ -110,31 +108,33 @@ function needs(facts: Facts) {
     if (failure) shown.add(failure);
     const reason = item.pushError ?? failure?.reason;
     actions.push(reason ? pushAction({ file: item.file, head: item.head, reason }, prLink(item))
-      : `Open ${prLink(item)} and ${item.head ? `publish ${e(item.head)}` : 'check its branch'} if you want a remote PR (${minutes(1)} to start).`);
+      : `Open ${prLink(item)} and ${item.head ? `publish <code>${e(item.head)}</code>` : 'check its branch'} if you want a remote PR — ${minutes(1)}.`);
   }
   for (const failure of failed) if (!shown.has(failure)) actions.push(pushAction(failure));
   for (const { file, error, dropped, head } of facts.failedShipments) {
     if (failed.some((failure) => failure.file === file && failure.head === head)) continue;
     const reason = error ?? dropped.map(({ reason }) => reason).join('; ');
-    actions.push(`Check shipping for ${e(fileLabel(file))} (${minutes(1)} to start).${reason ? `<small>${display(period(oneLine(reason)))}</small>` : ''}`);
+    actions.push(`Check shipping for ${e(fileLabel(file))} — ${minutes(1)}.${reason ? `<small>${display(period(oneLine(reason)))}</small>` : ''}`);
   }
   for (const item of facts.shipping.filter(({ gate }) => gate === 'failed')) {
     const reason = item.gateReason ?? item.error;
     const sonar = item.sonarUrl ? link(item.sonarUrl, 'SonarQube') : '';
-    actions.push(`SonarQube failed for ${e(nameOf(item))}.${item.repairAttempted ? ' The crew tried one repair; the gate still fails.' : ''} Check ${prLink(item)}${sonar ? ` and ${sonar}` : ''} (${minutes(sonar ? 2 : 1)} to inspect).${reason ? `<small>${display(period(oneLine(reason).replace(/^SonarQube quality gate failed:\s*/i, '')))}</small>` : ''}`);
+    const detail = [item.repairAttempted ? 'The crew tried one repair; the gate still fails.' : '',
+      reason ? display(period(oneLine(reason).replace(/^SonarQube quality gate failed:\s*/i, ''))) : ''].filter(Boolean).join(' ');
+    actions.push(`SonarQube failed for ${e(nameOf(item))}: check ${prLink(item)}${sonar ? ` and ${sonar}` : ''} — ${minutes(sonar ? 2 : 1)}.${detail ? `<small>${detail}</small>` : ''}`);
   }
   for (const item of facts.shipping.filter(({ pr, gate, pending, error }) => pr.number !== null && gate !== 'failed' && (pending || error || gate === 'no-verdict'))) {
-    actions.push(`Check ${prLink(item)} (${minutes(1)} to start): ${item.pending ? 'shipment record is incomplete' : `SonarQube ${e(gateLabel(item.gate))}`}${item.error ? `; ${display(period(oneLine(item.error)))}` : '.'}`);
-  }
-  for (const { function: name, reason, known, suggestion } of possibleBugs(facts)) {
-    const action = known ? 'Check the upstream report for' : 'Check a possible bug in';
-    actions.push(`${action} ${e(name)} (${minutes(1)} to start).<small>${display(period(sentence(reason.split(/^\s*```/m)[0] ?? reason)))}${suggestion ? ` Suggested fix: ${display(period(sentence(suggestion)))}` : ''}${known ? ` ${link(known.url, 'Already reported upstream')}.` : ''}</small>`);
+    actions.push(`Check ${prLink(item)} — ${minutes(1)}.<small>${item.pending ? 'Shipment record is incomplete' : `SonarQube ${e(gateLabel(item.gate))}`}${item.error ? `; ${display(period(oneLine(item.error)))}` : '.'}</small>`);
   }
   const prs = facts.shipping.filter(({ pr, pending }) => pr.number !== null && !pending);
   if (prs.length) actions.push(review(prs));
   const waiting = (facts.waitingReviews ?? []).filter(({ key }) => !attached.has(key)).length;
-  if (waiting) actions.push(`Review ${counted(waiting, 'waiting proposal')} (${minutes(waiting)} minimum).`);
-  actions.push(...otherActions({ ...facts, shipping: [], failedShipments: [] }).map((action) => `${display(shortReason(action))} (${minutes(1)} to start).`));
+  if (waiting) actions.push(`Review ${counted(waiting, 'waiting proposal')} — ${minutes(waiting)} minimum.`);
+  actions.push(...otherActions({ ...facts, shipping: [], failedShipments: [] }).map((action) => `${display(shortReason(action))} — ${minutes(1)}.`));
+  for (const { function: name, reason, known, suggestion } of possibleBugs(facts)) {
+    const action = known ? 'Check the upstream report for' : 'Check a possible bug in';
+    actions.push(`${action} ${e(name)} — ${minutes(1)}.<small>${display(period(sentence(reason.split(/^\s*```/m)[0] ?? reason)))}${suggestion ? ` Suggested fix: ${display(period(sentence(suggestion)))}` : ''}${known ? ` ${link(known.url, 'Already reported upstream')}.` : ''}</small>`);
+  }
   return actions.length ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}</ol></aside>` : '';
 }
 
@@ -167,7 +167,7 @@ function notices(facts: Facts) {
       : `This line has been here since ${String(hole.year)}. Until tonight, no test would notice if it broke.`;
     const pass = item.gate === 'passed' ? ` · SonarQube passed${item.sha ? ` on <code>${e(item.sha.slice(0, 7))}</code>` : ''}` : '';
     return [`<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${e(text)}</p>
-<p class="proof">${remembrance} ${prLink(item)}${pass}${item.receiptId ? ` · Receipt <code>${e(item.receiptId)}</code>` : ''}</p></article>`];
+<p class="proof">${remembrance} ${prLink(item)}${pass}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`];
   });
   return cards.length ? `<section><h2>Holes closed</h2>${more(cards, 6, true)}</section>` : '';
 }
@@ -218,11 +218,18 @@ function scorecard(facts: Facts) {
   const shippingTiming = timing.find((part) => part.startsWith('shipping '));
   if (timing.length) rows.push(row('Average time', `${[survivorTiming.length ? `Per survivor: ${survivorTiming.join(', ')}` : '', shippingTiming].filter(Boolean).join('; ')}.`));
   const halfHour = 30 * 60_000;
-  const pauses = facts.pauses.map(({ start, end }) => (end ?? facts.finished) - start).filter((ms) => ms > 0);
-  const long = [...pauses, ...facts.waits.map(({ lengthMs }) => lengthMs)].filter((ms) => ms >= halfHour).length;
-  const short = pauses.filter((ms) => ms < halfHour);
-  if (long) rows.push(row('Rain stopped play', `${counted(long, 'interruption')} of 30 minutes or more.`));
-  if (short.length) rows.push(row('Chai breaks', `${counted(short.length, 'provider pause')} under 30 minutes, ${String(Math.round(short.reduce((a, b) => a + b, 0) / 60_000))} min total.`));
+  const pauses = [...facts.pauses.filter(({ failures }) => !failures.length || !failures.every(({ reason }) => humanFix(reason)))
+    .map(({ start, end, failures }) => ({ start, end: end ?? facts.finished, role: failures[0]?.role, cause: 'provider unavailable' })),
+  ...facts.waits.filter(({ phase }) => phase === 'network').map(({ start, end }) => ({ start, end, role: undefined, cause: 'network unavailable' }))]
+    .filter(({ start, end }) => end > start).sort((a, b) => a.start - b.start);
+  const short = pauses.filter(({ start, end }) => end - start < halfHour);
+  for (const { start, end, role, cause } of pauses.filter(({ start, end }) => end - start >= halfHour)) {
+    const elapsed = Math.round((end - start) / 60_000);
+    const length = [elapsed >= 60 ? counted(Math.floor(elapsed / 60), 'hour') : '', elapsed % 60 ? counted(elapsed % 60, 'minute') : ''].filter(Boolean).join(' ');
+    rows.push(row(`Rain stopped play ${range(start, end)}`, `${role ? `The ${role}` : 'The crew'} could not run for ${length} (${cause}).`));
+  }
+  if (short.length) rows.push(row(`Chai breaks: ${String(short.length)} (${short.map(({ start, end }) => range(start, end)).join(', ')})`,
+    'Short provider or network pauses; the crew carried on.'));
   return `<section><h2>Scorecard of the night</h2><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></section>`;
 }
 
@@ -281,7 +288,7 @@ ${scorecard(facts)}
 ${notices(facts)}
 ${letGo(facts)}
 ${whatWentWrong(facts)}
-<footer>${log ? `<p>${log}</p>` : ''}<p>Proof ledger before sealing: ${counted(ledger.count, 'entry', 'entries')}. Latest hash: <code>${e(ledger.latestHash?.slice(0, 12) ?? 'none')}</code>.</p>
+<footer>${log ? `<p>${log}</p>` : ''}<p>Proof ledger before sealing: ${counted(ledger.count, 'entry', 'entries')}. Latest hash: ${ledger.latestHash ? displayHash(ledger.latestHash) : '<code>none</code>'}.</p>
 <p>Verify with <code>npm run verify-ledger</code> using this run's state directory.</p></footer>
 </main></body></html>
 `;
