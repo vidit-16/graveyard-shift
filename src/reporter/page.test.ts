@@ -58,6 +58,7 @@ describe('the night edition', () => {
     expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
     expect(html).toContain('23 approved + 30 covered + 6 equivalent + 17 unrealistic + 5 not settled (older run) + 2 disputed + 1 stubborn + 2 unfinished when the shift ended = 86 survivors (84 judged).');
     expect(html).not.toContain('claim awaiting review');
+    expect(html).toContain('12 reviewer rejections across proposal attempts (tests or claims).');
     expect(html).not.toContain('Check 5 bugs');
   });
   it('checks the survivor total before rendering and warns above the masthead', () => {
@@ -235,7 +236,7 @@ describe('the night edition', () => {
     expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
     expect(html).toContain('Crew 3/2 in 9.0 hours');
-    expect(html).toContain('Third umpire overruled 2</th><td>The reviewer rejected 2 tests.');
+    expect(html).toContain('Third umpire overruled 2</th><td>2 reviewer rejections across proposal attempts (tests or claims).');
     expect(html).toContain('ranked by SonarQube and Git churn');
     expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
     expect(html).toContain('Chai breaks: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
@@ -360,6 +361,22 @@ describe('the night edition', () => {
     expect(html).toContain('00:50 to still open: the provider was unavailable (0 tries).');
     expect(html).toContain('Scout did not finish.');
     expect(html).not.toContain('Night log</a>');
+  });
+
+  it('counts rejected review attempts, including claims, without counting verifier failures', () => {
+    const facts = fixture('rough');
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing outcome fixture');
+    facts.outcomes = [
+      { ...outcome, verdict: 'unrealistic', reviewRejections: ['Test reason.'],
+        rejections: ['Attempt 1: Reviewer rejected: Test reason.'] },
+      { ...outcome, key: 'claims', verdict: 'disputed', reviewRejections: [], rejections: [
+        'Attempt 1: writer: Writer step failed.',
+        'Attempt 2: Reviewer rejected: Claim reason one.',
+        'Attempt 3: Reviewer rejected: Claim reason two.',
+      ] },
+    ];
+    expect(renderPage(facts)).toContain('3 reviewer rejections across proposal attempts (tests or claims).');
   });
 
   it('keeps failed verification in the scorecard and caps displayed reviewer reasons at five', () => {

@@ -214,7 +214,8 @@ function harmless(facts: Facts) {
 function overruled(facts: Facts) {
   return facts.outcomes.flatMap(({ verdict, label, reason, reviewerReason, reviewRejections, rejections }) => {
     const recorded = rejections.flatMap((text) => /^Attempt \d+: Reviewer rejected: (.+)$/s.exec(text)?.[1] ?? []);
-    const reasons = reviewRejections ?? (recorded.length ? recorded : verdict === 'rejected-by-reviewer' ? [reviewerReason || reason] : []);
+    // Attempt records include rejected bug and equivalence claims; older summaries only list rejected tests.
+    const reasons = recorded.length ? recorded : reviewRejections ?? (verdict === 'rejected-by-reviewer' ? [reviewerReason || reason] : []);
     return reasons.map((text) => `${lineLocations(label)}: ${period(shortReason(text))}`);
   });
 }
@@ -312,7 +313,7 @@ function scorecard(facts: Facts, totals: string) {
   if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map(({ label, reviewerReason, reason }) =>
     `${display(lineLocations(label))}: ${display(period(firstSentence(reviewerReason || reason)))}`), 0)}`));
   if (summary.disputed) rows.push(row('Disputed or waiting for review', `${counted(summary.disputed, 'survivor')} still needed a review or a decision.`));
-  if (overrules) rows.push(row(`Third umpire overruled ${String(overrules)}`, `The reviewer rejected ${counted(overrules, 'test')}.`));
+  if (overrules) rows.push(row(`Third umpire overruled ${String(overrules)}`, `${counted(overrules, 'reviewer rejection')} across proposal attempts (tests or claims).`));
   const shipped = facts.shipping.filter(closed);
   const player = playerOfTheMatch(shipped);
   if (player) rows.push(markupRow('Player of the match',
