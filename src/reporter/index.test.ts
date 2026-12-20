@@ -228,7 +228,8 @@ describe('morning report', () => {
       expect(evidence.incidents.map(({ text }) => text)).toEqual([
         'Skipped example 17:3 after a permission stop in reviewer.', 'Retried example 17:3 after the permission stop.',
       ]);
-      expect(evidence.holes).toEqual([{ key, base, file, line: 17, label: 'example 17:3', original: 'a + b', mutation: 'a - b' }]);
+      expect(evidence.holes).toEqual([{ key, base, file, line: 17, column: 3, endLine: 17, endColumn: 4,
+        label: 'example 17:3', original: 'a + b', mutation: 'a - b' }]);
       const run = vi.fn<CaptureRunner['run']>().mockResolvedValueOnce('committer-time 1577835000\ncommitter-tz +0530\n')
         .mockRejectedValueOnce(new Error('No blame for this line'));
       const checkout = scoutPackage(state, 'demo', 'packages/example');

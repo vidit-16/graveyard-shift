@@ -14,6 +14,17 @@ function fixture(name: 'good' | 'bad' | 'rough'): Facts {
 
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
 
+function topLevelSections(html: string) {
+  let depth = 0;
+  let count = 0;
+  for (const [, closing, tag] of region(html, '<main>', '</main>').matchAll(/<(\/?)([a-z][\w-]*)(?:\s[^>]*)?>/gi)) {
+    if (/^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i.test(tag ?? '')) continue;
+    if (closing) depth--;
+    else if (depth++ === 0 && tag === 'section') count++;
+  }
+  return count;
+}
+
 describe('the night edition', () => {
   it.each(['a', 'b'] as const)('keeps variant %s compact with twelve PRs and hides empty sections', (variant) => {
     const facts = fixture('good');
@@ -27,11 +38,19 @@ describe('the night edition', () => {
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
     expect(html).toContain('60% → 80%');
     expect(html).toContain('12 files touched');
-    expect(html).toContain('Here since 2019');
+    expect(html).toContain('<dt>Survivors</dt><dd>All reached</dd>');
+    expect(notices).toContain('This line has been here since 2019. Until tonight, no test would notice if it broke.');
+    expect(notices).toContain('Until tonight, no test would notice if this line broke.');
+    expect(notices).toContain('32 │ if ((<u>years + year</u>) !== 0) {');
+    expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
+    expect(notices).toContain('51 │ if (diff === 0) return <u>0</u>;');
+    expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
+    expect(html).toContain('.notice{break-inside:avoid;border:2px solid var(--ink)');
+    expect(html).toContain('.notice h3{font-weight:bold;font-variant:small-caps}');
     expect(html).toContain('SonarQube passed on <code>4f2a91c</code>');
     expect(html).toContain('Receipt <code>6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427</code>');
     expect(html).toContain('A year could have been subtracted by add, but the new test now catches that change.');
-    expect(html).toContain('The tests now catch a change from return 0 to return -1 at compareAsc: equal dates.');
+    expect(notices).not.toContain('The tests now catch a change from');
     expect(html).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
     expect(html).toContain('Latest hash: <code>3f5c6a13ad1a</code>');
     expect(html).toContain('Every number on this page comes from the run\'s records.');
@@ -97,6 +116,10 @@ describe('the night edition', () => {
     expect(html).toContain('09:10 — set 1:1');
     expect(html).toContain('<h2>Suggested fixes</h2>');
     expect(html).toContain('Preserve the date subclass when the amount is invalid.');
+    expect(html).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
+    expect(html).toContain('32 │ if ((<u>years + year</u>) !== 0) {</code><h3>add</h3>');
+    expect(html).toContain('62 │ return addDays(date,  <u>-amount</u>);</code><h3>sub</h3>');
+    expect(html).toContain('23 │ return <u>left &lt; right</u>;</code><h3>isBefore</h3>');
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
   });
 
@@ -124,7 +147,8 @@ describe('the night edition', () => {
       { ...first, gate: 'failed', pr: { ...first.pr, url: 'https://example.test/?q="&v=<x>' } },
       { ...second, gate: 'no-verdict', pr: { ...second.pr, url: 'javascript:alert(9)' } },
       { ...third, file: 'src/<&>"/index.ts', pr: { url: '//example.test/', number: null } }, ...rest,
-    ], holes: [{ ...hole, mutation: '<script>code & "test"' }, ...holes], wording: { headline: null, opening: null,
+    ], holes: [{ ...hole, line: 62, column: 10, endLine: 63, endColumn: 2,
+      original: '  return <script>code & "test"\n  continuation;', mutation: '  return 0;' }, ...holes], wording: { headline: null, opening: null,
       holes: ['The add test now catches "wrong" & unexpected arithmetic.', 'The compareAsc test now catches 7654321 errors.', '<img src=x onerror=alert(1)>'] },
     pauses: [{ start: facts.shift.start, end: facts.finished, lengthMs: 3_600_000, failures: [{
       start: facts.shift.start, until: facts.finished, role: 'writer', step: 0, end: null, reason: '<b>Out & "down"',
@@ -134,7 +158,8 @@ describe('the night edition', () => {
     expect(html).toContain('href="https://example.test/?q=&quot;&amp;v=&lt;x&gt;"');
     expect(html).toContain('The add test now catches &quot;wrong&quot; &amp; unexpected arithmetic.');
     expect(html).toContain('&lt;script&gt; &amp; &quot;reason&quot;');
-    expect(html).toContain('&lt;script&gt;code &amp; &quot;test&quot;');
+    expect(html).toContain('62 │ return <u>&lt;script&gt;code &amp; &quot;test&quot;</u></code>');
+    expect(html).not.toContain('continuation;');
     expect(region(html, '<table>', '</table>')).toContain('<td>&lt;b&gt;Out &amp; &quot;down&quot;</td>');
     if (variant === 'a') expect(region(html, '<ul class="classifieds"', '</ul>')).toContain('Local PR for &lt;&amp;&gt;&quot;');
     expect(html).not.toMatch(/href="(?:javascript:|\/\/)|<script|<img|7654321/);
@@ -144,21 +169,57 @@ describe('the night edition', () => {
     const facts = fixture('good');
     const html = renderPage({ ...facts, wording: { headline: null, opening: null, holes: [`The add test now catches ${number} errors.`] } });
     expect(html).not.toContain(`${number} errors`);
-    expect(html).toContain('The tests now catch a change from');
+    expect(html).not.toContain('The tests now catch a change from');
   });
 
-  it('renders the same edition facts but adds real quotes and replaces the PR list in A', () => {
+  it('shortens validated notice wording at a word boundary and rejects gap age claims', () => {
+    const facts = fixture('good');
+    const short = 'The new test for add now catches a change that would cause it to subtract a year instead of adding';
+    const html = renderPage({ ...facts, wording: { headline: null, opening: null, holes: [
+      `${short} the requested amount.`, 'The compareAsc test now catches a problem that went unnoticed for many years.',
+    ] } });
+    expect(html).toContain(`${short}…</p>`);
+    expect(html).not.toContain('the requested amount');
+    expect(html).not.toContain('went unnoticed for many years');
+  });
+
+  it('uses only recorded facts in the two-column classifieds', () => {
     const facts = fixture('rough');
+    const [first, failed, passed] = facts.shipping;
+    if (!first || !failed || !passed) throw new Error('Missing shipment fixtures');
     const a = renderPage(facts, 'a');
-    const b = renderPage(facts);
-    const strip = region(a, '<div class="strip">', '</section>');
-    expect(strip.match(/<blockquote>/g)).toHaveLength(4);
-    for (const { text } of facts.logFrames ?? []) expect(strip).toContain(`“${text.replace('>', '&gt;')}”`);
-    expect(a).toContain('Alliance invited for <a href="https://example.test/pull/3">PR #3</a>: 9 added lines, tests only, SonarQube passed; seeks review.');
+    const classifieds = region(a, '<ul class="classifieds"', '</ul>');
+    expect(a).toContain('.classifieds{columns:2;');
+    expect(classifieds).toContain('Alliance invited for <a href="https://example.test/pull/3">PR #3</a>: 9 lines, tests only, SonarQube-passed, seeks merge-minded maintainer.');
+    expect(classifieds).toContain('Alliance invited for <a href="https://example.test/pull/2">PR #2</a>: 10 lines, tests only. SonarQube objected; see Needs you.');
+    const partial = region(renderPage({ ...facts, shipping: [
+      { ...passed, gate: 'no-verdict' }, { ...first, survivors: [], gate: 'not-run',
+        detail: { function: 'add', openedAt: null, addedTests: null, addedLines: null, mutants: 0 } }, { ...failed, pending: true },
+    ] }, 'a'), '<ul class="classifieds"', '</ul>');
+    expect(partial).toContain('PR #3</a>: 9 lines, tests only. SonarQube yet to respond.');
+    expect(partial).toContain('PR #1</a>: seeks merge-minded maintainer.');
+    expect(partial).toContain('PR #2</a>: seeks merge-minded maintainer.');
+    expect(partial).not.toMatch(/SonarQube-passed|SonarQube objected|10 lines/);
+  });
+
+  it.each(['good', 'bad', 'rough'] as const)('keeps variant A compact in the %s edition', (name) => {
+    const facts = fixture(name);
+    const a = renderPage(facts, 'a');
+    const b = renderPage(facts, 'b');
+    const table = region(a, '<table>', '</table>');
+    const strip = region(table, '<div class="strip" tabindex="0">', '</div>');
+    const frames = facts.logFrames ?? [];
+    expect(strip.match(/<blockquote>/g) ?? []).toHaveLength(frames.length);
+    for (const { text } of frames) expect(strip).toContain(`“${text.replaceAll('>', '&gt;').replaceAll("'", '&#39;')}”`);
+    if (frames.length) {
+      expect(table).toContain('From the night log');
+      expect(table).not.toMatch(/>Run rate<|>Not out</);
+    } else expect(table).toContain('Run rate');
     expect(a).not.toContain('class="pr-links"');
-    expect(b).toContain('class="pr-links"');
+    expect(b.includes('class="pr-links"')).toBe(facts.shipping.length > 0);
     expect(b).not.toMatch(/class="strip"|Alliance invited/);
     expect(region(a, '<dl class="numbers">', '</dl>')).toBe(region(b, '<dl class="numbers">', '</dl>'));
+    expect(topLevelSections(a)).toBeLessThanOrEqual(topLevelSections(b) + 1);
   });
 
   it('clips overlapping waits and pauses without double-counting or making up work in gaps', () => {

@@ -1,7 +1,7 @@
-import { counted, oneLine } from '../scout/log.js';
+import { counted } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
-import { accountActions, frontStory as existingStory, gateLabel, numberOrUnknown, otherActions, possibleBugs, problems, reportWording, shipmentHole, shipmentSentence, shortReason } from './render.js';
+import { accountActions, frontStory as existingStory, gateLabel, numberOrUnknown, otherActions, possibleBugs, problems, reportWording, shipmentHole, shortReason } from './render.js';
 
 export type Variant = 'a' | 'b';
 
@@ -28,7 +28,7 @@ h2{font-size:1.55rem;line-height:1.12}h3{font-size:1.12rem;line-height:1.18}
 .needs .pr-links,.needs .classifieds{list-style:none;padding:0;margin:.18rem 0 0}
 .pr-links{display:flex;flex-wrap:wrap;gap:.06rem .7rem}
 .needs .pr-links li{margin:0}
-.classifieds{columns:2 11rem;column-gap:1rem;font-size:.82rem;line-height:1.22}
+.classifieds{columns:2;column-gap:1rem;font-size:.82rem;line-height:1.22}
 .classifieds li{break-inside:avoid}
 .numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid}
 .numbers div{padding:.5rem .6rem;min-width:0}
@@ -40,16 +40,19 @@ th,td{border-top:1px solid;text-align:left;vertical-align:top;padding:.25rem .55
 tbody th{width:39%;font-weight:normal;font-variant-numeric:tabular-nums}
 thead th{font-size:.8rem;letter-spacing:.04em}
 tbody tr:last-child{border-bottom:1px solid}
-.strip{display:flex;border:1px solid;margin:0}.strip>div{flex:1;min-width:0;padding:.38rem .52rem;font-size:.83rem;line-height:1.23}
-.strip>div+div{border-inline-start:1px solid}.strip figcaption{font-weight:bold}
+.strip{display:flex;border:1px solid;margin:0;overflow-x:auto}
+.strip blockquote{flex:1 0 auto;padding:.12rem .4rem;font-size:.83rem;line-height:1.23;white-space:nowrap}
+.strip blockquote+blockquote{border-inline-start:1px solid}.strip time{font-weight:bold}
 .notices{columns:2 23rem;column-gap:1rem}
-.notice{break-inside:avoid;border:1px solid;padding:.42rem .58rem;margin:0 0 .45rem;font-size:.92rem}
-.notice>code{display:block;border-bottom:1px solid;padding-bottom:.24rem;margin-bottom:.25rem;font-size:.87rem;white-space:pre-wrap}
+.notice{break-inside:avoid;border:2px solid var(--ink);padding:.42rem .58rem;margin:0 0 .45rem;font-size:.92rem}
+.notice-source{font-size:.87rem;white-space:pre}
+.notice>.notice-source{display:block;border-bottom:1px solid;padding-bottom:.24rem;margin-bottom:.25rem;overflow-x:auto}
+.notice h3{font-weight:bold;font-variant:small-caps}
 .notice .proof{font-size:.83rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold}
 footer{border-top:4px double;margin-top:1.25rem;padding-top:.4rem;font-size:.88rem}
 @media(max-width: 54rem){.lead{grid-template-columns:minmax(0,1fr);gap:1rem}}
-@media(max-width: 35rem){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}.numbers div:nth-child(odd){border-inline-start:0}.numbers div:nth-child(n+3){border-top:1px solid}.strip>div{padding:.25rem}}
+@media(max-width: 35rem){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}.numbers div:nth-child(odd){border-inline-start:0}.numbers div:nth-child(n+3){border-top:1px solid}}
 `;
 
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -83,9 +86,12 @@ const prLink = (item: Facts['shipping'][number], label = prText(item)) => link(i
 const logEvidence = (facts: Facts) => logLink(facts.nightLogName, 'Night log');
 
 function classified(item: Facts['shipping'][number]) {
-  const terms = [item.detail?.addedLines == null ? null : counted(item.detail.addedLines, 'added line'),
-    closed(item) ? 'tests only' : null, !item.pending && item.gate === 'passed' && item.sha ? 'SonarQube passed' : null].filter(Boolean);
-  return `Alliance invited for ${prLink(item)}: ${terms.length ? `${e(terms.join(', '))}; ` : ''}seeks review.`;
+  const terms = [item.pending || item.detail?.addedLines == null ? null : counted(item.detail.addedLines, 'line'),
+    closed(item) ? 'tests only' : null].filter(Boolean);
+  const gateNote = item.pending ? '' : item.gate === 'failed' ? 'SonarQube objected; see Needs you.'
+    : item.gate === 'no-verdict' ? 'SonarQube yet to respond.' : '';
+  if (!item.pending && item.gate === 'passed' && item.sha) terms.push('SonarQube-passed');
+  return `Alliance invited for ${prLink(item)}: ${terms.length ? e(terms.join(', ')) + (gateNote ? '. ' : ', ') : ''}${gateNote || 'seeks merge-minded maintainer.'}`;
 }
 
 function needs(facts: Facts, variant: Variant) {
@@ -112,6 +118,29 @@ function needs(facts: Facts, variant: Variant) {
   return `<aside class="needs"><h2>Needs you</h2>${actions.length ? `<ol>${list(actions)}</ol>` : '<p>Nothing to do.</p>'}</aside>`;
 }
 
+function noticeSource({ line, column, endLine, endColumn, original, mutation }: Facts['holes'][number]) {
+  const source = original.split(/\r?\n/, 1)[0] ?? '';
+  let start = column === undefined ? 0 : column - 1;
+  let end = endLine === line && endColumn !== undefined ? endColumn - 1 : source.length;
+  if (column === undefined && original === source && !mutation.includes('\n')) {
+    // Older reports kept both excerpts but not the mutation coordinates.
+    while (start < end && source[start] === mutation[start]) start++;
+    let tail = mutation.length;
+    while (end > start && tail > start && source[end - 1] === mutation[tail - 1]) { end--; tail--; }
+  }
+  const prefix = line === undefined ? '' : `${String(line)} │ `;
+  const left = source.length - source.trimStart().length;
+  const right = source.trimEnd().length;
+  const span = source.slice(Math.max(start, left), Math.min(end, right));
+  return `${prefix}${e(source.slice(left, Math.min(start, right)))}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(Math.max(end, left), right))}`;
+}
+
+function noticeSentence(text: string | null | undefined) {
+  if (!text) return '';
+  const words = text.split(/\s+/);
+  return display(words.length > 20 ? `${words.slice(0, 20).join(' ').replace(/[,;:]$/, '')}…` : text);
+}
+
 function notices(facts: Facts) {
   const wording = reportWording(facts);
   const entries = facts.shipping.flatMap((item, index) => {
@@ -121,27 +150,23 @@ function notices(facts: Facts) {
   if (!entries.length) return '';
   const parts = ({ item, index, hole }: typeof entries[number]) => {
     const name = e(item.detail?.function ?? fileLabel(item.file));
-    const age = hole.year === undefined ? '' : `Here since ${String(hole.year)}`;
+    const remembrance = hole.year === undefined ? 'Until tonight, no test would notice if this line broke.'
+      : `This line has been here since ${String(hole.year)}. Until tonight, no test would notice if it broke.`;
     const sha = item.sha && (item.gate === 'passed' || item.gate === 'failed') ? ` on <code>${e(item.sha.slice(0, 7))}</code>` : '';
     const proof = `${prLink(item)} · SonarQube ${e(gateLabel(item.gate))}${sha}${item.receiptId ? ` · Receipt <code>${e(item.receiptId)}</code>` : ''}`;
-    return { name, age, proof, sentence: display(shipmentSentence(facts, index, wording)) };
+    const sentence = noticeSentence(wording?.holes[index]);
+    return `<article class="notice"><code class="notice-source" tabindex="0">${noticeSource(hole)}</code><h3>${name}</h3>
+<p>${remembrance}${sentence ? ` ${sentence}` : ''}</p><p class="proof">${proof}</p></article>`;
   };
-  const first = entries.slice(0, 6).map((entry) => {
-    const { name, age, proof, sentence } = parts(entry);
-    return `<article class="notice"><code>${e(entry.hole.mutation)}</code><h3>${name}</h3>${age ? `<p>${age}</p>` : ''}
-<p>${sentence}</p><p class="proof">${proof}</p></article>`;
-  });
-  const more = entries.slice(6).map((entry) => {
-    const { name, age, proof, sentence } = parts(entry);
-    return `<strong>${name}</strong> · <code>${e(oneLine(entry.hole.mutation))}</code>${age ? ` · ${age}` : ''}. ${sentence} ${proof}`;
-  });
+  const first = entries.slice(0, 6).map(parts);
+  const more = entries.slice(6).map(parts);
   return `<section><h2>Holes closed</h2><div class="notices">${first.join('\n')}</div>${more.length ? `<details><summary>and ${String(more.length)} more</summary><ul>${list(more)}</ul></details>` : ''}</section>`;
 }
 
 function strip(facts: Facts) {
   const frames = facts.logFrames ?? [];
   if (!frames.length) return '';
-  return `<section><h2>From the night log</h2><div class="strip">${frames.map((frame) => `<div><time>${time(frame.time)}</time><blockquote>“${display(frame.text)}”</blockquote></div>`).join('')}</div></section>`;
+  return `<div class="strip" tabindex="0">${frames.map((frame) => `<blockquote><time>${time(frame.time)}</time> “${display(frame.text)}”</blockquote>`).join('')}</div>`;
 }
 
 const halfHour = 30 * 60_000;
@@ -173,14 +198,15 @@ export function frontStory(facts: Facts) {
     : { headline: 'A quiet shift. No pull requests opened.', lede: 'There are no test changes to review.' };
 }
 
-function scorecard(facts: Facts) {
+function scorecard(facts: Facts, variant: Variant) {
+  const comic = variant === 'a' ? strip(facts) : '';
   const row = (label: string, plain: string) => `<tr><th scope="row">${e(label)}</th><td>${plain}</td></tr>`;
   const hours = ((facts.finished - facts.shift.start) / 3_600_000).toFixed(1);
   const { killed, judged } = facts.counts;
   const proof = logEvidence(facts);
   const rows = [row(`Crew ${String(killed)}/${String(judged)} in ${hours} hours`,
     `${counted(killed, 'mutant')} killed by shipped tests; ${counted(judged, 'survivor')} judged over the shift. ${proof}`.trimEnd())];
-  if (facts.leftUnfinished.length) rows.push(row('Not out', `Started but unfinished: ${e(facts.leftUnfinished.map(({ label, key }) => label || key).join(', '))}.`));
+  if (!comic && facts.leftUnfinished.length) rows.push(row('Not out', `Started but unfinished: ${e(facts.leftUnfinished.map(({ label, key }) => label || key).join(', '))}.`));
   const rejections = facts.outcomes.flatMap(({ rejections, label, reviewerReason, verdict }) => {
     const reasons = rejections.flatMap((entry) => /^Attempt \d+: Reviewer rejected: (.+)$/s.exec(entry)?.[1] ?? []);
     if (!reasons.length && verdict === 'rejected-by-reviewer' && reviewerReason) reasons.push(reviewerReason);
@@ -191,7 +217,8 @@ function scorecard(facts: Facts) {
     rows.push(row(`Third umpire overruled ${counted(rejections.length, 'time')}`, `The reviewer rejected ${counted(rejections.length, 'proposal')}. ${proof}${reasons}`));
   }
   const measurementNote = facts.measurement.error ? ` ${display(shortReason(facts.measurement.error))}` : '';
-  rows.push(row('Run rate', `Mutation score: ${e(score(facts))}.${measurementNote}`));
+  rows.push(comic ? row('From the night log', `${comic}${measurementNote}`)
+    : row('Run rate', `Mutation score: ${e(score(facts))}.${measurementNote}`));
   const short = [];
   for (const { start, end, provider, reason } of interruptions(facts)) {
     if (end - start >= halfHour) rows.push(row(`Rain stopped play ${range(start, end)}`, display(reason)));
@@ -219,6 +246,8 @@ function suggestedFixes(facts: Facts) {
 export function renderPage(input: Facts, variant: Variant = 'b'): string {
   const facts = { ...input, timeZone: ist };
   const { target, shift, counts, measurement, ledger, nightLogName } = facts;
+  const survivors = counts.neverReached === 0 && counts.unfinished === 0 ? 'All reached'
+    : `${numberOrUnknown(counts.neverReached)} never reached · ${numberOrUnknown(counts.unfinished)} unfinished`;
   const touched = new Set(facts.shipping.filter(({ pending }) => !pending).map(({ file }) => file));
   const story = frontStory(facts);
   const log = logLink(nightLogName);
@@ -240,10 +269,9 @@ export function renderPage(input: Facts, variant: Variant = 'b'): string {
 <div><dt>Tests shipped</dt><dd>${e(numberOrUnknown(counts.newTests))}</dd></div>
 <div><dt>Mutants killed</dt><dd>${e(numberOrUnknown(counts.killed))}</dd></div>
 <div><dt>Mutation score · ${counted(touched.size, 'file')} touched</dt><dd>${e(score(facts))}</dd></div>
-<div><dt>Survivors</dt><dd>${e(numberOrUnknown(counts.neverReached))} never reached · ${e(numberOrUnknown(counts.unfinished))} unfinished</dd></div>
+<div><dt>Survivors</dt><dd>${e(survivors)}</dd></div>
 </dl>
-${scorecard(facts)}
-${variant === 'a' ? strip(facts) : ''}
+${scorecard(facts, variant)}
 ${notices(facts)}
 ${whatWentWrong(facts)}
 ${suggestedFixes(facts)}

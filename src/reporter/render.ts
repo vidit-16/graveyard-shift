@@ -43,10 +43,11 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
   const provided: unknown[] = Array.isArray(value.holes) ? value.holes : [];
   const opening = valid(value.opening, 2);
   const headline = valid(value.headline, 1);
+  const gapAge = /\b(?:since|decades?-long|years?-long|months?-long|longstanding|long-standing)\b|\b(?:for|after) (?:[\p{N}\p{L}-]+ ){0,4}(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|ages)\b/iu;
   const holes = input.prs.map((pr, index) => {
     if (!pr) return null;
     const text = valid(provided[index], 1, new Set(numbers(JSON.stringify(pr))));
-    if (!text) return null;
+    if (!text || gapAge.test(text)) return null;
     const name = pr.function.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(text) && /\bnow\b/i.test(text) && /\b(?:catch(?:es)?|caught|detects?|spot(?:s)?|flags?)\b/i.test(text)
       ? text : null;

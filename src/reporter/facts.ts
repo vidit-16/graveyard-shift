@@ -39,6 +39,7 @@ function pendingShipment(batch: Row[], file: string, base: string | null, pr: Sh
 }
 
 type PRFacts = { function: string; openedAt: number | null; addedTests: number | null; addedLines: number | null; mutants: number };
+type MutationPosition = Pick<Survivor, 'column' | 'endLine' | 'endColumn'>;
 
 function shipmentFacts(batch: Row[], shipment: Shipment): PRFacts {
   const { file, pr, survivors } = shipment;
@@ -157,7 +158,8 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
 export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'waitingReviews'> & {
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
-  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line'> & { base?: string; file?: string; line?: number; year?: number })[];
+  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | keyof MutationPosition> &
+    Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number })[];
   logFrames?: Incident[]; waitingReviews?: ReviewWork[];
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
   timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; wording?: Wording | null;
@@ -278,7 +280,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     const unique = new Map(candidates.map((item) => [survivorKey(item), item]));
     return [...keys].flatMap((key) => {
       const item = unique.get(key);
-      return item ? [{ key, base, file: item.file, line: item.line, label: labels(key), original: item.originalLine, mutation: item.mutatedLine }] : [];
+      if (!item) return [];
+      const { file, line, column, endLine, endColumn, originalLine, mutatedLine } = item;
+      return [{ key, base, file, line, column, endLine, endColumn, label: labels(key), original: originalLine, mutation: mutatedLine }];
     });
   });
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')

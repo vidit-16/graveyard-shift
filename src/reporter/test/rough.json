@@ -12,9 +12,9 @@
     { "file": "src/isBefore/index.ts", "base": "92ee7b91f16756bee79a128d4d7c97c05967f56ce", "head": "isBefore", "sha": "8d29e8132343e66c84368e5d89d8ba3eea017731", "pr": { "number": 3, "url": "https://example.test/pull/3" }, "pending": false, "gate": "passed", "survivors": ["isBefore"], "dropped": [], "detail": { "function": "isBefore", "openedAt": 1767325200000, "addedTests": 1, "addedLines": 9, "mutants": 1 } }
   ],
   "holes": [
-    { "key": "add", "label": "add: date arithmetic", "original": "years + year", "mutation": "years - year", "year": 2019 },
-    { "key": "sub", "label": "sub: date arithmetic", "original": "-amount", "mutation": "amount" },
-    { "key": "isBefore", "label": "isBefore: comparison", "original": "left < right", "mutation": "left <= right" }
+    { "key": "add", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "year": 2019 },
+    { "key": "sub", "label": "sub: date arithmetic", "line": 62, "column": 25, "endLine": 62, "endColumn": 32, "original": "  return addDays(date,  -amount);", "mutation": "  return addDays(date,  amount);" },
+    { "key": "isBefore", "label": "isBefore: comparison", "line": 23, "column": 10, "endLine": 23, "endColumn": 22, "original": "  return left < right;", "mutation": "  return left <= right;" }
   ],
   "outcomes": [
     { "key": "sub", "label": "sub", "time": 1767324000000, "verdict": "approved", "reason": "The revised test checks the real return value.", "reviewerReason": "The revised test checks the real return value.", "approvedTests": 1, "rejections": ["Attempt 1: Reviewer rejected: The assertion checks the mock rather than the real return value. It cannot support the claim."] },
@@ -38,5 +38,6 @@
   ],
   "ledger": { "count": 29, "latestHash": "af6c8132a71035d89743bbf909d4f9cb2692f91e9da8f6949f9ae7fcfa1940c1a" },
   "nightLogName": "night-2026-01-02.log",
-  "phaseSpans": [], "calls": [], "models": [], "failedShipments": [], "prior": null, "outstanding": [], "accountIssues": [], "knownIssues": []
+  "knownIssues": [{ "function": "addBusinessDays", "note": "A fix is already open upstream.", "url": "https://github.com/date-fns/date-fns/pull/4349" }],
+  "phaseSpans": [], "calls": [], "models": [], "failedShipments": [], "prior": null, "outstanding": [], "accountIssues": []
 }
