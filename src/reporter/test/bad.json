@@ -28,5 +28,6 @@
   "ledger": { "count": 3, "latestHash": null },
   "nightLogName": "night-2026-01-01.log",
   "wording": null,
+  "logFrames": [{ "time": 1767294420000, "text": "Scout scan finished." }, { "time": 1767294720000, "text": "Claude Code isn't signed in." }],
   "phaseSpans": []
 }

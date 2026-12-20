@@ -7,7 +7,7 @@
   "batchIds": [],
   "analysis": "Focused on date arithmetic and formatting.",
   "shipping": [
-    { "file": "src/add/index.ts", "base": null, "head": "add", "sha": null, "pr": { "number": 1, "url": "https://example.test/pull/1" }, "pending": false, "gate": "passed", "survivors": ["add-a", "add-b"], "dropped": [], "detail": { "function": "add", "openedAt": 1767296760000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
+    { "file": "src/add/index.ts", "base": null, "head": "add", "sha": "4f2a91c17d1e0fd9ef040de22e069ac34f1c529d", "receiptId": "6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427", "pr": { "number": 1, "url": "https://example.test/pull/1" }, "pending": false, "gate": "passed", "survivors": ["add-a", "add-b"], "dropped": [], "detail": { "function": "add", "openedAt": 1767296760000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
     { "file": "src/compareAsc/index.ts", "base": null, "head": "compareAsc", "sha": null, "pr": { "number": 2, "url": "https://example.test/pull/2" }, "pending": false, "gate": "passed", "survivors": ["compareAsc-a", "compareAsc-b"], "dropped": [], "detail": { "function": "compareAsc", "openedAt": 1767296820000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
     { "file": "src/eachDayOfInterval/index.ts", "base": null, "head": "eachDayOfInterval", "sha": null, "pr": { "number": 3, "url": "https://example.test/pull/3" }, "pending": false, "gate": "passed", "survivors": ["eachDayOfInterval-a", "eachDayOfInterval-b"], "dropped": [], "detail": { "function": "eachDayOfInterval", "openedAt": 1767296880000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
     { "file": "src/endOfWeek/index.ts", "base": null, "head": "endOfWeek", "sha": null, "pr": { "number": 4, "url": "https://example.test/pull/4" }, "pending": false, "gate": "passed", "survivors": ["endOfWeek-a", "endOfWeek-b"], "dropped": [], "detail": { "function": "endOfWeek", "openedAt": 1767296940000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
@@ -21,18 +21,18 @@
     { "file": "src/subDays/index.ts", "base": null, "head": "subDays", "sha": null, "pr": { "number": null, "url": "file:///fixture/subDays.md" }, "pending": false, "gate": "not-run", "survivors": ["subDays-a", "subDays-b"], "dropped": [], "detail": { "function": "subDays", "openedAt": 1767297420000, "addedTests": 1, "addedLines": 6, "mutants": 2 } }
   ],
   "holes": [
-    { "key": "add-a", "label": "add: date arithmetic", "original": "years + year", "mutation": "years - year" },
-    { "key": "compareAsc-a", "label": "compareAsc: equal dates", "original": "return 0", "mutation": "return -1" },
-    { "key": "eachDayOfInterval-a", "label": "eachDayOfInterval: interval end", "original": "day <= end", "mutation": "day < end" },
-    { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "original": "weekStartsOn ?? 0", "mutation": "0" },
-    { "key": "format-a", "label": "format: token processing", "original": "token.length > 1", "mutation": "token.length >= 1" },
-    { "key": "formatDistanceStrict-a", "label": "formatDistanceStrict: rounding", "original": "round(value)", "mutation": "floor(value)" },
-    { "key": "intlFormatDistance-a", "label": "intlFormatDistance: unit selection", "original": "months === 0", "mutation": "months !== 0" },
-    { "key": "isSameDay-a", "label": "isSameDay: normalized dates", "original": "left === right", "mutation": "left !== right" },
-    { "key": "parse-a", "label": "parse: invalid date", "original": "constructFrom(reference, NaN)", "mutation": "new Date(NaN)" },
-    { "key": "set-a", "label": "set: invalid date", "original": "return invalidDate", "mutation": "return changedDate" },
-    { "key": "startOfDay-a", "label": "startOfDay: hours", "original": "setHours(0)", "mutation": "setHours(1)" },
-    { "key": "subDays-a", "label": "subDays: sign", "original": "-days", "mutation": "days" }
+    { "key": "add-a", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "year": 2019 },
+    { "key": "compareAsc-a", "label": "compareAsc: equal dates", "line": 51, "original": "  if (diff === 0) return 0;", "mutation": "  if (diff === 0) return -1;" },
+    { "key": "eachDayOfInterval-a", "label": "eachDayOfInterval: interval end", "line": 75, "column": 14, "endLine": 75, "endColumn": 16, "original": "  while (day <= end) {", "mutation": "  while (day < end) {" },
+    { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "line": 49, "original": "  const start = weekStartsOn ?? 0;", "mutation": "  const start = 0;" },
+    { "key": "format-a", "label": "format: token processing", "line": 410, "original": "  if (token.length > 1) {", "mutation": "  if (token.length >= 1) {" },
+    { "key": "formatDistanceStrict-a", "label": "formatDistanceStrict: rounding", "line": 148, "original": "  const count = round(value);", "mutation": "  const count = floor(value);" },
+    { "key": "intlFormatDistance-a", "label": "intlFormatDistance: unit selection", "line": 157, "original": "  if (months === 0) {", "mutation": "  if (months !== 0) {" },
+    { "key": "isSameDay-a", "label": "isSameDay: normalized dates", "line": 46, "original": "  return left === right;", "mutation": "  return left !== right;" },
+    { "key": "parse-a", "label": "parse: invalid date", "line": 392, "original": "  if (!valid) return constructFrom(reference, NaN);", "mutation": "  if (!valid) return new Date(NaN);" },
+    { "key": "set-a", "label": "set: invalid date", "line": 62, "column": 10, "endLine": 62, "endColumn": 49, "original": "  return constructFrom(options?.in || date, NaN);", "mutation": "  return new Date(NaN);" },
+    { "key": "startOfDay-a", "label": "startOfDay: hours", "line": 37, "original": "  date.setHours(0);", "mutation": "  date.setHours(1);" },
+    { "key": "subDays-a", "label": "subDays: sign", "line": 36, "original": "  return addDays(date, -days);", "mutation": "  return addDays(date, days);" }
   ],
   "wording": { "headline": null, "opening": null, "holes": ["A year could have been subtracted by add, but the new test now catches that change.", null, null, null, null, null, null, null, null, null, null, null] },
   "outcomes": [
@@ -52,6 +52,11 @@
   ],
   "ledger": { "count": 49, "latestHash": "3f5c6a13ad1a92023438d341a2c47f305882a9fdbf608aa1984afd4edceead43" },
   "nightLogName": "night-2026-01-01.log",
+  "logFrames": [
+    { "time": 1767294840000, "text": "Scout scan finished." },
+    { "time": 1767295200000, "text": "add 32:8 -> accepted (41s)" },
+    { "time": 1767297420000, "text": "subDays -> local PR opened, SonarQube not run" }
+  ],
   "phaseSpans": [], "calls": [], "models": [], "incidents": [], "failedShipments": [], "prior": null,
   "outstanding": [], "pauses": [], "waits": [], "leftUnfinished": [], "accountIssues": []
 }

@@ -4,16 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScoutJournal } from '../journal.js';
-import { openProofLedger, verifyLedger } from '../ledger.js';
+import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { parseNightSettings } from '../night/settings.js';
 import { nightLabel } from '../scout/log.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import { collectEvidence, type Facts } from './facts.js';
+import { collectEvidence, suggestedFix, type Facts } from './facts.js';
 import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
+import { publicationLog, scoutPackage, withLineAges, withReceipts } from './publication.js';
 import { clockFor, renderReport, validatedWording, wordingInput } from './render.js';
 
 let cwd: string;
@@ -198,6 +199,81 @@ describe('morning report', () => {
       expect(renderPage(facts)).toContain('1 tested survivor is waiting for review; 1 checked claim is waiting for review');
       expect(renderReport(facts)).toContain(`Signed out since ${clockFor(facts).format(start)}`);
     } finally { child.close(); scout.close(); hunt.close(); }
+  });
+
+  it('keeps shipment proof and reads the age of the recorded line at the scanned commit', async () => {
+    const state = join(cwd, 'state');
+    const shift = { date: 'fixture', start: Date.now() - 1000, deadline: Date.now() + 60_000, roundSize: 3, max: null };
+    const base = 'a'.repeat(40);
+    const sha = 'b'.repeat(40);
+    const file = 'src/example/index.ts';
+    const item: Survivor = { file, line: 17, column: 3, endLine: 17, endColumn: 4,
+      mutatorName: 'ArithmeticOperator', replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived' };
+    const key = survivorKey(item);
+    const pr = { number: 3, url: 'https://example.test/pull/3' };
+    const shipment = { file, head: 'tests-example', sha, pr, gate: 'passed' as const, survivors: [key], dropped: [] };
+    const child = await openScoutJournal(state, 'night-phase:demo', shift.date);
+    const scout = await openScoutJournal(state, 'scout:demo', base);
+    const ship = await openScoutJournal(state, 'ship:demo', 'batch');
+    try {
+      await nightStep(child, 'scout', () => ({ sha: base, batchIds: ['batch:one'] }));
+      await nightStep(scout, 'batch:one', () => [item]);
+      await nightStep(ship, 'plan', () => ({ sha: base }));
+      await nightStep(ship, `pr-opened:${file}`, () => ({ pr }));
+      await nightStep(ship, `shipment:${file}`, () => shipment);
+      await nightStep(child, `hunt:1:admitted:${key}`, () => true);
+      await nightStep(child, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'permission', role: 'reviewer' }));
+      await nightStep(child, `hunt:2:admitted:${key}`, () => true);
+      const evidence = await collectEvidence(state, 'demo', shift);
+      expect(evidence.incidents.map(({ text }) => text)).toEqual([
+        'Skipped example 17:3 after a permission stop in reviewer.', 'Retried example 17:3 after the permission stop.',
+      ]);
+      expect(evidence.holes).toEqual([{ key, base, file, line: 17, column: 3, endLine: 17, endColumn: 4,
+        label: 'example 17:3', original: 'a + b', mutation: 'a - b' }]);
+      const run = vi.fn<CaptureRunner['run']>().mockResolvedValueOnce('committer-time 1577835000\ncommitter-tz +0530\n')
+        .mockRejectedValueOnce(new Error('No blame for this line'));
+      const checkout = scoutPackage(state, 'demo', 'packages/example');
+      const [hole] = evidence.holes;
+      if (!hole) throw new Error('Missing shipped hole');
+      const holes = await withLineAges([hole, { ...hole, key: 'other', line: 18 }], checkout, { run });
+      expect(run).toHaveBeenNthCalledWith(1, { command: 'git', args: ['blame', '--porcelain', '-L', '17,17', base, '--', file], cwd: checkout });
+      expect(holes[0]?.year).toBe(2020);
+      expect(holes[1]).not.toHaveProperty('year');
+      const ledger = openProofLedger(state);
+      let receipt: string | undefined;
+      try {
+        recordShipment(ledger, 'demo', 'github:owner/example', shipment);
+        receipt = ledger.list()[0]?.decision.id;
+      } finally { ledger.close?.(); }
+      expect(receipt).toBeTruthy();
+      const facts: Facts = { ...evidence, holes, finished: shift.deadline, ledger: verifyLedger(state), measurement: { files: [], before: null, after: null, error: null } };
+      expect(withReceipts(facts, state)[0]?.receiptId).toBe(receipt);
+      expect(withReceipts({ ...facts, shipping: [{ ...shipment, sha: base, base, pending: false }] }, state)[0]).not.toHaveProperty('receiptId');
+    } finally { child.close(); scout.close(); ship.close(); }
+  });
+
+  it('selects exact logged milestones across midnight and uses the replay count from the same restart', () => {
+    const facts = JSON.parse(readFileSync(new URL('./test/rough.json', import.meta.url), 'utf8')) as Facts;
+    const { logFrames, restarts } = publicationLog(facts, [
+      'Graveyard Shift — night of 2026-01-02 (UTC+05:30)',
+      '00:45:00  scout     Scout scan finished.',
+      '00:50:00  system    network unavailable; waiting',
+      '01:15:00  verifier  add 32:8 -> accepted (41s)',
+      '02:10:00  verifier  sub 22:8 -> accepted (21s)',
+      '03:48:00  system    night restarted at 2026-01-01T22:18:00.000Z',
+      '03:48:11  system    picked up again, 0 finished steps kept',
+      '03:49:00  system    picked up again, 21 finished steps kept',
+      '04:30:00  system    paused: reviewer provider failed (unavailable); next try in 30 min',
+      '09:00:00  shipper   sub -> PR #2 opened, SonarQube failed',
+      '09:10:00  shipper   isBefore -> PR #3 opened, SonarQube passed',
+    ].join('\n'));
+    expect(logFrames.map(({ text }) => text)).toEqual([
+      'Scout scan finished.', 'add 32:8 -> accepted (41s)', 'paused: reviewer provider failed (unavailable); next try in 30 min',
+      'isBefore -> PR #3 opened, SonarQube passed',
+    ]);
+    expect(restarts).toEqual([{ time: 1767305880000, text: 'Restarted after the process was stopped; 21 finished steps kept, nothing redone among those steps.' }]);
+    expect(suggestedFix('Example:\n```js\nSuggested fix: example code\n```\nSuggested fix: Use the original date class.')).toBe('Use the original date class.');
+    expect(suggestedFix('A difference without a proposed fix.')).toBeNull();
   });
 
   it('includes shipper token refusals, not a retryable GitHub rate limit', async () => {

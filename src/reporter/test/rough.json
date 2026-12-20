@@ -1,0 +1,43 @@
+{
+  "target": "date-fns",
+  "timeZone": "UTC",
+  "shift": { "date": "2026-01-02", "start": 1767294000000, "deadline": 1767326400000, "roundSize": 4, "max": null },
+  "finished": 1767326400000,
+  "sha": "92ee7b91f16756bee79a128d4d7c97c05967f56ce",
+  "batchIds": [],
+  "analysis": "Scanned date arithmetic and comparison.",
+  "shipping": [
+    { "file": "src/add/index.ts", "base": "92ee7b91f16756bee79a128d4d7c97c05967f56ce", "head": "add", "sha": "4f2a91c17d1e0fd9ef040de22e069ac34f1c529d", "pr": { "number": 1, "url": "https://example.test/pull/1" }, "receiptId": "c07d8b1a96146fa3", "pending": false, "gate": "passed", "survivors": ["add"], "dropped": [], "detail": { "function": "add", "openedAt": 1767307800000, "addedTests": 1, "addedLines": 7, "mutants": 1 } },
+    { "file": "src/sub/index.ts", "base": "92ee7b91f16756bee79a128d4d7c97c05967f56ce", "head": "sub", "sha": "16268885c1b9bcafcb8d4c969ad5d503543868d4", "pr": { "number": 2, "url": "https://example.test/pull/2" }, "pending": false, "gate": "failed", "survivors": ["sub"], "dropped": [], "detail": { "function": "sub", "openedAt": 1767324600000, "addedTests": 1, "addedLines": 10, "mutants": 1 } },
+    { "file": "src/isBefore/index.ts", "base": "92ee7b91f16756bee79a128d4d7c97c05967f56ce", "head": "isBefore", "sha": "8d29e8132343e66c84368e5d89d8ba3eea017731", "pr": { "number": 3, "url": "https://example.test/pull/3" }, "pending": false, "gate": "passed", "survivors": ["isBefore"], "dropped": [], "detail": { "function": "isBefore", "openedAt": 1767325200000, "addedTests": 1, "addedLines": 9, "mutants": 1 } }
+  ],
+  "holes": [
+    { "key": "add", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "year": 2019 },
+    { "key": "sub", "label": "sub: date arithmetic", "line": 62, "column": 25, "endLine": 62, "endColumn": 32, "original": "  return addDays(date,  -amount);", "mutation": "  return addDays(date,  amount);" },
+    { "key": "isBefore", "label": "isBefore: comparison", "line": 23, "column": 10, "endLine": 23, "endColumn": 22, "original": "  return left < right;", "mutation": "  return left <= right;" }
+  ],
+  "outcomes": [
+    { "key": "sub", "label": "sub", "time": 1767324000000, "verdict": "approved", "reason": "The revised test checks the real return value.", "reviewerReason": "The revised test checks the real return value.", "approvedTests": 1, "rejections": ["Attempt 1: Reviewer rejected: The assertion checks the mock rather than the real return value. It cannot support the claim."] },
+    { "key": "src/addBusinessDays/index.ts:1:1:claim", "label": "addBusinessDays", "time": 1767323400000, "verdict": "possible-bug", "reason": "An invalid amount can lose the date subclass.", "suggestion": "Preserve the date subclass when the amount is invalid.", "reviewerReason": "The example matches the checked behavior.", "approvedTests": null, "rejections": [] }
+  ],
+  "counts": { "started": 5, "finished": 4, "unfinished": 1, "judged": 4, "approvals": 3, "approvedTests": 3, "coveredByPriorPR": 0, "unknownApprovedTestCounts": 0, "prs": 3, "newTests": 3, "killed": 3, "neverReached": 2, "addedLines": 26 },
+  "measurement": { "files": ["src/add/index.ts", "src/sub/index.ts", "src/isBefore/index.ts"], "before": { "detected": 4, "total": 10, "percent": 40 }, "after": { "detected": 7, "total": 10, "percent": 70 }, "error": null },
+  "waits": [{ "start": 1767295200000, "end": 1767296100000, "lengthMs": 900000, "phase": "network", "reason": "Internet connection lost." }],
+  "pauses": [{ "start": 1767308400000, "end": 1767322800000, "lengthMs": 14400000, "failures": [{ "start": 1767308400000, "end": null, "step": 0, "until": 1767322800000, "role": "reviewer", "reason": "The provider was unavailable." }] }],
+  "incidents": [
+    { "time": 1767297000000, "text": "Skipped sub after a permission stop in reviewer." },
+    { "time": 1767305880000, "text": "Restarted after the process was stopped; 21 finished steps kept, nothing redone among those steps." },
+    { "time": 1767323400000, "text": "Retried sub after the permission stop." }
+  ],
+  "leftUnfinished": [{ "key": "src/set/index.ts:1:1:c", "label": "set 1:1", "reason": "The deadline arrived before verification finished.", "time": "2026-01-02T03:40:00.000Z" }],
+  "logFrames": [
+    { "time": 1767294900000, "text": "Scout scan finished." },
+    { "time": 1767296700000, "text": "add 32:8 -> accepted (41s)" },
+    { "time": 1767308400000, "text": "paused: the reviewer could not run; the provider was unavailable" },
+    { "time": 1767325200000, "text": "isBefore -> PR #3 opened, SonarQube passed" }
+  ],
+  "ledger": { "count": 29, "latestHash": "af6c8132a71035d89743bbf909d4f9cb2692f91e9da8f6949f9ae7fcfa1940c1a" },
+  "nightLogName": "night-2026-01-02.log",
+  "knownIssues": [{ "function": "addBusinessDays", "note": "A fix is already open upstream.", "url": "https://github.com/date-fns/date-fns/pull/4349" }],
+  "phaseSpans": [], "calls": [], "models": [], "failedShipments": [], "prior": null, "outstanding": [], "accountIssues": []
+}

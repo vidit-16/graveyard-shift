@@ -8,10 +8,14 @@ import type { Gate } from '../shipper/index.js';
 
 export type Wording = { opening: string | null; headline: string | null; holes: (string | null)[] };
 
+export function shipmentHole(facts: Facts, shipment: Facts['shipping'][number]) {
+  return facts.holes.find(({ key, base }) => (base === undefined || base === shipment.base) && shipment.survivors.includes(key));
+}
+
 export function wordingInput(facts: Facts) {
-  return { target: facts.target, counts: facts.counts, prs: facts.shipping.map(({ file, survivors, pending }) => {
-    const evidence = facts.holes.find(({ key }) => survivors.includes(key));
-    return pending || !evidence ? null : { function: fileLabel(file), original: evidence.original, mutated: evidence.mutation,
+  return { target: facts.target, counts: facts.counts, prs: facts.shipping.map((shipment) => {
+    const evidence = shipmentHole(facts, shipment);
+    return shipment.pending || !evidence ? null : { function: fileLabel(shipment.file), original: evidence.original, mutated: evidence.mutation,
       status: 'these changes are now caught by the new tests' };
   }) };
 }
@@ -39,10 +43,11 @@ export function validatedWording(answer: string | null, facts: Facts): Wording |
   const provided: unknown[] = Array.isArray(value.holes) ? value.holes : [];
   const opening = valid(value.opening, 2);
   const headline = valid(value.headline, 1);
+  const gapAge = /\b(?:since|decades?-long|years?-long|months?-long|longstanding|long-standing)\b|\b(?:for|after) (?:[\p{N}\p{L}-]+ ){0,4}(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|ages)\b/iu;
   const holes = input.prs.map((pr, index) => {
     if (!pr) return null;
     const text = valid(provided[index], 1, new Set(numbers(JSON.stringify(pr))));
-    if (!text) return null;
+    if (!text || gapAge.test(text)) return null;
     const name = pr.function.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(text) && /\bnow\b/i.test(text) && /\b(?:catch(?:es)?|caught|detects?|spot(?:s)?|flags?)\b/i.test(text)
       ? text : null;
@@ -84,7 +89,7 @@ export function shipmentSentence(facts: Facts, index: number, wording: Wording |
   if (!shipment) return '';
   const { file, survivors, pending, detail } = shipment;
   const name = detail?.function ?? fileLabel(file);
-  const evidence = facts.holes.find((item) => survivors.includes(item.key));
+  const evidence = shipmentHole(facts, shipment);
   if (pending) return `The PR for ${name} opened, but its final shipment record is incomplete.`;
   return wording?.holes[index] ?? (evidence ? `The tests now catch a change from ${oneLine(evidence.original)} to ${oneLine(evidence.mutation)} at ${evidence.label}.`
     : survivors.length ? `The shipped tests were checked against changes in ${name}.` : `No mutant details were recorded for ${name}.`);
@@ -146,7 +151,7 @@ export function possibleBugs(facts: Facts) {
   });
 }
 
-function shortReason(reason: string): string {
+export function shortReason(reason: string): string {
   const text = oneLine(reason);
   const limit = 160;
   const sentenceEnd = /[.!?](?=\s)/.exec(text)?.index;
@@ -154,7 +159,7 @@ function shortReason(reason: string): string {
   if (text.length <= limit) return text;
   const boundary = text.lastIndexOf(' ', limit);
   const firstSpace = text.indexOf(' ');
-  return firstSpace < 0 ? text : `${text.slice(0, boundary > 0 ? boundary : firstSpace)}…`;
+  return boundary > 0 ? `${text.slice(0, boundary)}…` : firstSpace > 0 && firstSpace <= limit ? `${text.slice(0, firstSpace)}…` : '…';
 }
 
 export function letGo(facts: Facts) {
