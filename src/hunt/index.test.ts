@@ -847,12 +847,24 @@ describe('Hunt', { timeout: 15_000 }, () => {
     }
   });
 
-  it('counts hitting --max-model-requests without an edit as a real failure', async () => {
-    failUntil = 2;
-    captureOverride = () => response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
-    expect(await hunt()).toMatchObject([{ verdict: 'stubborn', attempts: [{ number: 1 }, { number: 2 }] }]);
+  it.each([
+    { status: 'incomplete', code: 1 }, { status: 'completed', code: 0 },
+  ])('leaves a capped Writer with no edit unfinished even with a $status claim', async ({ status, code }) => {
+    failUntil = 1;
+    captureOverride = () => response({ outcome: { status }, incomplete: { reason: 'step_limit' },
+      final_text: 'EQUIVALENT: Same documented behavior.' }, code);
+    const report = vi.fn<(items: Unfinished[]) => void>();
+    const onResult = vi.fn().mockResolvedValue(undefined);
+    expect(await runHunt(root, settings, 1, runner, report, { onResult })).toEqual([]);
+    const reason = 'Writer stopped early: Tirion reached --max-model-requests without changing files.';
+    expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: reason }]);
+    expect(onResult).toHaveBeenCalledWith(survivor.key, 'request', reason, 'writer', reason);
+    expect(reviews()).toHaveLength(0);
+    expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+    captureOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
     expect(prompts()).toHaveLength(2);
-    expect(prompts()[1]).toContain('reached --max-model-requests');
+    expect(prompts()[1]).toBe(prompts()[0]);
   });
 
   it.each([

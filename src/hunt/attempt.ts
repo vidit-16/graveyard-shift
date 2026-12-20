@@ -143,6 +143,9 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
         throw error;
       });
       const changed = await snapshot(git, packageDir) !== before;
+      if (!changed && result.limit === '--max-model-requests') {
+        throw new ModelInterruption('request', `Writer stopped early: Tirion reached ${result.limit} without changing files.`, undefined, 'writer');
+      }
       const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
       const patch = changed && !problem
         ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;
@@ -167,7 +170,8 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
           ...(verification.verdict === 'accepted' ? { readyAt: Date.now() } : {}) };
       }
 
-      const claim = status === 'completed' ? readClaim(writer.answer) : undefined;
+      // A saved write from before the interruption check can still be replayed.
+      const claim = status === 'completed' && !limit ? readClaim(writer.answer) : undefined;
       if (claim && 'verdict' in claim) return { attempt: { ...attempt, verification: null, claim }, diff: null, readyAt: Date.now() };
 
       const evidence = claim?.problem ?? (limit ? `Tirion reached ${limit} without changing files.`
