@@ -56,9 +56,29 @@ describe('the night edition', () => {
     expect(unfinished).toBe(facts.counts.unfinished);
     const html = renderPage(facts);
     expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
-    expect(html.match(/not settled \(older run\)/g)).toHaveLength(5);
+    expect(html).toContain('23 approved + 30 covered + 6 equivalent + 17 unrealistic + 5 not settled (older run) + 2 disputed + 1 stubborn + 2 unfinished when the shift ended = 86 survivors (84 judged).');
+    expect(html).not.toContain('claim awaiting review');
     expect(html).not.toContain('Check 5 bugs');
   });
+  it('checks the survivor total before rendering and warns above the masthead', () => {
+    const facts = fixture('rough');
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing outcome fixture');
+    facts.outcomes = [{ ...outcome, verdict: 'approved' }, { ...outcome, key: 'covered', verdict: 'covered' }];
+    facts.leftUnfinished = [{ key: 'unfinished', label: 'Example', time: null, reason: 'Budget expired' }];
+    facts.waitingReviews = [{ key: 'unfinished', kind: 'claim' }];
+    facts.accountIssues = [];
+    facts.counts = { ...facts.counts, judged: 2, unfinished: 1 };
+    const html = renderPage(facts);
+    expect(html).toContain('1 approved + 1 covered + 1 unfinished when the shift ended = 3 survivors (2 judged).');
+    expect(html).toContain('Example: unfinished when the shift ended.');
+    expect(html).not.toContain('Warning:');
+    for (const [judged, unfinished] of [[3, 1], [3, 0]] as const) {
+      const broken = renderPage({ ...facts, counts: { ...facts.counts, judged, unfinished } });
+      expect(broken).toContain(`<body><main>\n<p>Warning: The survivor groups add up to 3 (2 judged and 1 unfinished), but the recorded total is ${String(judged + unfinished)} (${String(judged)} judged and ${String(unfinished)} unfinished).</p>\n<header>`);
+    }
+  });
+
   it('keeps twelve distinct, factual notices compact and hides empty sections', () => {
     const facts = fixture('good');
     const html = renderPage(facts);
@@ -138,7 +158,7 @@ describe('the night edition', () => {
     expect(html).toContain('1 tested survivor is waiting for review');
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
-    expect(html).toContain('<th scope="row">Not out</th><td>1 survivor started but unfinished (not included in the judged total).');
+    expect(html).toContain('<th scope="row">Not out</th><td>1 survivor unfinished when the shift ended (not included in the judged total).');
     expect(html).toContain('3 survivors left. Next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
     expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
@@ -168,7 +188,7 @@ describe('the night edition', () => {
     const html = renderPage(facts);
     const needs = region(html, '<aside class="needs">', '</aside>');
     expect(needs).not.toContain('Check');
-    expect(html.match(/not settled \(older run\)/g)).toHaveLength(2);
+    expect(region(html, '<summary>Other bug claims</summary>', '</details>').match(/not settled \(older run\)/g)).toHaveLength(2);
   });
 
   it('preserves unrelated pause text and removes the Claude login instruction', () => {

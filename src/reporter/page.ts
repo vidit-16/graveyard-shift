@@ -141,9 +141,9 @@ function needs(facts: Facts) {
   }
   const prs = facts.shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
   if (prs.length) actions.push(review(prs));
-  const proposals = new Map((facts.waitingReviews ?? []).filter(({ key }) => !attached.has(key)).map(({ key, kind }) => {
+  const proposals = new Map((facts.waitingReviews ?? []).filter(({ key }) => !attached.has(key)).map(({ key }) => {
     const label = facts.leftUnfinished.find((item) => item.key === key)?.label ?? key.split(':')[0] ?? key;
-    return [key, `${display(lineLocations(label))}: ${kind === 'claim' ? 'claim' : 'test'} awaiting review.`];
+    return [key, `${display(lineLocations(label))}: unfinished when the shift ended.`];
   }));
   for (const { key, label, verdict, reason } of facts.outcomes) {
     if (!attached.has(key) && (verdict === 'disputed' || verdict === 'unreviewed')) {
@@ -219,9 +219,35 @@ function overruled(facts: Facts) {
   });
 }
 
+const distinctOutcomes = (facts: Facts) => [...new Map(facts.outcomes.map((item) => [item.key, item])).values()];
+
+const verdictLabels = {
+  approved: 'approved', covered: 'covered', equivalent: 'equivalent', unrealistic: 'unrealistic',
+  'possible-bug': 'not settled (older run)', bug: 'bug', 'known-upstream': 'known bug reported upstream',
+  'not-a-bug': 'not a bug', 'needs-maintainer': 'needs a maintainer', 'not-reproduced': 'not reproduced',
+  disputed: 'disputed', stubborn: 'stubborn', 'rejected-by-reviewer': 'rejected by reviewer', unreviewed: 'unreviewed',
+} satisfies Record<Facts['outcomes'][number]['verdict'], string>;
+
+function survivorTotals(facts: Facts) {
+  const outcomes = distinctOutcomes(facts);
+  const groups = Object.entries(verdictLabels).map(([verdict, label]) => ({
+    label, count: outcomes.filter((item) => item.verdict === verdict).length,
+  }));
+  const judged = groups.reduce((sum, { count }) => sum + count, 0);
+  const unfinished = new Set(facts.leftUnfinished.map(({ key }) => key));
+  for (const { key } of outcomes) unfinished.delete(key);
+  const total = judged + unfinished.size;
+  const recorded = facts.counts.judged + facts.counts.unfinished;
+  const warning = judged !== facts.counts.judged || unfinished.size !== facts.counts.unfinished
+    ? `Warning: The survivor groups add up to ${String(total)} (${String(judged)} judged and ${String(unfinished.size)} unfinished), but the recorded total is ${String(recorded)} (${String(facts.counts.judged)} judged and ${String(facts.counts.unfinished)} unfinished).`
+    : '';
+  const parts = [...groups.filter(({ count }) => count > 0), { label: 'unfinished when the shift ended', count: unfinished.size }];
+  return { warning, line: `${parts.map(({ label, count }) => `${String(count)} ${label}`).join(' + ')} = ${counted(total, 'survivor')} (${String(judged)} judged).` };
+}
+
 export function survivorScorecard(facts: Facts) {
   const shipped = new Set(facts.shipping.filter(closed).flatMap(({ survivors }) => survivors));
-  const outcomes = [...new Map(facts.outcomes.map((item) => [item.key, item])).values()];
+  const outcomes = distinctOutcomes(facts);
   const unshipped = outcomes.filter(({ key }) => !shipped.has(key));
   const leftAlone = unshipped.filter(({ verdict }) => verdict === 'unrealistic');
   const harmless = unshipped.filter(({ verdict }) => verdict === 'equivalent').length;
@@ -270,7 +296,7 @@ function playerOfTheMatch(shipping: Shipment[]) {
   return player;
 }
 
-function scorecard(facts: Facts) {
+function scorecard(facts: Facts, totals: string) {
   const markupRow = (label: string, html: string) => `<tr><th scope="row">${e(label)}</th><td>${html}</td></tr>`;
   const row = (label: string, plain: string) => markupRow(label, e(plain));
   const hours = ((facts.finished - facts.shift.start) / hourMs).toFixed(1);
@@ -291,7 +317,7 @@ function scorecard(facts: Facts) {
   const player = playerOfTheMatch(shipped);
   if (player) rows.push(markupRow('Player of the match',
     `${e(counted(player.count, 'mutant'))} killed by ${player.title ? `the test “${prose(player.title)}”` : 'one test'} in ${e(nameOf(player.item))}, ${prLink(player.item)}.`));
-  if (summary.unfinished) rows.push(row('Not out', `${counted(summary.unfinished, 'survivor')} started but unfinished (not included in the judged total).`));
+  if (summary.unfinished) rows.push(row('Not out', `${counted(summary.unfinished, 'survivor')} unfinished when the shift ended (not included in the judged total).`));
   const timing = timedRoles.flatMap((role) => {
     const avg = facts.averageRoleMinutes?.[role];
     return avg === undefined ? [] : [`${role} ${avg.toFixed(1)} min${role === 'shipping' ? ' per PR' : ''}`];
@@ -311,7 +337,7 @@ function scorecard(facts: Facts) {
     const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${time(start)}, under a minute` : range(start, end));
     rows.push(row(`Chai breaks: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
   }
-  return `<section><h2>Scorecard of the night</h2><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></section>`;
+  return `<section><h2>Scorecard of the night</h2><p>${e(totals)}</p><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></section>`;
 }
 
 function whatWentWrong(facts: Facts) {
@@ -348,6 +374,7 @@ function whatsNext(facts: Facts) {
 export function renderPage(input: Facts): string {
   const facts = { ...input, timeZone: ist };
   const { target, shift, counts, ledger, nightLogName } = facts;
+  const totals = survivorTotals(facts);
   const touched = new Set(facts.shipping.filter(({ pending }) => !pending).map(({ file }) => file));
   const action = needs(facts);
   const log = logLink(nightLogName);
@@ -361,6 +388,7 @@ export function renderPage(input: Facts): string {
 <style>${css}</style>
 </head>
 <body><main>
+${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 <header><p class="masthead">The Graveyard Shift</p>
 <p class="edition"><strong>Night Edition · IST · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${range(shift.start, facts.finished)}</span></p>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></header>
@@ -372,7 +400,7 @@ export function renderPage(input: Facts): string {
 <div><dt>Never reached</dt><dd>${e(numberOrUnknown(counts.neverReached))}</dd></div>
 </dl>
 ${whatsNext(facts)}
-${scorecard(facts)}
+${scorecard(facts, totals.line)}
 ${notices(facts)}
 ${harmless(facts)}
 ${bugRecords(facts)}
