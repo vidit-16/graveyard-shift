@@ -59,8 +59,9 @@ async function configurePlan(cwd: string, settings: NightSettings, journal: Scou
     },
     deferSignIn: job.phase === 'hunt',
     healthBudgetMs: (tirionTimeout('health') + 15) * 1000,
-    health: (model) => checkModelHealth(createRunner(settings.stateDir), settings.hunt.tirionBin, model,
-      join(settings.stateDir, 'health', randomUUID())),
+    logPermission: (message) => { log.write('health', message); },
+    health: (model, previousStop) => checkModelHealth(createRunner(settings.stateDir), settings.hunt.tirionBin, model,
+      join(settings.stateDir, 'health', randomUUID()), { previousStop, logPermission: (role, message) => { log.write(role, message); } }),
     claimGrace: () => job.phase === 'hunt' ? claimDeadlineReview(journal) : Promise.resolve(false),
     raw(error) { appendFileSync(join(settings.stateDir, 'provider-errors.jsonl'), `${JSON.stringify(error)}\n`, { mode: 0o600 }); },
     async record(id, call) {
@@ -89,7 +90,8 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
-    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority, onResult: queue.onResult, recordTime: plan.recordTime });
+    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority,
+      onResult: queue.onResult, queuedPermission: queue.queuedPermission, recordTime: plan.recordTime });
   const remaining = unfinished.filter(({ key }) => queue.eligible(key)).length;
   if (!remaining || Date.now() >= job.shift.deadline) {
     try { await plan.wait(); }

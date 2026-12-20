@@ -26,7 +26,6 @@ describe('Writer', () => {
       'every existing test would still pass, so that bug would go unnoticed.',
       'Add ONE test to src/add/test.ts that passes on the current code and fails if that change is made.',
       'Rules:',
-      '- Read and search only inside the current folder. Anything outside it stops this job.',
       '- Edit only src/add/test.ts. Never change source files.',
       '- Only add lines. Never change or remove existing lines except to extend an import with more names.',
       "- Match the file's existing style (vitest, describe/it, the same imports).",
@@ -76,7 +75,8 @@ describe('Writer', () => {
       await expect(writeTest({ capture }, settings, dir, attemptDir, 'the prompt')).rejects.toMatchObject({ kind: 'provider',
         details: { code: 1, stdout, stderr: 'progress\n' } });
       expect(capture).toHaveBeenCalledExactlyOnceWith({ command: 'my-tirion', cwd: dir, tirionRole: 'writer', args: [
-        '-p', 'the prompt', '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
+        '-p', expect.stringContaining('the prompt\n\nEverything you need is in this folder'),
+        '--hooks-config', expect.stringMatching(/hooks\.json$/), '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
         '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
         '--access', 'workspace', '--timeout', '180', '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', dir,
       ] });

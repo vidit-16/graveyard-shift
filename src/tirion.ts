@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
@@ -8,6 +8,7 @@ import type { ReviewWork } from './night/attention.js';
 import { oneLine } from './scout/log.js';
 import type { CaptureRunner } from './scout/runner.js';
 import { makeTempDir } from './temp-dir.js';
+import { parseRefusals, permissionHooks, refusalLabel, refusalMessage, retryMessage } from './permission.js';
 
 export type TirionReply = {
   answer: string | null;
@@ -85,20 +86,29 @@ export function safeModelError(message: string): string {
 }
 
 export type PlanCall = {
-  (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings, permissionRetry?: boolean) => Promise<TirionRun>,
-    forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number; review?: ReviewWork }): Promise<TirionRun>;
+  (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings, permissionRetry?: string) => Promise<TirionRun>,
+    forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number; review?: ReviewWork; previousStop?: string }): Promise<TirionRun>;
+  hasTime?: () => boolean;
   activeTime?: () => number;
   checkWriter?: () => Promise<void>;
 };
 
-export const folderReminder = 'Read and search only inside the current folder. Anything outside it stops this job.';
+export const folderReminder = 'Everything you need is in this folder, including read-only copies of related packages in .graveyard-reference/ when present. Use relative paths and never search outside this folder.';
 
-export async function retryPermission<T>(run: (permissionRetry?: boolean) => Promise<T>, reset?: () => Promise<void>): Promise<T> {
+export type PermissionLog = (role: TirionRole, message: string) => void;
+export type CallOptions = {
+  references?: ((cwd: string) => Promise<() => void>) | undefined;
+  logPermission?: PermissionLog | undefined;
+  previousStop?: string | undefined;
+};
+
+export async function retryPermission<T>(run: (permissionRetry?: string) => Promise<T>, reset?: () => Promise<void>, previousStop?: string): Promise<T> {
+  if (previousStop) return run(previousStop);
   try { return await run(); }
   catch (error) {
     if (!(error instanceof ModelInterruption && error.kind === 'permission')) throw error;
     await reset?.();
-    return run(true);
+    return run(error.message);
   }
 }
 
@@ -179,10 +189,11 @@ function shortError(error: unknown, stderr: string): string | undefined {
   return json || labeled.at(-1) || lines.filter((line) => !/^error:\s*$/i.test(line)).at(-1);
 }
 
-export async function checkModelHealth(runner: Pick<CaptureRunner, 'capture'>, command: string, model: ModelSettings, outputDir?: string): Promise<TirionRun> {
+export async function checkModelHealth(runner: Pick<CaptureRunner, 'capture'>, command: string, model: ModelSettings, outputDir?: string,
+  options: CallOptions = {}): Promise<TirionRun> {
   const input = makeTempDir(join(tmpdir(), 'gs-health-'));
   try {
-    const result = await callTirion(runner, command, 'health', model, 'low', input.path, outputDir ?? input.path, 'Reply with the word ok.');
+    const result = await callTirion(runner, command, 'health', model, 'low', input.path, outputDir ?? input.path, 'Reply with the word ok.', options);
     if (result.status !== 'completed' || result.reply.answer?.trim().toLowerCase() !== 'ok') {
       throw new ModelInterruption('provider', 'Provider health check did not reply with ok.');
     }
@@ -191,23 +202,34 @@ export async function checkModelHealth(runner: Pick<CaptureRunner, 'capture'>, c
 }
 
 export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command: string, role: TirionRole,
-  model: ModelSettings, effort: Effort, cwd: string, outputDir: string, prompt: string): Promise<TirionRun> {
+  model: ModelSettings, effort: Effort, cwd: string, outputDir: string, prompt: string, options: CallOptions = {}): Promise<TirionRun> {
   mkdirSync(outputDir, { recursive: true });
+  const hooks = mkdtempSync(join(tmpdir(), 'gs-hooks-'));
+  const hooksPath = join(hooks, 'hooks.json');
   const started = performance.now();
   let execution: Awaited<ReturnType<CaptureRunner['capture']>>;
+  let cleanup: (() => void) | undefined;
   try {
-    execution = await runner.capture({
-      command, tirionRole: role,
-      args: ['-p', prompt, '--build-provider-profile', model.profile, '--build-base-model', model.model,
-        '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
-        ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual',
-          '--deny-tool', 'shell', '--deny-tool', 'cargo_verify', '--deny-tool', 'cargo_refresh_facts']),
-        '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : '12', '--no-subagents', '--ephemeral', '-C', cwd],
-      cwd,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new ModelInterruption('provider', safeModelError(`Could not start Tirion (${command}): ${message}`), { code: null, stdout: '', stderr: message }, role);
+    writeFileSync(hooksPath, JSON.stringify(permissionHooks()), { mode: 0o600 });
+    cleanup = await options.references?.(cwd);
+    const fullPrompt = [prompt, folderReminder, ...(options.previousStop ? [retryMessage(options.previousStop)] : [])].join('\n\n');
+    try {
+      execution = await runner.capture({
+        command, tirionRole: role,
+        args: ['-p', fullPrompt, '--hooks-config', hooksPath, '--build-provider-profile', model.profile, '--build-base-model', model.model,
+          '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
+          ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual',
+            '--deny-tool', 'shell', '--deny-tool', 'cargo_verify', '--deny-tool', 'cargo_refresh_facts']),
+          '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : '12', '--no-subagents', '--ephemeral', '-C', cwd],
+        cwd,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ModelInterruption('provider', safeModelError(`Could not start Tirion (${command}): ${message}`), { code: null, stdout: '', stderr: message }, role);
+    }
+  } finally {
+    try { cleanup?.(); }
+    finally { rmSync(hooks, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
   }
   const { code, signal, cutOff: workerCutOff } = execution;
   const stdout = redactSignInFile(execution.stdout);
@@ -216,25 +238,37 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
   writeFileSync(join(outputDir, 'stdout.json'), stdout);
   writeFileSync(join(outputDir, 'stderr.log'), stderr);
   const details = { code, stdout: stdout.slice(-65536), stderr: stderr.slice(-65536) };
+  const refusals = parseRefusals(stderr, safeModelError);
   let envelope: ResultEnvelope | null = null;
   const interrupted = (kind: 'provider' | 'timeout', reason: string, resetAt?: number | null) => {
     const exit = signal ?? (code && `exit ${String(code)}`);
-    const message = shortError(envelope?.error, stderr) ?? `${reason}${exit ? ` (${exit})` : ''}`;
+    const diagnostic = stderr.split(/\r\n?|\n/).filter((line) => {
+      const text = line.trim();
+      return !text.startsWith('permission:') && !(text.startsWith('tool:') && text.includes('denied:'));
+    }).join('\n');
+    const message = shortError(envelope?.error, diagnostic) ?? `${reason}${exit ? ` (${exit})` : ''}`;
     return new ModelInterruption(kind, oneLine(safeModelError(message)), details, role, resetAt, model);
   };
   const cutOff = workerCutOff || signal !== null || [124, 130, 137, 143].includes(code ?? 0);
+  const permissionStop = () => {
+    const stop = refusals.stop;
+    const refused = stop?.path ? stop : refusals.denied.findLast(({ tool }) => !stop || tool === stop.tool) ?? stop;
+    return new ModelInterruption('permission', refused ? `Permission denied for ${refusalLabel(refused)}` : 'Permission denied (tool not reported)', details, role);
+  };
   let result: TirionRun;
   try {
+    if (code !== 0 && !cutOff && refusals.failOnAsk) throw permissionStop();
     envelope = parseEnvelope(stdout);
-    if (envelope?.exit_classification === 'permission_fail' || envelope?.incomplete?.reason === 'fail_on_ask') {
-      const tool = /(?:^|\n)[^\S\r\n]*permission:\s*([\w.-]+),\s*denied\b/i.exec(stderr)?.[1];
-      throw new ModelInterruption('permission', tool ? `Permission denied for ${safeModelError(tool)}` : 'Permission denied (tool not reported)', details, role);
-    }
+    if (envelope?.exit_classification === 'permission_fail' || envelope?.incomplete?.reason === 'fail_on_ask' ||
+        envelope?.outcome?.reason === 'fail_on_ask') throw permissionStop();
     result = interpretResult(envelope, { code, elapsedMs, timeout: tirionTimeout(role) });
   } catch (error) {
     if (error instanceof ModelInterruption) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw interrupted(workerCutOff || (code !== 75 && cutOff) ? 'timeout' : 'provider', message);
+  } finally {
+    const continued = code === 0 && !cutOff && envelope?.outcome?.status === 'completed';
+    for (const denied of refusals.denied) options.logPermission?.(role, refusalMessage(denied, continued));
   }
   if (code !== 75 && result.limit === '--max-model-requests') return result;
   if (workerCutOff) throw interrupted('timeout', result.diagnostic);

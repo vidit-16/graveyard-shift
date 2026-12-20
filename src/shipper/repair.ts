@@ -2,14 +2,16 @@ import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import type { HuntSettings } from '../config.js';
-import { copyTrackedFiles, reviewerPrompt, reviewCall, snapshot } from '../reviewer/index.js';
+import { reviewerPrompt, reviewCall, snapshot } from '../reviewer/index.js';
+import { referenceCopies } from '../scout/references.js';
+import { copyTrackedFiles } from '../scout/tracked.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { readTemplate } from '../scout/setup.js';
 import type { Target } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
 import { makeTempDir } from '../temp-dir.js';
-import { ModelInterruption } from '../tirion.js';
+import { ModelInterruption, type PermissionLog } from '../tirion.js';
 import { testFileFor, writeTest } from '../writer/index.js';
 import { restoreCombined, testDiff, type Combined } from './combine.js';
 import { addedLines, reproducibleCommit, type CommitMetadata } from './delivery.js';
@@ -17,7 +19,7 @@ import type { SonarIssue } from './sonar.js';
 
 export type Repair = { patch: string | null; error: string | null; model?: string };
 export type RepairContext = { runner: CaptureRunner; git: Git; projectDir: string; worktree: string; target: Target;
-  settings: HuntSettings; artifactDir: string; combined: Combined };
+  settings: HuntSettings; artifactDir: string; combined: Combined; logPermission?: PermissionLog };
 
 export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<Repair> {
   const { runner, git, worktree, target, settings, artifactDir, combined } = ctx;
@@ -59,7 +61,7 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
         copy = makeTempDir(prefix);
         await previous.cleanup();
         before = await prepare();
-      });
+      }, { references: referenceCopies(git, worktree, target.referencePackages), logPermission: ctx.logPermission });
       if (written.status !== 'completed' || written.limit) return { patch: null, error: 'The repair Writer did not complete.' };
       model = written.model;
     } catch (error) {
@@ -92,7 +94,8 @@ export async function reviewRepair(ctx: RepairContext, patch: string, parent: st
   if (settings.writer.model.trim().toLowerCase() === settings.reviewer.model.trim().toLowerCase()) {
     return { sha: null, error: 'The repair Reviewer must use a different model from the Writer.' };
   }
-  const reviewed = await reviewCall(runner, git, settings, worktree, target.packageDir, join(artifactDir, 'reviewer'), prompt, false, writerModel);
+  const reviewed = await reviewCall(runner, git, settings, worktree, target.packageDir, join(artifactDir, 'reviewer'), prompt, false, writerModel,
+    undefined, undefined, { references: referenceCopies(git, worktree, target.referencePackages), logPermission: ctx.logPermission });
   if (reviewed.decision?.decision !== 'approve') return { sha: null, error: 'The revised test did not receive Reviewer approval.' };
   const path = posix.join(target.packageDir.replaceAll('\\', '/'), testFileFor(primary.file));
   const sha = await reproducibleCommit(runner, worktree, path, parent, metadata);

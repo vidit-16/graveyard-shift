@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { ModelSettings } from '../config.js';
 import { oneLine } from '../scout/log.js';
-import { safeModelError } from '../tirion.js';
+import { ModelInterruption, safeModelError } from '../tirion.js';
 
 const grace = 45 * 60_000;
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -10,7 +10,7 @@ const isClaudePlan = (profile: string) => profile.toLowerCase() === 'claude-plan
 type LoginServices = {
   now: () => number;
   readFile: (path: string) => string;
-  health: (model: ModelSettings) => Promise<unknown>;
+  health: (model: ModelSettings, previousStop?: string) => Promise<unknown>;
 };
 
 export type LoginLaunch = { duration: number } | { deadline: number };
@@ -27,11 +27,16 @@ function readExpiry(path: string, readFile: LoginServices['readFile']): number |
   return undefined;
 }
 
-async function checkModel(model: ModelSettings, health: LoginServices['health']) {
+async function checkModel(model: ModelSettings, health: LoginServices['health'], log: (message: string) => void) {
   let failure: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    try { await health(model); return; }
-    catch (error) { failure = error; }
+    try {
+      if (failure instanceof ModelInterruption && failure.kind === 'permission') {
+        log(`health: retrying once after a permission stop: ${failure.message}`);
+        await health(model, failure.message);
+      } else await health(model);
+      return;
+    } catch (error) { failure = error; }
   }
   const detail = oneLine(safeModelError(failure instanceof Error ? failure.message : String(failure))) || 'no response';
   const reason = detail.length > 160 ? `${detail.slice(0, 159).trimEnd()}…` : detail;
@@ -61,7 +66,7 @@ export async function checkLogins(models: readonly ModelSettings[], credentialsP
   for (const model of models) {
     const key = JSON.stringify([model.profile, model.model]);
     if (checked.has(key)) continue;
-    await checkModel(model, health);
+    await checkModel(model, health, log);
     checked.add(key);
   }
   // The shift starts after the probes, so their elapsed time also counts against the token.

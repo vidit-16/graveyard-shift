@@ -1,5 +1,4 @@
 Independently review the proposed test or claim for {{project}}. You can only read and search files. Decide from what you read and the evidence below; do not edit files or run commands.
-Read and search only inside the current folder. Anything outside it stops this job.
 In {{file}}, {{line range}} currently reads:
     {{original line}}
 The mutation changes it to:

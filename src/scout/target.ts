@@ -13,6 +13,7 @@ export interface Target {
   shipRepo?: string;
   sonarProject?: string;
   knownIssues?: KnownIssue[];
+  referencePackages?: string[];
 }
 
 export function loadTarget(projectDir: string, name: string): Target {

@@ -35,7 +35,7 @@ function setup(fallback?: string, start = 1000) {
     connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
     health, record: () => Promise.resolve(), raw: (error) => { raw.push(error); },
     pause: (state, message) => { pauses.push(state); logs.push(message); return Promise.resolve(); } };
-  const capture = vi.fn(() => Promise.resolve(result(good)));
+  const capture = vi.fn<CaptureRunner['capture']>(() => Promise.resolve(result(good)));
   const invoke = (selected: ReturnType<typeof model>) => callTirion({ capture }, 'fake-tirion', 'writer', selected, 'medium', cwd, join(cwd, 'attempt'), 'same call');
   return { services, models, capture, health, invoke, waits, logs, pauses, raw };
 }
@@ -66,7 +66,9 @@ describe('provider pauses', () => {
     const { call } = planCalls(models, undefined, services);
     expect((await call('writer', models.writer.primary, invoke, undefined, reset)).status).toBe('completed');
     expect(waits).toEqual([5 * min]);
-    expect(capture.mock.calls[0]).toEqual(capture.mock.calls[1]);
+    const comparable = (index: number) => capture.mock.calls[index]?.map((request) => ({ ...request,
+      args: request.args.map((arg, i) => request.args[i - 1] === '--hooks-config' ? '<temporary config>' : arg) }));
+    expect(comparable(0)).toEqual(comparable(1));
     expect(reset).toHaveBeenCalledTimes(1);
     expect(raw[0]).toMatchObject({ role: 'writer', profile: 'plan', model: 'writer', code: failure.code, stdout: failure.stdout, stderr: failure.stderr });
     expect(logs).toEqual([expect.stringMatching(/^paused: writer provider failed .*next try in 5 min$/), 'pause ended after 5 min, provider health check passed, carrying on']);
@@ -267,14 +269,24 @@ describe('provider pauses', () => {
   });
 
   it.each(['reviewer', 'reporter', 'health', 'writer'] as const)('sets tool permissions for %s', async (role) => {
-    const capture = vi.fn<CaptureRunner['capture']>(() => Promise.resolve(result(good)));
+    let hooks = '';
+    const capture = vi.fn<CaptureRunner['capture']>(({ args }) => {
+      hooks = readFileSync(args[args.indexOf('--hooks-config') + 1] ?? '', 'utf8');
+      return Promise.resolve(result(good));
+    });
     await callTirion({ capture }, 'fake-tirion', role, model(role), 'medium', cwd, cwd, 'test');
+    expect(JSON.parse(hooks)).toEqual({ hooks: { PermissionRequest: [{ matcher: '*', hooks: [
+      { type: 'command', command: process.execPath, args: [expect.stringMatching(/deny-permission\.js$/)] },
+    ] }] } });
     const args = capture.mock.calls[0]?.[0].args ?? [];
     expect(args[args.indexOf('--prompt-permission-mode') + 1]).toBe('fail-on-ask');
     expect(args[args.indexOf('--access') + 1]).toBe(role === 'writer' ? 'workspace' : 'manual');
     expect(args.flatMap((flag, i) => flag === '--deny-tool' ? [args[i + 1]] : [])).toEqual(
       role === 'writer' ? [] : ['shell', 'cargo_verify', 'cargo_refresh_facts']);
     expect(args[args.indexOf('--timeout') + 1]).toBe(role === 'health' ? '15' : '180');
+    expect(args[1]).toContain('read-only copies of related packages in .graveyard-reference/ when present. Use relative paths and never search outside this folder.');
+    if (role !== 'writer') expect(args[args.indexOf('--mode') + 1]).toBe('ask');
+    else expect(args).not.toContain('--mode');
   });
 
   it('records health calls separately and abandons a repeat request error without another wait', async () => {
@@ -318,6 +330,13 @@ describe('provider pauses', () => {
     expect(capture).toHaveBeenCalledTimes(2);
     expect(health.mock.invocationCallOrder[0]).toBeLessThan(capture.mock.invocationCallOrder[1] ?? 0);
     expect(pauses.map(({ end }) => end)).toEqual([null, 1000 + 35 * min]);
+  });
+
+  it('recognizes a fail-on-ask diagnostic when Tirion exits without JSON', async () => {
+    const capture = vi.fn(() => Promise.resolve(result('', 1,
+      'permission: glob, **/package.json, denied under fail-on-ask: reads outside this workspace')));
+    await expect(callTirion({ capture }, 'fake-tirion', 'reviewer', model('reviewer'), 'medium', cwd, cwd, 'test'))
+      .rejects.toMatchObject({ kind: 'permission', message: 'Permission denied for glob **/package.json' });
   });
 
   it('does not classify permission wording without a structured stop as permission', async () => {

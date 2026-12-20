@@ -244,12 +244,19 @@ describe('morning report', () => {
       await nightStep(ship, `verified:${failedFile}`, () => ({ sha }));
       await nightStep(ship, `pushed:${failedFile}`, () => 'Remote Git push failed.');
       await nightStep(child, `hunt:1:admitted:${key}`, () => true);
-      await nightStep(child, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'permission', role: 'reviewer' }));
+      const reason = 'Permission denied for glob **/package.json';
+      await nightStep(child, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'permission-requeued', role: 'reviewer', reason }));
+      const beforeRetry = await collectEvidence(state, 'demo', shift);
+      expect(beforeRetry.leftUnfinished[0]?.reason).toBe(`${reason}; the night ended before the queued retry finished`);
       await nightStep(child, `hunt:2:admitted:${key}`, () => true);
+      await nightStep(child, `hunt:2:survivor-result:${key}`, () => ({ index: 1, key, kind: 'permission', role: 'reviewer', reason }));
       const evidence = await collectEvidence(state, 'demo', shift);
       expect(evidence.incidents.map(({ text }) => text)).toEqual([
-        'Skipped example 17:3 after a permission stop in reviewer.', 'Retried example 17:3 after the permission stop.',
+        `Put example 17:3 back in the queue once after a permission stop in reviewer: ${reason}.`,
+        'Tried example 17:3 again after the permission stop.',
+        `Left example 17:3 unfinished after a permission stop in reviewer: ${reason}.`,
       ]);
+      expect(evidence.leftUnfinished[0]?.reason).toBe(reason);
       expect(evidence.holes).toEqual([{ key, base, file, line: 17, column: 3, endLine: 17, endColumn: 4,
         label: 'example 17:3', original: 'a + b', mutation: 'a - b', replacement: '-', mutator: 'ArithmeticOperator',
         testTitle: 'Subtract instead of adding when requested' }]);

@@ -17,7 +17,7 @@ export function parseModel(value: string | undefined, key: string): ModelSetting
 
 export type PlanModels = Record<PlanRole, { primary: ModelSettings; fallback?: ModelSettings }>;
 export type ModelCall = { role: PlanRole | 'reporter' | 'health'; profile: string; model: string; started: number; elapsed: number;
-  status: string; tokens: JsonObject | null; blockedUntil: number | null; reason: string | null; review?: ReviewWork };
+  status: string; tokens: JsonObject | null; blockedUntil: number | null; reason: string | null; review?: ReviewWork; permissionRetry?: string };
 export type ProviderError = TirionErrorDetails & ModelSettings & { time: string; role: PlanRole | 'health' };
 export type Pause = { start: number; step: number; until: number; reason: string; role: PlanRole; end: number | null;
   account?: string; trigger?: string; selected?: ModelSettings; request?: string; recovered?: boolean; healthPermission?: boolean; review?: ReviewWork };
@@ -27,7 +27,8 @@ export type PlanServices = {
   record: (id: string, call: ModelCall) => Promise<void>;
   pause: (state: Pause, message: string) => Promise<void>;
   raw: (error: ProviderError) => void;
-  health: (model: ModelSettings) => Promise<TirionRun>;
+  health: (model: ModelSettings, previousStop?: string) => Promise<TirionRun>;
+  logPermission?: (message: string) => void;
   claimGrace?: () => Promise<boolean>;
   scope?: string;
   healthBudgetMs?: number;
@@ -100,10 +101,11 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     await end(Math.max(active?.start ?? 0, services.deadline), 'deadline');
     throw deadline();
   };
-  async function measured(role: ProviderError['role'], model: ModelSettings, run: () => Promise<TirionRun>, review?: ReviewWork) {
+  async function measured(role: ProviderError['role'], model: ModelSettings, run: () => Promise<TirionRun>, review?: ReviewWork, permissionRetry?: string) {
     const id = randomUUID();
     const started = services.now();
-    const base = { role, ...model, started, elapsed: 0, tokens: null, blockedUntil: null, reason: null, ...(review ? { review } : {}) };
+    const base = { role, ...model, started, elapsed: 0, tokens: null, blockedUntil: null, reason: null,
+      ...(review ? { review } : {}), ...(permissionRetry ? { permissionRetry } : {}) };
     await services.record(`call-started:${id}`, { ...base, status: 'started' });
     const invoked = services.now();
     let result;
@@ -138,7 +140,8 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           const timeLeft = services.deadline - services.now();
           if (timeLeft > 0 && timeLeft < (services.healthBudgetMs ?? 0)) await services.sleep(timeLeft);
         };
-        const probe = () => measured('health', selected, () => services.health(selected), review);
+        const probe = (previousStop?: string) => measured('health', selected,
+          () => previousStop ? services.health(selected, previousStop) : services.health(selected), review, previousStop);
         const atDeadline = async () => {
           if (!finalReviewer || role !== 'reviewer' || !await claimGrace()) {
             await end(services.deadline, 'deadline', account);
@@ -156,7 +159,8 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
         if (error?.kind === 'permission' && services.now() < services.deadline) {
           await waitForBudget();
           if (services.now() >= services.deadline) return atDeadline();
-          ({ error } = await probe());
+          services.logPermission?.(`retrying once after a permission stop: ${error.message}`);
+          ({ error } = await probe(error.message));
         }
         if (services.now() >= services.deadline) {
           // If an ordinary probe crossed the deadline, use its answer rather than sending another one.
@@ -184,8 +188,8 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     if (!options.length) throw new Error(`No independent ${role} model for this attempt.`);
     const request = context && `${services.scope ?? ''}:${context.id}`;
     let invoked = false;
-    let retriedPermission = false;
-    let remind = false;
+    let retriedPermission = Boolean(context?.previousStop);
+    let remind = context?.previousStop;
     for (;;) {
       const reviewReady = role === 'reviewer' && context?.readyAt !== undefined && context.readyAt < services.deadline;
       const canFinishReview = (state: Pause | undefined) => reviewReady && (state?.account !== undefined || !state?.request || state.request === request) &&
@@ -221,13 +225,15 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           const { result, error, online } = await measured(role, model, async () => {
             invocation.afterDeadline = services.now() >= services.deadline;
             if (invocation.afterDeadline) {
-              if (!finalReview && (invoked || afterHealth || !reviewReady || !await claimGrace())) throw deadline();
+              if (!finalReview && (invoked || afterHealth || !reviewReady || !await claimGrace())) {
+                throw deadline(remind ? `${remind}; no time left to try again` : undefined);
+              }
             }
             invoked = true;
             const permissionRetry = remind;
-            remind = false;
-            return permissionRetry ? run(model, true) : run(model);
-          }, context?.review);
+            remind = undefined;
+            return permissionRetry ? run(model, permissionRetry) : run(model);
+          }, context?.review, remind && !context?.previousStop ? remind : undefined);
           if (result) {
             recovered = undefined;
             return { ...result, model: model.model };
@@ -236,7 +242,7 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           if (error.kind === 'permission') {
             if (retriedPermission || services.now() >= services.deadline) { recovered = undefined; throw error; }
             retriedPermission = true;
-            remind = true;
+            remind = error.message;
             continue;
           }
           if (invocation.afterDeadline) {
@@ -271,6 +277,7 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
       if (last) await pause(role, last.error.message, undefined, last.model, request, last.error.resetAt, context?.review);
     }
   };
+  call.hasTime = () => services.now() < services.deadline;
   call.activeTime = () => services.now() - waitingMs;
   call.checkWriter = async () => { await wait(); await checkDeadline(); };
   return { call, pause, wait: async () => { await wait(); },

@@ -54,13 +54,24 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
     // The next call owns the wait, so a ready reviewer can use the deadline probe.
   }
   const retryLimits = new Map<string, number>();
-  for (const { id, event } of events) {
+  const permissions = new Map<string, SurvivorResult>();
+  function remember(event: SurvivorResult) {
     if (event.retryLimit !== undefined) retryLimits.set(event.key, event.retryLimit);
+    if (event.kind === 'permission' || event.kind === 'permission-requeued') permissions.set(event.key, event);
+    else if (permissions.has(event.key)) permissions.set(event.key, { ...event, kind: 'permission' });
+  }
+  for (const { id, event } of events) {
+    remember(event);
     await escalate(id, event);
   }
   const canStartNew = () => job.shift.max === null || used.size < job.shift.max;
-  const eligible = (key: string) => !finished.has(key) &&
-    (used.has(key) ? (used.get(key) ?? 0) < (retryLimits.get(key) ?? 3) : canStartNew());
+  const eligible = (key: string) => !finished.has(key) && permissions.get(key)?.kind !== 'permission' &&
+    (permissions.get(key)?.kind === 'permission-requeued' ||
+      (used.has(key) ? (used.get(key) ?? 0) < (retryLimits.get(key) ?? 3) : canStartNew()));
+  const queuedPermission: NonNullable<HuntOptions['queuedPermission']> = (key) => {
+    const event = permissions.get(key);
+    return event?.kind === 'permission-requeued' ? { reason: event.reason ?? 'Permission denied', ...(event.role ? { role: event.role } : {}) } : undefined;
+  };
   const onResult: NonNullable<HuntOptions['onResult']> = async (key, kind, reason, role, detail, selected) => {
     if (!admitted.has(key) || results.has(key)) return;
     const id = `${job.id}${resultMarker}${key}`;
@@ -68,15 +79,15 @@ export async function roundQueue(journal: ScoutJournal, job: Job, now: () => num
       ? (retryLimits.get(key) ?? 3) + 1 : Math.min(retryLimits.get(key) ?? 3, (used.get(key) ?? 0) + 1);
     const event: SurvivorResult = { index: events.length, key, kind, reason: reason ?? null, role: role ?? null, detail: detail ?? null,
       ...(retryLimit === undefined ? {} : { retryLimit }), ...(selected ? { selected } : {}) };
-    if (retryLimit !== undefined) retryLimits.set(key, retryLimit);
     await nightStep(journal, id, () => event);
     events.push({ id, event });
+    remember(event);
     results.add(key);
     if (kind === 'finished') finished.add(key);
     await escalate(id, event);
   };
   return {
-    started: () => started, eligible, onResult,
+    started: () => started, eligible, onResult, queuedPermission,
     priority: (key: string, waitingForReview = false) => admitted.has(key) && !results.has(key) ? -2
       : carried.has(key) && eligible(key) ? (waitingForReview ? -1 : 0) : 1,
     admit: async (key: string) => {

@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { HuntSettings } from '../config.js';
 import type { ReviewWork } from '../night/attention.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
+import { copyTrackedFiles } from '../scout/tracked.js';
 import { makeTempDir } from '../temp-dir.js';
-import { callTirion, folderReminder, retryPermission, type TirionReply } from '../tirion.js';
+import { callTirion, retryPermission, type CallOptions, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
@@ -54,38 +55,9 @@ export function snapshot(root: string, omit?: string): string {
   return hash.digest('hex');
 }
 
-export async function copyTrackedFiles(git: Git, worktree: string, copy: string): Promise<void> {
-  const tree = await git(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], worktree, true);
-  const root = resolve(worktree);
-  const directories = new Map([[root, true]]);
-  function isDirectory(path: string): boolean {
-    const known = directories.get(path);
-    if (known !== undefined) return known;
-    const exists = isDirectory(dirname(path)) && lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-    directories.set(path, exists);
-    return exists;
-  }
-  for (const entry of tree.split('\0')) {
-    // Only regular blobs: Git may materialize a tracked symlink as a plain file on Windows.
-    if (!/^100(?:644|755) blob [0-9a-f]+\t/.test(entry)) continue;
-    const parts = entry.slice(entry.indexOf('\t') + 1).split('/');
-    if (parts.some((part) => {
-      const name = part.toLowerCase();
-      return !name || ['.', '..', '.git', '.tirion', 'node_modules'].includes(name) || name.startsWith('.env') ||
-        (process.platform === 'win32' && (/[\\:]/.test(part) || /[. ]$/.test(part)));
-    })) continue;
-    const source = join(root, ...parts);
-    // Never follow a link or junction that replaced a directory or file in the live checkout.
-    if (!isDirectory(dirname(source)) || !lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue;
-    const destination = join(copy, ...parts);
-    mkdirSync(dirname(destination), { recursive: true });
-    copyFileSync(source, destination);
-  }
-}
-
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
   packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork,
-  onPermissionRetry?: () => void): Promise<ReviewCall & { decision: Decision | null }> {
+  options: CallOptions = {}): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const prefix = join(tmpdir(), 'gs-review-');
   let copy = makeTempDir(prefix);
@@ -97,10 +69,10 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
   };
   try {
     let before = await prepare();
-    const call = (model: HuntSettings['reviewer'], retry?: boolean) => {
-      if (retry) onPermissionRetry?.();
+    const call = (model: HuntSettings['reviewer'], retry?: string) => {
+      if (retry && !options.previousStop) options.logPermission?.('reviewer', `retrying once after a permission stop: ${retry}`);
       return callTirion(runner, settings.tirionBin, 'reviewer', model,
-        bug ? settings.bugEffort : settings.effort, cwd(), outputDir, retry ? `${prompt}\n\nReminder: ${folderReminder}` : prompt);
+        bug ? settings.bugEffort : settings.effort, cwd(), outputDir, prompt, { ...options, previousStop: retry });
     };
     const reset = async () => {
       const previous = copy;
@@ -108,8 +80,10 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
       await previous.cleanup();
       before = await prepare();
     };
-    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset,
-      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}) }) : retryPermission((retry) => call(settings.reviewer, retry), reset));
+    const context = { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}),
+      ...(options.previousStop ? { previousStop: options.previousStop } : {}) };
+    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset, context)
+      : retryPermission((retry) => call(settings.reviewer, retry), reset, options.previousStop));
     const { reply, status, limit, diagnostic } = result;
     const actual = result.model === undefined ? {} : { model: result.model };
     if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };

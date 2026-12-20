@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { parseOmegaProofReceipt } from '@future-agi/omega-core';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -179,14 +179,16 @@ describe('Hunt', { timeout: 15_000 }, () => {
     }
   }, 20_000);
 
-  it('retries a reviewer permission stop once then moves on without pausing or recording a verdict', async () => {
+  it.each([true, false])('retries a reviewer permission stop, moves on, then resumes once (time left: %s)', async (timeLeft) => {
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
     // Claims have no tests that could incidentally cover the second survivor.
     failUntil = Infinity;
     captureOverride = () => response({ outcome: { status: 'completed' }, final_text: 'EQUIVALENT: Both branches return the same value.' });
-    reviewOverride = (call) => call > 2 ? reviewReply('approve') : {
+    const path = '**/@date-fns/tz/package.json';
+    const reason = `Permission denied for glob ${path}`;
+    reviewOverride = (call) => call === 3 ? reviewReply('approve') : {
       ...response(call === 1 ? { exit_classification: 'permission_fail' } : { incomplete: { reason: 'fail_on_ask' } }, 1),
-      stderr: 'error: unrelated text\npermission: shell, denied\n',
+      stderr: `error: unrelated text\npermission: glob, ${path}, denied under fail-on-ask: reads outside this workspace\n`,
     };
     const pause = vi.fn(() => Promise.resolve());
     const connected = vi.fn(() => Promise.resolve(true));
@@ -195,20 +197,30 @@ describe('Hunt', { timeout: 15_000 }, () => {
       connected, waitForNetwork: connected, pause, record: () => Promise.resolve(), raw: () => {},
       health: () => Promise.reject(new Error('unexpected health check')),
     }).call;
-    const report = vi.fn();
+    settings.plan.hasTime = () => timeLeft;
+    const report = vi.fn<(items: Unfinished[]) => void>();
     const onResult = vi.fn(() => Promise.resolve());
     const night = '2026-01-02';
     expect(await runHunt(root, settings, 2, runner, report, { onResult, night })).toMatchObject([{ key: sibling.key, verdict: 'equivalent' }]);
-    expect(reviews()).toHaveLength(3);
+    expect(reviews()).toHaveLength(timeLeft ? 4 : 3);
     expect(prompts()).toHaveLength(2);
-    expect(prompts()[0]).toContain('Anything outside it stops this job.');
-    expect(reviews()[0]?.args[1]).toContain('Anything outside it stops this job.');
+    expect(prompts()[0]).toContain('Everything you need is in this folder');
+    expect(reviews()[0]?.args[1]).toContain('Everything you need is in this folder');
     expect(reviews()[0]?.args[1]).not.toContain('Reminder:');
-    expect(reviews()[1]?.args[1]).toContain('Reminder: Read and search only inside the current folder.');
+    expect(reviews()[1]?.args[1]).toContain(`Reminder: ${reason}. Do not repeat the refused request. Answer from the files you already have`);
     expect(reviews()[2]?.args[1]).not.toContain('Reminder:');
-    expect(readFileSync(join(root, 'runs', `night-${night}.log`), 'utf8')).toContain('retrying once after a permission stop');
-    expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: 'Permission denied for shell' }]);
-    expect(onResult).toHaveBeenCalledWith(survivor.key, 'permission', 'Permission denied for shell', 'reviewer', 'Permission denied for shell');
+    const text = readFileSync(join(root, 'runs', `night-${night}.log`), 'utf8');
+    const terminal = timeLeft ? reason : `${reason}; no time left to try again`;
+    expect(text).toContain('retrying once after a permission stop');
+    expect(text).toContain(`unfinished: ${terminal}`);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ key: survivor.key, error: terminal }]);
+    expect(onResult).toHaveBeenCalledWith(survivor.key, 'permission', terminal, 'reviewer', reason);
+    if (timeLeft) {
+      expect(text).toContain('put back in the queue once');
+      expect(text).toContain('trying again after the permission stop');
+      expect(reviews()[3]?.args[1]).toContain(`Reminder: ${reason}`);
+      expect(onResult).toHaveBeenCalledWith(survivor.key, 'permission-requeued', reason, 'reviewer', reason);
+    } else expect(text).not.toContain('put back in the queue');
     expect(pause).not.toHaveBeenCalled();
     expect(connected).not.toHaveBeenCalled();
   });
@@ -284,7 +296,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
       const reason = failure === 'timeout' ? 'timed out' : 'Permission denied for shell';
       const firstRoundCalls = failure === 'timeout' ? 1 : 2;
       const selected = failure === 'timeout' ? [settings.reviewer] : [];
-      expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, failure, reason, 'reviewer', expect.any(String), ...selected);
+      expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, failure === 'permission' ? 'permission-requeued' : failure,
+        reason, 'reviewer', expect.any(String), ...selected);
       expect(reviews()).toHaveLength(firstRoundCalls);
       const testRuns = () => calls.filter(({ args }) => args.some((arg) => arg.startsWith('--outputFile='))).length;
       const beforeRetry = testRuns();
@@ -558,6 +571,68 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
   });
 
+  it('makes scoped reference copies for both models and removes them before checking or saving a patch', async () => {
+    const worktree = join(settings.stateDir, 'work', settings.target, 'writer');
+    const live = join(worktree, 'pkgs', 'core', '.graveyard-reference');
+    mkdirSync(live, { recursive: true });
+    writeFileSync(join(live, 'README.md'), '# Read-only reference packages\n\nGraveyard Shift generated these copies from Git-tracked files for this call. Do not edit or ship them.\n');
+    writeFileSync(join(live, 'orphan'), 'from an interrupted call');
+    for (const [file, text] of [
+      ['pkgs/tz/package.json', '{"name":"@date-fns/tz"}'], ['pkgs/tz/index.ts', 'tracked timezone code'],
+      ['pkgs/tz/.env.local', 'private'], ['pkgs/tz/node_modules/hidden', 'private'], ['pkgs/tz/.git/config', 'private'],
+      ['pkgs/tz/link', 'a Git symlink on Windows'], ['pkgs/tz/untracked.ts', 'not tracked'],
+      ['pkgs/utc/package.json', '{"name":"@date-fns/utc"}'],
+    ] as const) {
+      const path = join(worktree, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+      if (!file.endsWith('untracked.ts')) headEntries += `${file.endsWith('/link') ? '120000' : '100644'} blob ${sha}\t${file}\0`;
+    }
+    const checkCopy = (cwd: string) => {
+      const directory = join(cwd, '.graveyard-reference');
+      expect(readdirSync(directory)).toEqual(['@date-fns', 'README.md']);
+      expect(readFileSync(join(directory, 'README.md'), 'utf8')).toContain('Read-only');
+      const tz = join(directory, '@date-fns', 'tz');
+      expect(readdirSync(tz)).toEqual(['index.ts', 'package.json']);
+      expect(readFileSync(join(tz, 'index.ts'), 'utf8')).toBe('tracked timezone code');
+      expect(statSync(join(tz, 'index.ts')).mode & 0o222).toBe(0);
+      expect(existsSync(join(directory, '@date-fns', 'utc', 'package.json'))).toBe(true);
+    };
+    const realRun = runner.run.bind(runner);
+    runner.run = (request) => {
+      expect(existsSync(live)).toBe(false); // Includes the Writer snapshot and every verifier diff command.
+      return realRun(request);
+    };
+    captureOverride = () => {
+      checkCopy(dirname(live));
+      return response({ outcome: { status: 'completed' }, final_text: 'Checks negative inputs.' });
+    };
+    let reviewDirectory = '';
+    reviewOverride = (_call, { cwd }) => {
+      checkCopy(cwd);
+      reviewDirectory = cwd;
+      return reviewReply('approve');
+    };
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(existsSync(live)).toBe(false);
+    expect(existsSync(join(reviewDirectory, '.graveyard-reference'))).toBe(false);
+    const artifact = readFileSync(join(settings.stateDir, 'approved', settings.target, sha, `${encodeURIComponent(identity())}.patch`), 'utf8');
+    expect(artifact).not.toContain('.graveyard-reference');
+    expect(artifact).not.toContain('tracked timezone code');
+  });
+
+  it('logs each distinct refusal once per call and keeps the review verdict', async () => {
+    const night = '2026-01-03';
+    const line = 'tool: glob, **/@date-fns/tz/package.json, denied: never print this secret';
+    reviewOverride = () => ({ ...reviewReply('approve'), stderr: `${line}\n${line}\n` });
+    expect(await runHunt(root, settings, 1, runner, undefined, { night })).toMatchObject([{ verdict: 'approved' }]);
+    const log = readFileSync(join(root, 'runs', `night-${night}.log`), 'utf8');
+    expect(log.split('\n').filter((entry) => entry.includes('refused a search'))).toEqual([
+      expect.stringContaining('reviewer  add 10:4 → - -> refused a search outside its folder (glob **/@date-fns/tz/package.json); the call went on'),
+    ]);
+    expect(log).not.toContain('never print this secret');
+  });
+
   it('copies only safe regular files tracked at HEAD into the Reviewer checkout', async () => {
     const packagePath = 'pkgs/core';
     const tracked = ['README.md', `${packagePath}/file with spaces.ts`, `${packagePath}/deleted`,
@@ -693,7 +768,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     { what: 'launch failure', message: 'Could not start Tirion', result: () => { throw new Error('ENOENT'); } },
     { what: 'provider connection loss', message: 'exit 75', result: () => response({ outcome: { status: 'cancelled' } }, 75) },
     { what: 'malformed output', message: 'no parseable result JSON', result: () => ({ ...response({}, 1), stdout: '{truncated' }) },
-    { what: 'permission failure with no edits', message: 'Permission denied for shell', callsBeforeResume: 2,
+    { what: 'permission failure with no edits', message: 'Permission denied for shell', callsBeforeResume: 3,
       result: () => ({ ...response({ incomplete: { reason: 'fail_on_ask' } }, 1), stderr: 'permission: shell, denied\n' }) },
   ])('logs $what and resumes the same attempt', async ({ result, message, callsBeforeResume = 1 }) => {
     failUntil = 1;
@@ -707,7 +782,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
     expect(prompts()).toHaveLength(callsBeforeResume + 1);
     expect(prompts().at(-1)).toBe(prompts()[0]);
-    if (callsBeforeResume === 2) expect(prompts()[1]).toContain('Reminder: Read and search only inside the current folder.');
+    if (callsBeforeResume === 3) expect(prompts()[1]).toContain('Reminder: Permission denied for shell.');
   });
 
   it('keeps a completed first attempt when the retry hits an infrastructure error', async () => {

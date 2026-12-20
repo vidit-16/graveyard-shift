@@ -315,7 +315,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               if (!agent) result.error = 'Configure the Writer and Reviewer to repair SonarQube issues.';
               else {
                 const planCall = options.agentSettings?.().plan;
-                const ctx = { runner, git, projectDir, worktree, target, combined, settings: planCall ? { ...agent, plan: planCall } : agent,
+                const logPermission: import('../tirion.js').PermissionLog = (role, message) => { log.write(role, `${label} gate repair -> ${message}`); };
+                const ctx = { runner, git, projectDir, worktree, target, combined, logPermission, settings: planCall ? { ...agent, plan: planCall } : agent,
                   artifactDir: join(stateDir, 'repairs', name, epoch, shortHash(file)) };
                 const repair = await check('repair-written', async () => {
                   if (match) await remote.fetchHead(head, sha);

@@ -321,18 +321,29 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     if ((recent.get(row.key)?.index ?? -1) < row.index) recent.set(row.key, row);
   }
   const permissionStops = queueResults.flatMap(({ row, stepId, updatedAt }) => {
-    if (row.kind !== 'permission') return [];
+    if (row.kind !== 'permission' && row.kind !== 'permission-requeued') return [];
     const time = Date.parse(updatedAt);
     const next = childSteps.filter((step) => step.stepId.endsWith(`${admissionMarker}${row.key}`) &&
       step.stepId !== `${stepId.split(resultMarker)[0] ?? ''}${admissionMarker}${row.key}` && Date.parse(step.updatedAt) >= time)
       .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
-    return [{ time, text: `Skipped ${labelFor(row.key)} after a permission stop${row.role ? ` in ${row.role}` : ''}.` },
-      ...(next ? [{ time: Date.parse(next.updatedAt), text: `Retried ${labelFor(row.key)} after the permission stop.` }] : [])];
+    const label = labelFor(row.key);
+    const role = row.role ? ` in ${row.role}` : '';
+    if (row.kind === 'permission-requeued') {
+      return [{ time, text: `Put ${label} back in the queue once after a permission stop${role}: ${row.reason ?? 'permission denied'}.` },
+        ...(next ? [{ time: Date.parse(next.updatedAt), text: `Tried ${label} again after the permission stop.` }] : [])];
+    }
+    return next ? [{ time, text: `Skipped ${label} after a permission stop${role}.` },
+      { time: Date.parse(next.updatedAt), text: `Retried ${label} after the permission stop.` }]
+      : [{ time, text: `Left ${label} unfinished after a permission stop${role}: ${row.reason ?? 'permission denied'}.` }];
   });
   const judged = new Set(outcomes.map(({ key }) => key));
-  const leftUnfinished = [...admitted].filter((key) => !judged.has(key)).map((key) => ({ key,
-    label: labelFor(key), time: childSteps.findLast(({ stepId, result }) => stepId.includes(resultMarker) && result === recent.get(key))?.updatedAt ?? null,
-    reason: recent.get(key)?.reason ?? 'interrupted before a verdict' }));
+  const leftUnfinished = [...admitted].filter((key) => !judged.has(key)).map((key) => {
+    const last = recent.get(key);
+    const time = queueResults.findLast(({ row }) => row === last)?.updatedAt ?? null;
+    const reason = last?.reason ?? 'interrupted before a verdict';
+    return { key, label: labelFor(key), time, reason: last?.kind === 'permission-requeued'
+      ? `${reason}; the night ended before the queued retry finished` : reason };
+  });
   const waits = [
     ...networkPauses([...successful(night), ...childSteps], shift).map((wait) => ({ ...wait, phase: 'network' as const })),
     ...successful(night).flatMap(({ stepId, result }) => {
@@ -345,6 +356,10 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const recordedText = ({ updatedAt, result }: Row) => typeof result === 'string' ? [incident(updatedAt, result)] : [];
   const incidents = [
     ...permissionStops,
+    ...calls.flatMap(({ role, started, status, permissionRetry, reason, elapsed }) => [
+      ...(permissionRetry && status !== 'deadline' ? [{ time: started, text: `${role}: retried after a permission stop: ${permissionRetry}.` }] : []),
+      ...(status === 'permission' ? [{ time: started + elapsed, text: `${role}: call stopped on permissions: ${reason ?? 'permission denied'}.` }] : []),
+    ]),
     ...successful(night).flatMap((row) => {
       const { stepId, result, updatedAt } = row;
       if (stepId.endsWith(':failure')) return [incident(updatedAt, `${stepId.split(':')[0] ?? 'Phase'} stopped: ${(result as { reason: string }).reason}`)];

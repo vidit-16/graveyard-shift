@@ -75,7 +75,8 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
     checkLogMode: (date) => { assertNightLogMode(cwd, date, name, settings.rehearsal); },
     checkLogins: (launch, write) => checkLogins(models, claudeCredentialsPath(homedir(), process.env.CLAUDE_CONFIG_DIR), launch, {
       now: Date.now, readFile: (path) => readFileSync(path, 'utf8'),
-      health: (model) => checkModelHealth(runner, settings.hunt.tirionBin, model),
+      health: (model, previousStop) => checkModelHealth(runner, settings.hunt.tirionBin, model, undefined,
+        { previousStop, logPermission: (role, message) => { write(`${role}: ${message}`); } }),
     }, write),
     async execute(job) {
       let failure: unknown;

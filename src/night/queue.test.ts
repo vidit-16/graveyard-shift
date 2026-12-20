@@ -85,6 +85,24 @@ it('allows only one later admission after a repeat request failure', async () =>
   expect(plan.pause).not.toHaveBeenCalled();
 });
 
+it('carries one permission retry across rounds and makes the next stop terminal', async () => {
+  const plan = controller();
+  const first = await roundQueue(journal, job(1, 1, 1), () => 0, plan);
+  expect(await first.admit('a')).toBe(true);
+  const reason = 'Permission denied for glob **/package.json';
+  await first.onResult('a', 'permission-requeued', reason, 'reviewer');
+  expect(first.eligible('a')).toBe(true);
+  expect(await first.admit('a')).toBe(false);
+  const second = await roundQueue(journal, job(2, 0, 1), () => 0, plan);
+  expect(second.queuedPermission('a')).toEqual({ reason, role: 'reviewer' });
+  expect(await second.admit('a')).toBe(true);
+  await second.onResult('a', 'permission', reason, 'reviewer');
+  const third = await roundQueue(journal, job(3, 0, 1), () => 0, plan);
+  expect(third.eligible('a')).toBe(false);
+  expect(await third.admit('a')).toBe(false);
+  expect(plan.pause).not.toHaveBeenCalled();
+});
+
 it('keeps technical retries eligible when the new-survivor budget is exhausted', async () => {
   const plan = controller();
   const first = await roundQueue(journal, job(1, 1, 1), () => 0, plan);

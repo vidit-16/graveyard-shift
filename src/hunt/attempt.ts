@@ -10,7 +10,7 @@ import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { Role } from '../scout/log.js';
 import { capturePassingTests, changedTestProblem, verify } from '../verifier/index.js';
 import { testFileFor, writeTest, type Failure, type WriterRun } from '../writer/index.js';
-import { ModelInterruption } from '../tirion.js';
+import { ModelInterruption, type CallOptions } from '../tirion.js';
 import { hasCodeExample } from './code-example.js';
 import type { Attempt, Claim } from './results.js';
 
@@ -88,7 +88,7 @@ function readClaim(answer: string | null): Claim | { problem: string } | undefin
 export async function runAttempt(runner: CaptureRunner, git: Git, settings: HuntSettings, packageDir: string,
   worktree: string, testCommand: string, survivor: Survivor, number: number, attemptDir: string, prompt: (retry?: Failure) => string,
   log: RoleLog, step: Step, read: ReadStep, handoff: Handoff, identity: string,
-  source?: { role: 'verifier' | 'reviewer'; stepId: string }, others?: readonly Survivor[]): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
+  source?: { role: 'verifier' | 'reviewer'; stepId: string }, others?: readonly Survivor[], callOptions?: () => CallOptions): Promise<{ result: JournaledAttempt; replayed: boolean; stepId: string }> {
   const timed = async <T>(role: Role, action: () => Promise<T>, outcome: (result: T) => string,
     failureReason?: (result: T) => string | undefined): Promise<T> => {
     const clock = role === 'writer' ? settings.plan?.activeTime ?? Date.now : Date.now;
@@ -99,7 +99,8 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       log(role, outcome(result), clock() - start, failureReason?.(result));
       return result;
     } catch (error) {
-      log(role, error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
+      log(role, error instanceof ModelInterruption && error.kind === 'permission' ? 'stopped on permissions'
+        : error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
         clock() - start, error instanceof Error ? error.message : String(error));
       throw error;
     }
@@ -137,8 +138,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
     const before = await snapshot(git, packageDir);
     const reset = await writerCheckpoint(git, worktree, packageDir, attemptDir);
     return timed('writer', async () => {
-      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset,
-        () => { log('writer', 'retrying once after a permission stop; stay inside the current folder', 0); }).catch(async (error: unknown) => {
+      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset, callOptions?.()).catch(async (error: unknown) => {
         if (!settings.plan && error instanceof ModelInterruption) await reset();
         throw error;
       });

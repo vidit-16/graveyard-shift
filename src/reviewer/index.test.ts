@@ -40,8 +40,8 @@ it.each(['EPERM', 'EBUSY'])('reviews in a fresh directory when cleanup would fai
       .resolves.toMatchObject({ decision: { decision: 'approve' }, error: null });
     expect(new Set([orphan, first, second]).size).toBe(3);
     expect(runner.capture).toHaveBeenCalledTimes(2);
-    expect(runner.capture.mock.calls[0]?.[0].args[1]).toBe('Review.');
-    expect(runner.capture.mock.calls[1]?.[0].args[1]).toContain('Reminder: Read and search only inside the current folder.');
+    expect(runner.capture.mock.calls[0]?.[0].args[1]).toMatch(/^Review\.\n\nEverything you need is in this folder/);
+    expect(runner.capture.mock.calls[1]?.[0].args[1]).toContain('Reminder: Permission denied (tool not reported).');
     expect(remove.mock.calls.map(([path]) => path)).toEqual([first, second]);
     expect(remove).toHaveBeenCalledWith(first, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
     expect(readFileSync(join(first, 'source.ts'), 'utf8')).toBe('partial review');

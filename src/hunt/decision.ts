@@ -1,12 +1,13 @@
 import { join } from 'node:path';
 import type { HuntSettings } from '../config.js';
+import type { PlanRole } from '../crew.js';
 import type { Handoff } from '../mailbox.js';
 import { reviewerPrompt, reviewCall, type Review, type ReviewCall } from '../reviewer/index.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage, type Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
-import { ModelInterruption } from '../tirion.js';
+import { ModelInterruption, type CallOptions } from '../tirion.js';
 import { buildPrompt } from '../writer/index.js';
 import { requireStep, runAttempt, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import { attemptDirectory, type Attempt, type Claim, type Outcome } from './results.js';
@@ -19,7 +20,7 @@ type DecisionContext = {
   runner: CaptureRunner; git: Git; settings: HuntSettings; worktree: string; packagePath: string;
   testCommand: string; survivor: Survivor; identity: string; writerTemplate: string; reviewerTemplate: string;
   others: readonly Survivor[];
-  step: Step; read: ReadStep; handoff: Handoff; log: RoleLog;
+  step: Step; read: ReadStep; handoff: Handoff; log: RoleLog; callOptions: (role: PlanRole) => CallOptions;
 };
 
 export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['verdict']; attempts: Attempt[];
@@ -34,7 +35,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     const { result, replayed, stepId } = await runAttempt(runner, git,
       settings, packageDir, worktree, testCommand, survivor, number, dir,
       (retry) => buildPrompt(ctx.writerTemplate, settings.target, survivor, testCommand, retry),
-      log, step, read, handoff, reviewedIdentity, source, ctx.others);
+      log, step, read, handoff, reviewedIdentity, source, ctx.others, () => ctx.callOptions('writer'));
     attempts.push(result.attempt);
     if (!replayed) await resetPackage(git, packageDir, true);
     return { ...result, stepId };
@@ -67,11 +68,12 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         try {
           const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel, readyAt,
             { key: survivorKey(survivor), kind: attempt.verification === null ? 'claim' : 'test' },
-            () => { log('reviewer', 'retrying once after a permission stop; stay inside the current folder', 0); });
+            ctx.callOptions('reviewer'));
           log('reviewer', response.decision?.decision ?? 'failed call', clock() - start, response.error ?? undefined);
           return response;
         } catch (error) {
-          log('reviewer', error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
+          log('reviewer', error instanceof ModelInterruption && error.kind === 'permission' ? 'stopped on permissions'
+            : error instanceof ModelInterruption && error.kind !== 'provider' ? 'left unfinished' : 'infrastructure failure',
             clock() - start, error instanceof Error ? error.message : String(error));
           throw error;
         }

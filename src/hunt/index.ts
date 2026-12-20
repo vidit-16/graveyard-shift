@@ -10,6 +10,7 @@ import { huntMailbox } from '../mailbox.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage } from '../scout/git.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
+import { cleanInterruptedReferences, referenceCopies } from '../scout/references.js';
 import { createLog, createNightLog, oneLine, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
@@ -86,11 +87,13 @@ export class HuntTempFailure extends Error {
   }
 }
 
-export type Unfinished = { key: string; error?: string };
+export type Unfinished = { key: string; error?: string; queued?: true };
+export type QueuedPermission = { reason: string; role?: PlanRole };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
   priority?: (key: string, waitingForReview: boolean) => number;
   recordTime?: (sample: import('../night/time.js').Timing) => Promise<void>;
-  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
+  queuedPermission?: (key: string) => QueuedPermission | undefined;
+  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'permission-requeued' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
 };
 
 async function waitingForReview(journal: ScoutJournal, completed: Set<string>) {
@@ -139,6 +142,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const git = gitRunner(runner);
       const worktree = join(stateDir, 'work', name, 'writer');
       const packageDir = join(worktree, target.packageDir);
+      const references = referenceCopies(git, worktree, target.referencePackages);
+      if (references) cleanInterruptedReferences(packageDir);
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
       const labelFor = survivorLabels(summary.survivors);
@@ -226,14 +231,21 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           const approved = await journal.completedResult(identity) as Outcome | undefined;
           if (approved) await cover(approved);
         }
-        for (const { item, key, identity } of candidates) {
-          if (!completedSteps.has(identity)) {
+        const later = [...candidates];
+        const localPermission = new Map<string, QueuedPermission>();
+        for (const candidate of later) {
+          const { item, key, identity } = candidate;
+          const localRetry = localPermission.get(key);
+          const permission = localRetry ?? options.queuedPermission?.(key);
+          if (!completedSteps.has(identity) && !localRetry) {
             const admitted = options.admit ? await options.admit(key) : remaining-- > 0;
             if (!admitted) continue;
           }
           const started = Date.now();
           const label = logLabel(key);
           const readable = { roleFailed: false, roleLeftUnfinished: false };
+          let retryPermission = permission;
+          if (permission && !completedSteps.has(identity)) night.write('system', `${label} -> trying again after the permission stop: ${permission.reason}`);
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;
             if (completed) {
@@ -287,7 +299,13 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (!pending) {
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
                 testCommand: target.testCommand, survivor, identity, others: candidates.filter((candidate) =>
-                  candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item), writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog });
+                  candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item),
+                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog,
+                callOptions(role) {
+                  const previousStop = retryPermission && (!retryPermission.role || retryPermission.role === role) ? retryPermission.reason : undefined;
+                  if (previousStop) retryPermission = undefined;
+                  return { references, previousStop, logPermission: (actor, message) => { night.write(actor, `${label} -> ${message}`); } };
+                } });
               const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
               pending = (await step(decisionId, () => ({ outcome, diff: diff ?? null,
                 writer: { ...settings.writer }, reviewer: { ...settings.reviewer } }))).result;
@@ -322,12 +340,26 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (completedSteps.has(identity)) throw error;
             if (error instanceof ModelInterruption && error.kind !== 'provider') {
               needsReset = false;
-              const reason = error.kind === 'timeout' ? 'timed out' : error.message;
+              const role = error.role === 'writer' || error.role === 'reviewer' ? error.role : undefined;
+              const hasTime = settings.plan?.hasTime?.() ?? true;
+              if (error.kind === 'permission' && !permission && hasTime) {
+                const reason = error.message;
+                unfinished.set(key, { key, error: reason, queued: true });
+                await options.onResult?.(key, 'permission-requeued', reason, role, reason);
+                night.write('system', `${label} -> put back in the queue once after a permission stop: ${reason}`);
+                if (!options.queuedPermission) {
+                  localPermission.set(key, { reason, ...(role ? { role } : {}) });
+                  later.push(candidate);
+                }
+                continue;
+              }
+              const reason = error.kind === 'timeout' ? 'timed out' : error.kind === 'permission' && !hasTime
+                ? `${error.message}; no time left to try again` : error.kind === 'deadline' && permission
+                  ? `${permission.reason}; no time left to try again` : error.message;
               unfinished.set(key, { key, error: reason });
-              if (error.kind !== 'deadline' || !readable.roleLeftUnfinished) {
+              if (error.kind !== 'deadline' || permission || !readable.roleLeftUnfinished) {
                 night.write('system', `${label} -> unfinished: ${reason}`);
               }
-              const role = error.role === 'writer' || error.role === 'reviewer' ? error.role : undefined;
               if (error.selected) await options.onResult?.(key, error.kind, reason, role, error.message, error.selected);
               else await options.onResult?.(key, error.kind, reason, role, error.message);
               if (error.kind === 'deadline') break;
@@ -359,7 +391,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         return [...outcomes.values()];
       } finally {
         journal.close();
-        for (const { key, error } of unfinished.values()) log(key, 'unfinished', 0, error);
+        for (const { key, error, queued } of unfinished.values()) log(key, queued ? 'queued for another try' : 'unfinished', 0, error);
         if (unfinished.size) report?.([...unfinished.values()]);
       }
     } finally {

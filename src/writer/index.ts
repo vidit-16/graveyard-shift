@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { HuntSettings } from '../config.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { callTirion, folderReminder, retryPermission, parseTirionResult, type TirionReply, type TirionRun } from '../tirion.js';
+import { callTirion, retryPermission, parseTirionResult, type CallOptions, type TirionReply, type TirionRun } from '../tirion.js';
 
 export interface Failure {
   failedCheck: string;
@@ -65,12 +65,13 @@ export function parseWriterResult(stdout: string, execution?: { code: number | n
 }
 
 export async function writeTest(runner: Pick<CaptureRunner, 'capture'>, settings: HuntSettings, packageDir: string | (() => string),
-  attemptDir: string, prompt: string, reset?: () => Promise<void>, onPermissionRetry?: () => void): Promise<WriterRun> {
-  const call = (model: HuntSettings['writer'], retry?: boolean) => {
-    if (retry) onPermissionRetry?.();
+  attemptDir: string, prompt: string, reset?: () => Promise<void>, options: CallOptions = {}): Promise<WriterRun> {
+  const call = (model: HuntSettings['writer'], retry?: string) => {
+    if (retry && !options.previousStop) options.logPermission?.('writer', `retrying once after a permission stop: ${retry}`);
     return callTirion(runner, settings.tirionBin, 'writer', model, settings.effort,
-      typeof packageDir === 'function' ? packageDir() : packageDir, attemptDir, retry ? `${prompt}\n\nReminder: ${folderReminder}` : prompt);
+      typeof packageDir === 'function' ? packageDir() : packageDir, attemptDir, prompt, { ...options, previousStop: retry });
   };
-  return asWriter(await (settings.plan ? settings.plan('writer', settings.writer, call, undefined, reset, { id: attemptDir })
-    : retryPermission((retry) => call(settings.writer, retry), reset)));
+  const context = { id: attemptDir, ...(options.previousStop ? { previousStop: options.previousStop } : {}) };
+  return asWriter(await (settings.plan ? settings.plan('writer', settings.writer, call, undefined, reset, context)
+    : retryPermission((retry) => call(settings.writer, retry), reset, options.previousStop)));
 }
