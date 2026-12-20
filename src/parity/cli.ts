@@ -46,8 +46,8 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
     const logFile = values.log !== undefined ? resolve(cwd, values.log)
       : join(dirname(reportFile), `night-${nightLabel(report.date, report.target)}.log`);
     const checks: boolean[] = [];
-    const check = (name: string, issues: string[], success = 'ok') => {
-      print(`${name}: ${issues.length ? issues.join('; ') : success}`);
+    const check = (name: string, issues: string[], success = 'ok', note = '') => {
+      print(`${name}: ${issues.length ? issues.join('; ') : success}${note}`);
       checks.push(!issues.length);
     };
     const attempt = <T>(run: () => T): { data: T; error?: never } | { data?: never; error: string } => {
@@ -74,7 +74,8 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
         }
       }
     }
-    check('Counts', totals);
+    check('Counts', totals, 'ok', proof.data?.countedApprovedVerdicts
+      ? ' (ledger approvedTests counted from approved verdicts where not recorded)' : '');
     check('Verdicts', proof.data ? compareVerdicts(report.outcomes, proof.data.outcomes) : [proof.error]);
     if (values.offline) check('GitHub', [], 'skipped (--offline)');
     else {

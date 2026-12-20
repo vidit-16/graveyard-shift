@@ -76,7 +76,9 @@ export function ledgerRecords(entries: ReturnType<typeof verifyLedger>['entries'
     if (meta.target !== report.target) continue;
     if (kind === 'graveyard-shift-survivor') {
       const key = decision.subject.id;
-      outcomes.push({ key, label: key, verdict: verdict(meta.verdict), approvedTests: isCount(meta.approvedTests) ? meta.approvedTests : null });
+      const kind = verdict(meta.verdict);
+      const approvedTests = kind === 'approved' && meta.approvedTests != null ? count(meta.approvedTests, 'ledger approved tests') : null;
+      outcomes.push({ key, label: key, verdict: kind, approvedTests });
     } else {
       prs.add(text(meta.url, 'ledger PR URL'));
       for (const key of list(meta.survivors, 'ledger shipment survivors')) {
@@ -85,9 +87,9 @@ export function ledgerRecords(entries: ReturnType<typeof verifyLedger>['entries'
     }
   }
   const approvals = outcomes.filter((item) => item.verdict === 'approved');
-  const approvedTests = approvals.some((item) => item.approvedTests === null) ? undefined
-    : approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0);
-  return { outcomes, counts: { judged: outcomes.length, approvedTests, prs: prs.size, killed: killed.size } };
+  const countedApprovedVerdicts = approvals.some(({ approvedTests }) => approvedTests === null);
+  const approvedTests = approvals.reduce((sum, item) => sum + (item.approvedTests ?? 1), 0);
+  return { outcomes, countedApprovedVerdicts, counts: { judged: outcomes.length, approvedTests, prs: prs.size, killed: killed.size } };
 }
 
 function group(outcomes: Judgement[]) {

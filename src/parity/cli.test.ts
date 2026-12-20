@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import type { Outcome } from '../hunt/results.js';
-import { openProofLedger, recordShipment, recordVerdict } from '../ledger.js';
+import { openProofLedger, recordShipment, recordVerdict, verifyLedger } from '../ledger.js';
 import type { Fetch } from '../shipper/remote.js';
 import { main } from './cli.js';
 
@@ -82,6 +82,28 @@ it('uses the latest dated report, compares across midnight, and skips the networ
   expect(fetcher).not.toHaveBeenCalled();
   expect(print.mock.calls.flat()).toEqual(['Ledger: ok (3 entries)', 'Counts: ok', 'Verdicts: ok',
     'GitHub: skipped (--offline)', 'Outcome totals: ok', 'Time span: ok']);
+});
+
+it.each([1, 2])('counts a legacy approval as one test when the report counts %i', async (approvedTests) => {
+  const data = report();
+  data.counts.approvedTests = approvedTests;
+  data.outcomes[0] = { key, label: 'add 5:2', verdict: 'approved', approvedTests };
+  writeReport(data);
+  writeLog(approvedTests === 1 ? lines.replaceAll('2 tests approved', '1 test approved') : lines);
+
+  const legacy = join(dir, 'legacy');
+  const ledger = openProofLedger(legacy);
+  try {
+    for (const { decision } of verifyLedger(state, {}).entries) {
+      ledger.record(decision.subject.id === key ? { ...decision, metadata: {
+        evidenceProofReceipt: { metadata: { target: claim.target, verdict: 'approved' } },
+      } } : decision);
+    }
+  } finally { ledger.close?.(); }
+
+  expect(await main(['--offline', '--state-dir', legacy], dir)).toBe(approvedTests === 1 ? 0 : 1);
+  const status = approvedTests === 1 ? 'ok' : 'ledger approvedTests = 1, report = 2';
+  expect(print).toHaveBeenCalledWith(`Counts: ${status} (ledger approvedTests counted from approved verdicts where not recorded)`);
 });
 
 it('fails chain verification for a changed ledger row', async () => {
