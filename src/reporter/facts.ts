@@ -5,7 +5,7 @@ import type { Analysis } from '../analyst/index.js';
 import { orderCandidates } from '../hunt/order.js';
 import { timedRoles, type TimedRole, type Timing } from '../night/time.js';
 import type { JournaledAttempt } from '../hunt/attempt.js';
-import { huntIdentity, type Outcome } from '../hunt/results.js';
+import { huntIdentity, verdictReceiptId, type Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
 import { accountTracker, remoteAttention, type AccountSignal, type RemoteAccount, type ReviewWork } from '../night/attention.js';
 import type { PriorCoverage } from '../night/coverage.js';
@@ -213,11 +213,20 @@ export function suggestedFix(explanation: string | undefined) {
   return null;
 }
 
-function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
+export function describeOutcome(outcome: Outcome, labelFor: (key: string) => string) {
   const attempt = outcome.attempts.at(-1);
   const verification = attempt?.verification;
   const suggestion = outcome.verdict === 'possible-bug' ? suggestedFix(outcome.explanation) : null;
+  const { review } = outcome;
+  const reproduction = attempt?.reproduction;
+  const receipts = outcome.attempts.flatMap(({ number, reproduction, upstream }) => reproduction
+    ? [{ id: `${verdictReceiptId(outcome)}-${String(number)}`, ...reproduction, upstreamStatus: upstream?.status ?? null }] : []);
+  const lastReceipt = reproduction ? receipts.at(-1) : undefined;
   return { key: outcome.key, label: labelFor(outcome.key), verdict: outcome.verdict, ...(suggestion ? { suggestion } : {}),
+    ...(receipts.length ? { receipts } : {}),
+    ...(lastReceipt ? { receiptId: lastReceipt.id } : {}),
+    ...(review?.decision === 'bug' ? { promise: review.promise, when: review.when } : {}),
+    ...(review?.decision === 'known-upstream' ? { upstream: review.upstream } : {}),
     reviewerReason: outcome.review?.reason ?? null,
     reason: outcome.coveredBy ? `Covered by the test for ${labelFor(outcome.coveredBy)}.`
       : outcome.explanation ?? outcome.review?.reason ?? verification?.evidence ?? 'No additional evidence.',

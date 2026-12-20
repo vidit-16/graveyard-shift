@@ -18,7 +18,6 @@ export const escapeHtml = (text: string) => redactSignInFile(text).replace(/[&<>
 export const displayHash = (value: string) => `<code title="${escapeHtml(value)}">${escapeHtml(value.slice(0, 12))}</code>`;
 
 const list = (values: string[]) => values.length ? values.map((item) => `- ${oneLine(item)}`).join('\n') : 'None recorded.';
-const quote = (text: string) => text.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
 export const percent = (value: Score | null) => value?.percent === null || value?.percent === undefined ? 'not measured'
   : `${String(value.percent)}% (${String(value.detected)}/${String(value.total)})`;
 
@@ -83,13 +82,14 @@ export function otherActions(facts: Facts) {
 
 function attention(facts: Facts) {
   const count = facts.shipping.length;
-  return list([
+  const actions = [
     ...accountActions(facts).map(({ title, action, detail }) => `${title}: ${action.startsWith('run ') ? `run \`${action.slice(4)}\`` : action} — about 1 minute. ${detail}`),
     ...otherActions({ ...facts, outcomes: [] }),
     ...(count ? [`Review ${counted(count, 'pull request')}; added lines: ${numberOrUnknown(facts.counts.addedLines)}. ${facts.shipping.map(({ pr }) => pr.url).join(', ')}`] : []),
     ...otherActions({ ...facts, shipping: [], failedShipments: [] }),
-    ...possibleBugs(facts).map(({ function: name, known, reason }) => `Check a possible bug in ${name}: ${reason}${known ? ` Already reported upstream: ${known.note} ${known.url}` : ''}`),
-  ]);
+  ];
+  const bugs = bugAttention(facts);
+  return [actions.length ? list(actions) : '', bugs ? `<ul>${bugs}</ul>` : ''].filter(Boolean).join('\n\n') || 'None recorded.';
 }
 
 function unclosed(facts: Facts) {
@@ -108,11 +108,56 @@ function unclosed(facts: Facts) {
   ]);
 }
 
-export function possibleBugs(facts: Facts) {
-  return facts.outcomes.filter(({ verdict }) => verdict === 'possible-bug').map((outcome) => {
-    const name = fileLabel(outcome.key.slice(0, outcome.key.indexOf(':')));
-    return { ...outcome, function: name, known: facts.knownIssues?.find((issue) => issue.function === name) };
-  }).sort((a, b) => Number(Boolean(a.known)) - Number(Boolean(b.known)));
+const receiptAnchor = (id: string) => /^[0-9a-f]{64}-\d+$/.test(id) ? `receipt-${id}` : '';
+const sentence = (text: string) => escapeHtml(/[.!?…]$/.test(text) ? text : `${text}.`);
+const htmlList = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
+const collapsed = (title: string, items: string[]) => items.length
+  ? `<details><summary>${title}</summary>${htmlList(items)}</details>` : '';
+
+function receiptLink(outcome: Facts['outcomes'][number]) {
+  const receipt = outcome.receipts?.find(({ id }) => id === outcome.receiptId);
+  const anchor = receipt && receiptAnchor(receipt.id);
+  return anchor ? ` <a href="#${anchor}">Run receipt</a>.` : '';
+}
+
+function hasBugProof(outcome: Facts['outcomes'][number]) {
+  return Boolean(outcome.receipts?.some(({ id, result, exitCode, command, output }) =>
+    id === outcome.receiptId && receiptAnchor(id) && result === 'reproduced' && exitCode === 1 && command.trim() && output.trim()));
+}
+
+export function bugAttention(facts: Facts) {
+  const rows = facts.outcomes.flatMap((outcome) => {
+    const { verdict, label, reason, promise, when } = outcome;
+    const name = escapeHtml(label);
+    if (verdict === 'needs-maintainer') return [`<strong>${name}</strong> — Needs a maintainer: ${sentence(reason)}${receiptLink(outcome)} About 10 minutes.`];
+    if (verdict !== 'bug' || !promise || !when || !hasBugProof(outcome)) return [];
+    return [`<strong>${name}</strong> — Bug: ${sentence(reason)} Promise: “${escapeHtml(promise)}”<br>When: ${sentence(when)}${receiptLink(outcome)} About 10 minutes.`];
+  });
+  return rows.length ? `<li>Check ${counted(rows.length, 'bug')}${htmlList(rows)}</li>` : '';
+}
+
+export function bugRecords(facts: Facts) {
+  const settled: string[] = [];
+  const other: string[] = [];
+  const receipts = new Map<string, string>();
+  for (const outcome of facts.outcomes) {
+    const { verdict, label, upstream, reason } = outcome;
+    const name = escapeHtml(label);
+    if (verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
+      settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${sentence(reason)}${receiptLink(outcome)}`);
+    } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${sentence(reason)}${receiptLink(outcome)}`);
+    else if (verdict === 'possible-bug') other.push(`${name} — not settled (older run): ${escapeHtml(firstSentence(oneLine(reason.split('```', 1)[0] ?? reason)))}`);
+    else if (verdict === 'not-reproduced') other.push(`${name} — not reproduced: the assertion passed on current code.${receiptLink(outcome)}`);
+    for (const receipt of outcome.receipts ?? []) {
+      const anchor = receiptAnchor(receipt.id);
+      if (!anchor) continue;
+      receipts.set(anchor, `<details id="${anchor}"><summary>${name} · Run receipt ${escapeHtml(receipt.id)}</summary>` +
+        `<p><code>${escapeHtml(receipt.command)}</code> · Exit ${receipt.exitCode === null ? 'not available' : String(receipt.exitCode)}` +
+        `${receipt.upstreamStatus ? ` · ${escapeHtml(receipt.upstreamStatus === 'checked' ? 'upstream checked' : receipt.upstreamStatus)}` : ''}</p>` +
+        `<pre>${escapeHtml(receipt.output)}</pre></details>`);
+    }
+  }
+  return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...receipts.values()].filter(Boolean).join('\n');
 }
 
 export function shortReason(reason: string): string {
@@ -210,7 +255,6 @@ export function renderReport(facts: Facts): string {
   const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
   const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
-  const bugs = possibleBugs(facts);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
   return redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
@@ -226,8 +270,7 @@ export function renderReport(facts: Facts): string {
       const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';
       return `${shipmentSentence(facts, index)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
-    })), '## Possible bugs found',
-    bugs.length ? bugs.map(({ label, reason, known }) => `### ${label}\n\n${quote(reason)}${known ? `\n\nAlready reported upstream: ${known.note} ${known.url}` : ''}`).join('\n\n') : 'None reported.',
+    })), '## Bug claims and receipts', bugRecords(facts) || 'None recorded.',
     '## Let go', list(letGo(facts).flatMap(({ verdict, count, reasons }) => [`${String(count)} ${verdict}`, ...reasons])),
     '## Couldn’t close', unclosed(facts), '## What went wrong', problemList.length ? list(problemList) : 'Nothing went wrong.',
     '## Time and proof', `${shift.date}: ${clockFor(facts).format(shift.start)} to ${clockFor(facts).format(facts.finished)} local time (${duration(facts.finished - shift.start)}).`,

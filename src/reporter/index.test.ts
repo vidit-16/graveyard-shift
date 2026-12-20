@@ -161,7 +161,7 @@ describe('morning report', () => {
           gate: 'failed', head: '', sha: null, base: null, pending: false, survivors: [], dropped: [] }] });
         const needs = shipped.split('## Needs you')[1]?.split('## Holes closed')[0]?.trim();
         expect(needs).toMatch(/^- Sign in to Claude: run `claude auth login` — about 1 minute\. Signed out since 22:39; 1 tested survivor is waiting for review\./);
-        expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Possible bugs found'));
+        expect(shipped.indexOf('## Needs you')).toBeLessThan(shipped.indexOf('## Bug claims and receipts'));
       } else if (mode === 'chatgpt') {
         expect(facts.accountIssues).toMatchObject([{ service: 'ChatGPT', account: 'chatgpt', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
         expect(facts.pauses).toEqual([]);

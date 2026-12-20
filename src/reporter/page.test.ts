@@ -43,23 +43,21 @@ describe('the night edition', () => {
     if (!baseOutcome) throw new Error('Missing shipped outcome');
     for (const key of ['add', 'isBefore']) rough.outcomes.push({ ...baseOutcome, key });
     const roughSummary = survivorScorecard(rough);
-    expect(roughSummary.killed + roughSummary.harmless + roughSummary.notKilled + roughSummary.possibleBugs).toBe(rough.counts.judged);
+    expect(roughSummary.killed + roughSummary.harmless + roughSummary.notKilled + roughSummary.bugClaims).toBe(rough.counts.judged);
     expect(roughSummary.unfinished).toBe(rough.counts.unfinished);
     // The original six-hour evidence is ignored by Git and may not be present in a fresh checkout.
     if (!existsSync(savedRun)) return;
     const facts = JSON.parse(readFileSync(savedRun, 'utf8')) as Facts;
     const { leftAlone, unfinished, ...counts } = survivorScorecard(facts);
     expect({ ...counts, leftAlone: leftAlone.length, unfinished }).toEqual({
-      killed: 53, harmless: 6, possibleBugs: 5, disputed: 2, notKilled: 1, leftAlone: 17, unfinished: 2,
+      killed: 53, harmless: 6, bugClaims: 5, disputed: 2, notKilled: 1, leftAlone: 17, unfinished: 2,
     });
     expect(Object.values(counts).reduce((sum, count) => sum + count, leftAlone.length)).toBe(facts.counts.judged);
     expect(unfinished).toBe(facts.counts.unfinished);
     const html = renderPage(facts);
     expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
-    expect(html).toContain('When clocks in St. John’s rolled back across midnight');
-    expect(html).toContain('use <code>firstWeekContainsDate</code>');
-    expect(html).toContain('same ISO week in New York');
-    expect(html.match(/invalid amount would no longer return an invalid date of the requested date type/g)).toHaveLength(2);
+    expect(html.match(/not settled \(older run\)/g)).toHaveLength(5);
+    expect(html).not.toContain('Check 5 bugs');
   });
   it('keeps twelve distinct, factual notices compact and hides empty sections', () => {
     const facts = fixture('good');
@@ -95,7 +93,8 @@ describe('the night edition', () => {
     expect(html).toContain(`Latest hash: <code title="${facts.ledger.latestHash ?? ''}">3f5c6a13ad1a</code>`);
     expect(html).not.toMatch(/<h2>What went wrong|Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
-    expect(md).toContain('Already reported upstream: A fix is already open upstream.');
+    expect(md).toContain('not settled (older run)');
+    expect(md).not.toContain('Known bug, reported upstream');
     expect(md).toContain('The mocked value cannot come from a real date.');
     expect(md).toContain('add: 2 mutants, opened 19:46; added tests: 1, added lines: 6.');
   });
@@ -159,17 +158,17 @@ describe('the night edition', () => {
     expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
   });
 
-  it('shows prose before a fenced example after many blank lines', () => {
+  it('keeps older claims outside Needs you and does not present their examples as proof', () => {
     const facts = fixture('rough');
     const outcome = facts.outcomes.find(({ verdict }) => verdict === 'possible-bug');
     if (!outcome) throw new Error('Missing possible-bug fixture');
     const blankLines = '\n'.repeat(100_000);
     facts.outcomes = [{ ...outcome, reason: `The date${blankLines}changes` },
       { ...outcome, reason: 'The offset changes\n\n  ```js\nexampleCode()\n```' }];
-    const needs = region(renderPage(facts), '<aside class="needs">', '</aside>');
-    expect(needs).toContain('The date changes.');
-    expect(needs).toContain('The offset changes.');
-    expect(needs).not.toContain('exampleCode');
+    const html = renderPage(facts);
+    const needs = region(html, '<aside class="needs">', '</aside>');
+    expect(needs).not.toContain('Check');
+    expect(html.match(/not settled \(older run\)/g)).toHaveLength(2);
   });
 
   it('preserves unrelated pause text and removes the Claude login instruction', () => {
@@ -202,17 +201,17 @@ describe('the night edition', () => {
     const sha = 'a'.repeat(40);
     const html = renderPage({ ...rough, accountIssues: fixture('bad').accountIssues, pushRemote: 'https://github.com/example/date-fns.git',
       shipping: rough.shipping.map((item) => item.pushError ? { ...item, sha } : item),
-      outcomes: [...rough.outcomes, { ...known, key: 'src/add/index.ts:1:1:claim' }] });
+      outcomes: [...rough.outcomes, { ...known, verdict: 'needs-maintainer', reason: 'The docs and tests do not specify the result type', key: 'src/add/index.ts:1:1:claim' }] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 2 functions for possible bugs', 'Already reported upstream'];
+    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 1 bug', 'Needs a maintainer'];
     const positions = actions.map((text) => needs.indexOf(text));
     expect(positions[0]).toBeGreaterThan(-1);
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(true);
     expect(needs).toContain(`<code>git push -- https://github.com/example/date-fns.git ${sha}:refs/heads/graveyard-shift/2026-01-02/subDays</code> from the shipping checkout`);
     expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.<small>The crew tried one repair; the gate still fails.');
     expect(needs).toContain('new_coverage: 72% (threshold 80%).');
-    expect(needs).toContain('Preserve the date subclass when the amount is invalid.');
-    expect(needs).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
+    expect(needs).toContain('The docs and tests do not specify the result type. About 10 minutes.');
+    expect(needs).not.toContain('https://github.com/date-fns/date-fns/pull/4349');
     expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
     expect(html).toContain('Crew 3/2 in 9.0 hours');

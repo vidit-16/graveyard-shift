@@ -2,9 +2,10 @@ import { humanFix } from '../night/attention.js';
 import { timedRoles } from '../night/time.js';
 import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
+import { bugVerdicts } from '../reviewer/bug.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, possibleBugs, problems, shipmentHole, shortReason } from './render.js';
+import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, shipmentHole, shortReason } from './render.js';
 import { firstSentence } from './sentences.js';
 
 const css = `
@@ -150,15 +151,8 @@ function needs(facts: Facts) {
     }
   }
   if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(proposals.size)} minimum.<ul>${list([...proposals.values()])}</ul>`);
-  const bugs = new Map<string, string[]>();
-  for (const { function: name, reason, known, suggestion } of possibleBugs(facts)) {
-    const details = bugs.get(name) ?? [];
-    details.push(`${display(period(firstSentence(reason.split(/^[^\S\r\n\u2028\u2029]*```/m, 1)[0] ?? reason)))}${suggestion ? ` Suggested fix: ${display(period(firstSentence(suggestion)))}` : ''}`);
-    bugs.set(name, details);
-    if (known && details.length === 1) details.push(`${link(known.url, 'Already reported upstream')}.`);
-  }
-  if (bugs.size) actions.push(`Check ${counted(bugs.size, 'function')} for possible bugs — ${minutes(bugs.size)}.<ul>${list([...bugs].map(([name, details]) => `<strong>${e(name)}</strong>: ${details.join(' ')}`))}</ul>`);
-  return actions.length ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}</ol></aside>` : '';
+  const bugs = bugAttention(facts);
+  return actions.length || bugs ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}${bugs}</ol></aside>` : '';
 }
 
 function more(items: string[], first: number, cards = false) {
@@ -231,10 +225,10 @@ export function survivorScorecard(facts: Facts) {
   const unshipped = outcomes.filter(({ key }) => !shipped.has(key));
   const leftAlone = unshipped.filter(({ verdict }) => verdict === 'unrealistic');
   const harmless = unshipped.filter(({ verdict }) => verdict === 'equivalent').length;
-  const possibleBugs = unshipped.filter(({ verdict }) => verdict === 'possible-bug').length;
+  const bugClaims = unshipped.filter(({ verdict }) => verdict === 'possible-bug' || verdict === 'not-reproduced' || bugVerdicts.some((kind) => kind === verdict)).length;
   const disputed = unshipped.filter(({ verdict }) => verdict === 'disputed' || verdict === 'unreviewed').length;
-  return { killed: outcomes.length - unshipped.length, leftAlone, harmless, possibleBugs, disputed,
-    notKilled: unshipped.length - leftAlone.length - harmless - possibleBugs - disputed,
+  return { killed: outcomes.length - unshipped.length, leftAlone, harmless, bugClaims, disputed,
+    notKilled: unshipped.length - leftAlone.length - harmless - bugClaims - disputed,
     unfinished: facts.leftUnfinished.length };
 }
 
@@ -287,7 +281,7 @@ function scorecard(facts: Facts) {
   const rows = [row(`Crew ${String(killed)}${wickets >= 10 ? ' all out' : `/${String(wickets)}`} in ${hours} hours`,
     `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by shipped tests; ${counted(wickets, 'survivor')} tried but not killed.`)];
   if (killed !== summary.killed) rows.push(row('Killed among those judged', counted(summary.killed, 'survivor')));
-  if (summary.possibleBugs) rows.push(row('Possible bugs', `${counted(summary.possibleBugs, 'survivor')} pointed to possible bugs in the current code.`));
+  if (summary.bugClaims) rows.push(row('Bug claims', `${counted(summary.bugClaims, 'survivor')} had a bug claim recorded.`));
   if (summary.harmless) rows.push(row('Harmless', `${counted(summary.harmless, 'change')} made no difference.`));
   if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map(({ label, reviewerReason, reason }) =>
     `${display(lineLocations(label))}: ${display(period(firstSentence(reviewerReason || reason)))}`), 0)}`));
@@ -381,6 +375,7 @@ ${whatsNext(facts)}
 ${scorecard(facts)}
 ${notices(facts)}
 ${harmless(facts)}
+${bugRecords(facts)}
 ${whatWentWrong(facts)}
 <footer>${log ? `<p>${log}</p>` : ''}<p>Proof ledger before sealing: ${counted(ledger.count, 'entry', 'entries')}. Latest hash: ${ledger.latestHash ? displayHash(ledger.latestHash) : '<code>none</code>'}.</p>
 <p>Verify with <code>npm run verify-ledger</code> using this run's state directory.</p></footer>
