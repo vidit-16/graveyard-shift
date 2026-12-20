@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import { callTirion, ModelInterruption, parseTirionResult, safeModelError, type TirionRun } from '../tirion.js';
+import { callTirion, ModelInterruption, parseTirionResult, redactSignInFile, safeModelError, type TirionRun } from '../tirion.js';
 import { claimDeadlineReview, nightStep } from './index.js';
 import { chatgptSignOut } from './login.test-support.js';
 import { humanFix } from './attention.js';
@@ -87,6 +87,23 @@ describe('provider pauses', () => {
     expect(logs[0]).toBe(`paused: reviewer provider failed (${reason}); next try in 5 min`);
     expect(pauses[0]?.reason).toBe(reason);
     expect(raw[0]).toMatchObject({ code: failure.code, stderr: failure.stderr, stdout: failure.stdout });
+  });
+
+  it('redacts long sign-in paths and preserves the diagnostic delimiters', () => {
+    const prefix = 'No ChatGPT sign-in at ';
+    const path = `C:/example/${' '.repeat(100_000)}credentials.json`;
+    for (const suffix of ['', ' · sign in again', '\t"', '\r\nother diagnostic']) {
+      expect(redactSignInFile(`${prefix}${path}${suffix}`)).toBe(`${prefix}<sign-in file>${suffix}`);
+    }
+    expect(redactSignInFile(`${prefix}\r\n${prefix}credentials.json`)).toBe(`${prefix}\r\n${prefix}<sign-in file>`);
+    expect(redactSignInFile(`${prefix} · sign in again`)).toBe(`${prefix}<sign-in file>· sign in again`);
+  });
+
+  it('keeps diagnostic text after a long space run and omits workspace and session IDs', async () => {
+    const { capture, invoke, models } = setup();
+    capture.mockResolvedValueOnce(result('', 1,
+      `error: Provider${' '.repeat(100_000)}unavailable ("workspace-id" = "example-private-id") · session__id example-session-id`));
+    await expect(invoke(models.writer.primary)).rejects.toMatchObject({ message: 'Provider unavailable' });
   });
 
   it('defers ChatGPT review without an outage and rechecks only that profile on back-off', async () => {

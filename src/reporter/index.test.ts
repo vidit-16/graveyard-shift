@@ -272,6 +272,15 @@ describe('morning report', () => {
     } finally { child.close(); scout.close(); ship.close(); }
   });
 
+  it('skips malformed log rows and reads a restart with a long column separator', () => {
+    const start = Date.UTC(2026, 0, 1);
+    const padding = ' '.repeat(100_000);
+    const log = ['Graveyard Shift (UTC+00:00)', `00:05:00 system${padding}night restarted at\r invalid`,
+      `00:10:00 system${padding}night restarted at midnight`, '00:10:01 system picked up again, 2 finished steps kept'].join('\n');
+    expect(publicationRestarts(start, log)).toEqual([{ time: start + 600_000,
+      text: 'Restarted after the process was stopped; 2 finished steps kept, nothing redone among those steps.' }]);
+  });
+
   it('uses the replay count from the same restart across midnight', () => {
     const facts = JSON.parse(readFileSync(new URL('./test/rough.json', import.meta.url), 'utf8')) as Facts;
     const restarts = publicationRestarts(facts.shift.start, [

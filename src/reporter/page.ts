@@ -138,7 +138,7 @@ function needs(facts: Facts) {
   actions.push(...otherActions({ ...facts, outcomes, shipping: [], failedShipments: [] }).map((action) => `${display(shortReason(action))} — ${minutes(1)}.`));
   for (const { function: name, reason, known, suggestion } of possibleBugs(facts)) {
     const action = known ? 'Check the upstream report for' : 'Check a possible bug in';
-    actions.push(`${action} ${e(name)} — ${minutes(1)}.<small>${display(period(sentence(reason.split(/^\s*```/m)[0] ?? reason)))}${suggestion ? ` Suggested fix: ${display(period(sentence(suggestion)))}` : ''}${known ? ` ${link(known.url, 'Already reported upstream')}.` : ''}</small>`);
+    actions.push(`${action} ${e(name)} — ${minutes(1)}.<small>${display(period(sentence(reason.split(/^[^\S\r\n\u2028\u2029]*```/m, 1)[0] ?? reason)))}${suggestion ? ` Suggested fix: ${display(period(sentence(suggestion)))}` : ''}${known ? ` ${link(known.url, 'Already reported upstream')}.` : ''}</small>`);
   }
   return actions.length ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}</ol></aside>` : '';
 }

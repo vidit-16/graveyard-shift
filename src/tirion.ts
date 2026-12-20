@@ -46,7 +46,31 @@ export class ModelInterruption extends Error {
 }
 
 export function redactSignInFile(message: string): string {
-  return message.replace(/(\bNo ChatGPT sign-in at )[^\r\n]+?(?=\s*·\s*sign in again\b|\s*["\r\n]|$)/gi, '$1<sign-in file>');
+  const prefix = /\bNo ChatGPT sign-in at /gi;
+  const boundaries = /[^\S\r\n]+|[·"\r\n]/g;
+  const signInAgain = /\s*sign in again\b/iy;
+  const parts: string[] = [];
+  let copied = 0;
+  for (let match = prefix.exec(message); match; match = prefix.exec(message)) {
+    const start = prefix.lastIndex;
+    if (start === message.length || message[start] === '\r' || message[start] === '\n') continue;
+    // The original match consumed at least one path character. Then scan
+    // whole whitespace runs, leaving the whitespace before a delimiter intact.
+    boundaries.lastIndex = start + 1;
+    let end = message.length;
+    for (let boundary = boundaries.exec(message); boundary; boundary = boundaries.exec(message)) {
+      const at = /[·"\r\n]/.test(boundary[0]) ? boundary.index : boundaries.lastIndex;
+      const char = message[at];
+      signInAgain.lastIndex = at + 1;
+      if (char === '"' || char === '\r' || char === '\n' || (char === '·' && signInAgain.test(message))) {
+        end = boundary.index;
+        break;
+      }
+    }
+    parts.push(message.slice(copied, start), '<sign-in file>');
+    copied = prefix.lastIndex = end;
+  }
+  return parts.length ? parts.join('') + message.slice(copied) : message;
 }
 
 export function safeModelError(message: string): string {
@@ -141,7 +165,8 @@ function interpretResult(result: ResultEnvelope | null, execution?: { code: numb
 function reasonLines(text: string): string[] {
   return text.split(/\r\n?|\n/).map((line) => line.trim())
     .filter((line) => !/^(?:(?:tirion|warning):|(?:session|workspace)\s*[:=]\s*\S+$)/i.test(line))
-    .map((line) => line.replace(/\s*(?:[,(;·]\s*)?["']?\b(?:session|workspace)[ _-]*id["']?(?:\s*[:=]\s*|\s+)["']?[^\s,;)\]"']+["']?\)?/gi, '').trim())
+    // Start a leading whitespace scan only at the beginning of its run.
+    .map((line) => line.replace(/(?:(?<!\s)\s+)?(?:[,(;·]\s*)?["']?\b(?:session|workspace)[ _-]*id["']?(?:\s*[:=]\s*|\s+)["']?[^\s,;)\]"']+["']?\)?/gi, '').trim())
     .filter(Boolean);
 }
 

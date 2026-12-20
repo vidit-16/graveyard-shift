@@ -81,12 +81,13 @@ function effect(hole: Hole, before: string, after: string, name: string) {
       }
     }
   }
-  for (const optional of hole.original.matchAll(/\b([\w$.]+)\?\.(?=[\w$[(])/g)) {
-    if (!optional[1]) continue;
-    const prefix = hole.original.slice(0, optional.index);
+  // Match each receiver run once, even if it contains many word boundaries.
+  for (const optional of hole.original.matchAll(/(?<![\w$.])([.$]*)(\w[\w$.]*)\?\.(?=[\w$[(])/g)) {
+    if (!optional[2]) continue;
+    const prefix = hole.original.slice(0, optional.index + (optional[1]?.length ?? 0));
     const suffix = hole.original.slice(optional.index + optional[0].length);
-    if (hole.mutation === `${prefix}${optional[1]}${/^[[(]/.test(suffix) ? '' : '.'}${suffix}`) {
-      return `the access would crash when ${optional[1]} is missing`;
+    if (hole.mutation === `${prefix}${optional[2]}${/^[[(]/.test(suffix) ? '' : '.'}${suffix}`) {
+      return `the access would crash when ${optional[2]} is missing`;
     }
   }
   return null;
@@ -99,9 +100,10 @@ export function mutationSentence(hole: Hole, name: string, location = '', prose 
     const context = consequence.startsWith(`${name} would `) ? location : ` in ${name}${location}`;
     return prose(`With this change${context}, ${consequence}. A test now fails.`);
   }
-  const title = oneLine(hole.testTitle ?? '').trim();
-  const phrase = /^(return|preserve|keep|include|exclude|reject|accept|throw|handle|use|round|subtract|add|format|parse|start|end|treat|default)s?\s+([^.!?]+)$/i
-    .exec(title.replace(/^should\s+/i, '').replace(/[.!]$/, ''));
+  const title = oneLine(hole.testTitle ?? '');
+  // oneLine has already collapsed every whitespace run to a single space.
+  const phrase = /^(return|preserve|keep|include|exclude|reject|accept|throw|handle|use|round|subtract|add|format|parse|start|end|treat|default)s? ([^.!?]+)$/i
+    .exec(title.replace(/^should /i, '').replace(/[.!]$/, ''));
   if (phrase?.[1] && phrase[2]) {
     return prose(`Without this line${location}, ${name} would no longer ${`${phrase[1]} ${phrase[2]}`.toLowerCase()}. A test now fails.`);
   }

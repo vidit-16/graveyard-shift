@@ -39,7 +39,7 @@ function pauseSummary({ start, end, lengthMs, failures }: Facts['pauses'][number
   const different = failures.find(({ reason }) => reason !== first?.reason);
   const range = `${clock.format(start)} to ${end === null ? 'still open' : clock.format(end)}`;
   const elapsed = lengthMs === null ? '' : ` (${duration(lengthMs)})`;
-  const diagnostic = (reason: string) => reason.replace(/\s*·\s*sign in with `?claude auth login`?\.?$/i, '').trimEnd().replace(/\.$/, '');
+  const diagnostic = (reason: string) => reason.replace(/·\s*sign in with `?claude auth login`?\.?$/i, '').trimEnd().replace(/\.$/, '');
   const reasons = first ? `the ${first.role} could not run: ${diagnostic(first.reason)}` : 'the provider was unavailable';
   const next = different ? `; ${different.role === first?.role ? '' : `the ${different.role} could not run: `}${diagnostic(different.reason)}` : '';
   return `${range}${elapsed}: ${reasons}${next} (${counted(failures.length, 'try', 'tries')}).`;
@@ -180,6 +180,22 @@ function accountLede(account: AccountIssue, clock: Intl.DateTimeFormat) {
   return `${status}${reviews.map((review) => `, and ${review}`).join('')}.`;
 }
 
+function explainSurvived(reason: string) {
+  const prefix = 'Exact mutant at ';
+  const suffix = ' was Survived.';
+  return reason.split(/([\r\n])/).map((line) => {
+    const parts: string[] = [];
+    let copied = 0;
+    for (let start = line.indexOf(prefix); start !== -1; start = line.indexOf(prefix, copied)) {
+      const end = line.indexOf(suffix, start + prefix.length + 1);
+      if (end === -1) break;
+      parts.push(line.slice(copied, start), 'The new test passed but did not catch the change.');
+      copied = end + suffix.length;
+    }
+    return parts.length ? parts.join('') + line.slice(copied) : line;
+  }).join('');
+}
+
 export function problems(facts: Facts) {
   const clock = clockFor(facts);
   const at = (time: number | undefined) => Number.isFinite(time) ? `${clock.format(time)} — ` : '';
@@ -191,7 +207,7 @@ export function problems(facts: Facts) {
       text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
     ...facts.incidents.map((incident) => typeof incident === 'string' ? { time: 0, text: incident } : { ...incident, text: `${at(incident.time)}${incident.text}` }),
     ...facts.outcomes.flatMap(({ label, time, rejections }) => rejections.map((reason) => ({ time,
-      text: `${at(time)}${label}: ${reason.replace(/Exact mutant at [^\r\n]+? was Survived\./g, 'The new test passed but did not catch the change.')}` }))),
+      text: `${at(time)}${label}: ${explainSurvived(reason)}` }))),
   ].sort((a, b) => (a.time || Infinity) - (b.time || Infinity)).map(({ text }) => text);
 }
 

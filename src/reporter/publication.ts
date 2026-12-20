@@ -60,14 +60,19 @@ function readLog(text: string, start: number) {
   const offset = (Number(zone[2]) * 60 + Number(zone[3])) * 60_000 * (zone[1] === '-' ? -1 : 1);
   let previous = start;
   return lines.flatMap((line) => {
-    const row = /^(\d{2}):(\d{2}):(\d{2})\s+(\S+)\s+(.+)$/.exec(line);
-    if (!row?.[4] || !row[5]) return [];
+    const row = /^(\d{2}):(\d{2}):(\d{2})\s+\S+(?=\s)/.exec(line);
+    if (!row) return [];
+    const rest = line.slice(row[0].length);
+    if (rest.length < 2) return [];
+    // Keep the old single-character body when only whitespace follows the role.
+    const body = rest.trimStart() || rest.slice(-1);
+    if (/[\r\n\u2028\u2029]/.test(body)) return [];
     const clock = (Number(row[1]) * 3600 + Number(row[2]) * 60 + Number(row[3])) * 1000;
     const midnight = Math.floor((previous + offset) / day) * day - offset;
     const guess = midnight + clock;
     const time = guess + Math.round((previous - guess) / day) * day;
     previous = time;
-    return [{ time, role: row[4], text: row[5] }];
+    return [{ time, text: body }];
   });
 }
 

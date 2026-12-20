@@ -8,7 +8,7 @@ import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
 import { frontStory, renderPage, standfirst } from './page.js';
-import { renderReport } from './render.js';
+import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
 
 function fixture(name: 'good' | 'bad' | 'rough'): Facts {
@@ -112,6 +112,42 @@ describe('the night edition', () => {
     expect(html).toContain('<li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since 00:42; 1 tested survivor is waiting for review.');
     expect(html).toContain('No ChatGPT sign-in at &lt;sign-in file&gt; · sign in again');
     expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
+  });
+
+  it('shows prose before a fenced example after many blank lines', () => {
+    const facts = fixture('rough');
+    const outcome = facts.outcomes.find(({ verdict }) => verdict === 'possible-bug');
+    if (!outcome) throw new Error('Missing possible-bug fixture');
+    const blankLines = '\n'.repeat(100_000);
+    facts.outcomes = [{ ...outcome, reason: `The date${blankLines}changes` },
+      { ...outcome, reason: 'The offset changes\n\n  ```js\nexampleCode()\n```' }];
+    const needs = region(renderPage(facts), '<aside class="needs">', '</aside>');
+    expect(needs).toContain('<small>The date changes.');
+    expect(needs).toContain('<small>The offset changes.');
+    expect(needs).not.toContain('exampleCode');
+  });
+
+  it('preserves unrelated pause text and removes the Claude login instruction', () => {
+    const facts = fixture('rough');
+    const start = facts.shift.start;
+    const padding = ' '.repeat(100_000);
+    const reason = `Provider${padding}unavailable`;
+    const failure = { role: 'writer' as const, start, step: 0, until: start, end: null };
+    facts.pauses = [{ start, end: null, lengthMs: null, failures: [
+      { ...failure, reason: `${reason}.` },
+      { ...failure, reason: "Claude Code isn't signed in · sign in with `claude auth login`." },
+    ] }];
+    const text = problems(facts).find((line) => line.includes('the writer could not run'));
+    expect(text).toContain(`the writer could not run: ${reason}; Claude Code isn't signed in (2 tries).`);
+  });
+
+  it('leaves long unfinished rejection details alone and explains complete details', () => {
+    const facts = fixture('rough');
+    const unfinished = 'Exact mutant at unknown; '.repeat(4_000);
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing outcome fixture');
+    facts.outcomes = [{ ...outcome, rejections: [`${unfinished}\nExact mutant at 3:4 was Survived.`] }];
+    expect(problems(facts).some((line) => line.endsWith(`${unfinished}\nThe new test passed but did not catch the change.`))).toBe(true);
   });
 
   it('orders account, push, gate, review and bug actions and keeps the recorded details', () => {
@@ -274,6 +310,20 @@ describe('the night edition', () => {
     expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(5);
     expect(wrong).toContain('<details><summary>and 2 more</summary>');
     expect(wrong).not.toContain('The new test passed without noticing the mutation.');
+  });
+
+  it('falls back to quoting a long test title with more than one sentence', () => {
+    const words = 'case '.repeat(20_000).trimEnd();
+    const title = `Should accept \t${words}. Check the result.`;
+    const hole = { key: 'change', label: 'change', original: 'return true;', mutation: 'return false;', testTitle: title };
+    expect(mutationSentence(hole, 'example')).toBe(`Caught by the test “Should accept ${words}. Check the result.”.`);
+  });
+
+  it('handles a long plain receiver without changing how optional access is explained', () => {
+    const receiver = 'a.'.repeat(50_000) + 'b';
+    const hole = { key: 'change', label: 'change', original: `return ${receiver};`, mutation: 'return false;' };
+    expect(mutationSentence(hole, 'example')).toBe('A shipped test catches this change in example.');
+    expect(mutationSentence({ ...hole, original: 'return $a?.b;', mutation: 'return $a.b;' }, 'example')).toContain('would crash when a is missing');
   });
 
   it('uses a test title for literal and call changes, and does not invent missing titles', () => {
