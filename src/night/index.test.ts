@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SqliteOmegaDurableTaskJournalStore } from '@future-agi/omega-core';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import { ModelInterruption } from '../tirion.js';
 import { collectEvidence } from '../reporter/facts.js';
@@ -36,6 +37,29 @@ describe('night shift', () => {
       rmSync(options.stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }, 60_000);
+
+  it('retries a busy journal write while recording a phase failure without stopping the night', async () => {
+    const execute = services.execute;
+    let scoutFailures = 0;
+    services.execute = (job) => job.phase === 'scout' && scoutFailures++ === 0
+      ? Promise.reject(new Error('Scan interrupted')) : execute(job);
+    const save = vi.spyOn(SqliteOmegaDurableTaskJournalStore.prototype, 'save');
+    const log = services.log.bind(services);
+    services.log = (date, message) => {
+      log(date, message);
+      if (message.includes('Scan interrupted')) {
+        save.mockRejectedValueOnce(Object.assign(new Error('database is locked'), { errcode: 5 }));
+      }
+    };
+    try {
+      await expect(runNight(options, services)).resolves.toBe('finished');
+      expect(save.mock.calls.filter(([record]) => record.stepId === 'scout:attempt:1:failure' && record.status === 'succeeded')).toHaveLength(2);
+      expect(scoutFailures).toBe(2);
+      expect(messages.filter((message) => message.includes('Scan interrupted'))).toHaveLength(1);
+      expect(messages).toContain('State journal busy while saving scout:attempt:1:failure; retrying the write.');
+      expect(jobs.map(({ phase }) => phase)).toContain('reporter');
+    } finally { save.mockRestore(); }
+  });
 
   it('resumes a final report failure without restarting logging or workers', async () => {
     const execute = services.execute;

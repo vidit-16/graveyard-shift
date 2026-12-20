@@ -2,11 +2,13 @@ import {
   omegaDurableTaskStepIdempotencyKey,
   runOmegaDurableTaskEpoch,
   SqliteOmegaDurableTaskJournalStore,
+  type OmegaDurableTaskJournalStore,
   type OmegaDurableTaskStepDefinition,
   type OmegaDurableTaskStepHandler,
 } from '@future-agi/omega-core';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 
 export function activity(stepId: string, handler: OmegaDurableTaskStepHandler): OmegaDurableTaskStepDefinition {
   return { stepId, stepKind: 'activity', handler };
@@ -38,9 +40,28 @@ async function currentAttempt(journal: SqliteOmegaDurableTaskJournalStore, base:
 }
 
 /** The caller must hold the Scout state lock before taking over any orphaned activity claims. */
-export async function openScoutJournal(stateDir: string, taskId: string, epochId: string): Promise<ScoutJournal> {
+export async function openScoutJournal(stateDir: string, taskId: string, epochId: string,
+  onBusy?: (stepId: string) => void): Promise<ScoutJournal> {
   mkdirSync(stateDir, { recursive: true });
   const journal = await SqliteOmegaDurableTaskJournalStore.open(join(stateDir, 'journal.sqlite'));
+  const store: OmegaDurableTaskJournalStore = onBusy ? {
+    get: (key) => journal.get(key),
+    list: (filter) => journal.list(filter),
+    async save(record) {
+      try { return await journal.save(record); }
+      catch (error) {
+        if (!(error instanceof Error && 'errcode' in error && error.errcode === 5)) throw error;
+        // Retry the journal write, not the worker action that produced this record.
+        onBusy(record.stepId);
+        await setTimeout(250);
+        try { return await journal.save(record); }
+        catch (retryError) {
+          if (!(retryError instanceof Error && 'errcode' in retryError && retryError.errcode === 5)) throw retryError;
+          throw new Error(`State journal is still busy while saving ${record.stepId}.`, { cause: retryError });
+        }
+      }
+    },
+  } : journal;
   return {
     async run(steps) {
       const takeOverStepIds: string[] = [];
@@ -51,7 +72,7 @@ export async function openScoutJournal(stateDir: string, taskId: string, epochId
         if (attempt.started) takeOverStepIds.push(step.stepId);
         definitions.push({ ...step, idempotencyKey: attempt.key });
       }
-      return runOmegaDurableTaskEpoch({ taskId, epochId, steps: definitions, journal, takeOverStepIds });
+      return runOmegaDurableTaskEpoch({ taskId, epochId, steps: definitions, journal: store, takeOverStepIds });
     },
     async completedResult(stepId) {
       const base = omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId });

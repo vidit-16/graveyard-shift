@@ -193,19 +193,26 @@ export async function runNight(options: NightOptions, services: NightServices): 
   const release = acquireLock(join(options.stateDir, 'night-owner.sqlite'));
   try {
     const date = await activeDate(options, nightDate(services.now()));
-    const journal = await openScoutJournal(options.stateDir, `night:${options.target}`, date);
+    let logFrozen = false;
+    const journal = await openScoutJournal(options.stateDir, `night:${options.target}`, date, (id) => {
+      const message = `State journal busy while saving ${id}; retrying the write.`;
+      if (logFrozen) console.warn(message);
+      else services.log(date, message);
+    });
     try {
       services.checkLogMode?.(date);
       if (await journal.completedResult('finished')) return 'already finished';
       const previous = await journal.completedResult('start') as Shift | undefined;
       // A crash after the final report failure must not append a restart or heartbeat after its footer.
       if (previous && await journal.completedResult('reporter') === null) {
+        logFrozen = true;
         await services.reportFailed?.(previous);
         await nightStep(journal, 'finished', () => true, services.afterStep);
         return 'report unavailable';
       }
       const frozen = previous && (await journalRecords(options.stateDir, `night-phase:${options.target}`, date))
         .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
+      logFrozen = Boolean(frozen);
       const log = frozen ? (message: string) => { console.warn(message); } : (message: string) => { services.log(date, message); };
       const priorDiskStop = await journal.completedResult('scout-disk-stop');
       const diskProblem = !priorDiskStop && await journal.completedResult('scout') === undefined ? services.checkDisk?.() : null;
@@ -248,6 +255,8 @@ export async function runNight(options: NightOptions, services: NightServices): 
           }
           return summary;
         });
+        // The Reporter may seal the readable log before the parent records this phase.
+        logFrozen = true;
         const report = await phase('reporter');
         if (report === null) {
           heartbeatStopped = true;
