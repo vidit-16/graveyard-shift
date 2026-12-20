@@ -73,7 +73,7 @@ export function diffProblem(patch: string): string | undefined {
   };
   const removal = 'The patch changes or removes an existing line (only extending an import is allowed).';
   for (const line of patch.split('\n')) {
-    if (line.startsWith('@@ ')) {
+    if (line.startsWith('@@ ') || (inHunk && line.startsWith(' '))) {
       if (!preservesLines()) return removal;
       inHunk = true;
       removed = [];

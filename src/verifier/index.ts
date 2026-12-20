@@ -5,12 +5,13 @@ import { gitRunner, runStryker } from '../scout/setup.js';
 import { survivorKey, type MutationReport, type Survivor } from '../scout/survivors.js';
 import { testFileFor } from '../writer/index.js';
 import { diffProblem } from './diff.js';
+import { testContentProblem } from './test-policy.js';
 
 export type FailedCheck = 'diff' | 'test' | 'mutant' | 'repeat' | 'suite';
 export const verifierChecks = {
   baseline: 'Capture the passing tests before the Writer edits.',
   diff: 'Only allowed additions to the tracked sibling test file.',
-  test: 'The test file passes on the current code.',
+  test: 'The test file passes on the current code and new tests make assertions.',
   regression: 'Every previously passing test still passes and at least one new test passes.',
   mutant: 'The exact survivor is killed.',
   repeat: 'The test file passes twenty repeat runs.',
@@ -76,10 +77,10 @@ function readTestReport(report: string) {
   return { passed, failure: failures.join('\n') };
 }
 
-async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string) {
+async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string, options: string[] = []) {
   const report = testReport(cwd, testFile);
   try {
-    try { await test(report.args); } catch (error) {
+    try { await test([...report.args, ...options]); } catch (error) {
       // An interrupted runner may have left a report with some failing assertions.
       const diagnostic = error instanceof Error ? error.message : String(error);
       if (!report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
@@ -118,8 +119,8 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const test = testRunner(runner, cwd, testCommand);
   const unexpected = await changedTestProblem(git, cwd, testFile);
   if (unexpected) return reject('diff', unexpected);
-  const patch = await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', 'HEAD', '--', testFile], cwd, true);
-  const problem = diffProblem(patch);
+  const patch = await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=1000000', 'HEAD', '--', testFile], cwd, true);
+  const problem = diffProblem(patch) ?? testContentProblem(patch, cwd, testFile);
   if (problem) return reject('diff', problem);
 
   const { passed, failure } = await checkTests(test, cwd, testFile);
@@ -135,7 +136,14 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   }
   const duplicate = requireAll && [...counts].find(([name, count]) => count > (before.has(name) ? 0 : 1));
   if (duplicate) return reject('diff', `Duplicate test title in the same suite: ${duplicate[0]}.`);
-  if (![...counts.keys()].some((name) => !before.has(name))) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
+  const newTests = [...counts.keys()].filter((name) => !before.has(name));
+  if (newTests.length === 0) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
+  // Escape each UTF-16 unit for a literal name match, including Windows shell-sensitive characters.
+  const literal = (name: string) => name.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+  const assertions = await checkTests(test, cwd, testFile, ['--expect.requireAssertions', `--testNamePattern=^(?:${newTests.map(literal).join('|')})$`]);
+  if (assertions.failure) return reject('test', assertions.failure);
+  const asserted = new Set(assertions.passed);
+  if (newTests.some((name) => !asserted.has(name))) return reject('test', 'New tests did not run with assertions required.');
 
   rmSync(reportFile, { force: true });
   const siblings = others.filter(({ file }) => file === survivor.file);

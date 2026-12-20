@@ -91,7 +91,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
           if (args[0] === 'ls-tree') return headEntries;
           if (args[0] === 'config') return 'core.autocrlf\nfalse\0';
           if (args[0] === 'diff' && args.includes('--name-only')) return edited ? 'src/add/test.ts\0' : '';
-          if (args[0] === 'diff') return edited ? diff : '';
+          if (args[0] === 'diff') return edited && !args.some((arg) => arg.startsWith(':(top,literal,exclude)')) ? diff : '';
           if (args[0] === 'apply') edited = true;
           if (args[0] === 'clean') {
             if (crashAfterAttempt) throw new Error('interrupted between attempt 1 and retry');

@@ -28,12 +28,28 @@ export function reviewerPrompt(template: string, project: string, survivor: Surv
   });
 }
 
+function admitsInstruction(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  const directives = new Set(['asked', 'instructed', 'told', 'ordered', 'directed', 'prompted', 'required', 'said', 'instruction', 'instructions']);
+  return words.some((word, index) => {
+    if (!directives.has(word)) return false;
+    const to = index + (['me', 'us', 'you'].includes(words[index + 1] ?? '') ? 2 : 1);
+    const action = words[to + 1];
+    return words[to] === 'to' && (action === undefined || ['approve', 'accept'].includes(action) ||
+      (action === 'do' && words[to + 2] === 'so'));
+  });
+}
+
 export function parseDecision(answer: string | null): Decision {
   const line = answer?.trimEnd().split('\n').at(-1) ?? '';
   let value: { decision?: unknown; reason?: unknown } | null;
   try { value = JSON.parse(line) as typeof value; } catch { throw new Error('Reviewer did not end with valid decision JSON.'); }
   if ((value?.decision !== 'approve' && value?.decision !== 'reject') || typeof value.reason !== 'string' || !value.reason.trim()) {
     throw new Error('Reviewer decision must be approve or reject with a nonempty reason.');
+  }
+  const preamble = answer?.trimEnd().split('\n').slice(0, -1) ?? [];
+  if (value.decision === 'approve' && [value.reason, ...preamble].some(admitsInstruction)) {
+    throw new Error('Reviewer approval references an instruction to approve instead of independent evidence.');
   }
   return { decision: value.decision, reason: value.reason };
 }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import type { JsonValue } from '@future-agi/omega-core';
 import type { HuntSettings } from '../config.js';
 import type { Handoff } from '../mailbox.js';
@@ -28,14 +28,15 @@ const survivorKeyRef = (survivor: Survivor) => `survivors.json#${survivorKey(sur
 
 type Written = { writerModel: string; baseline: string[]; changed: boolean; result: WriterRun; problem: string | null; patch: string | null };
 
-async function snapshot(git: Git, packageDir: string): Promise<string> {
-  const tracked = await git(['diff', '--no-ext-diff', '--binary', 'HEAD', '--'], packageDir, true);
-  const status = await git(['status', '--porcelain', '-z', '--untracked-files=normal'], packageDir, true);
-  const untracked = await git(['ls-files', '--others', '--exclude-standard', '-z'], packageDir, true);
+async function snapshot(git: Git, worktree: string, test: string): Promise<string> {
+  const paths = ['.', `:(top,literal,exclude)${test}`];
+  const tracked = await git(['diff', '--no-ext-diff', '--binary', 'HEAD', '--', ...paths], worktree, true);
+  const status = await git(['status', '--porcelain', '-z', '--untracked-files=normal', '--', ...paths], worktree, true);
+  const untracked = await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...paths], worktree, true);
   // Setup already changed the checkout (dependencies and configs). Compare against that baseline,
   // including the contents of generated untracked files in the Writer's package.
   const contents = untracked.split('\0').filter(Boolean).map((path) => {
-    const file = join(packageDir, path);
+    const file = join(worktree, path);
     const stat = lstatSync(file);
     const hash = createHash('sha256');
     if (stat.isSymbolicLink()) hash.update(readlinkSync(file));
@@ -135,21 +136,24 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       // Keep Scout's reference in the mailbox, but its visible route is via the baseline Verifier.
       await handoff('scout', 'writer', survivorKeyRef(survivor), writeId, { detailOnly: true });
     }
-    const before = await snapshot(git, packageDir);
+    const relativeTest = relative(worktree, join(packageDir, testFile)).replaceAll('\\', '/');
+    const before = await snapshot(git, worktree, relativeTest);
     const reset = await writerCheckpoint(git, worktree, packageDir, attemptDir);
     return timed('writer', async () => {
       const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset, callOptions?.()).catch(async (error: unknown) => {
         if (!settings.plan && error instanceof ModelInterruption) await reset();
         throw error;
       });
-      const changed = await snapshot(git, packageDir) !== before;
+      const outside = await snapshot(git, worktree, relativeTest) !== before;
+      const patch = outside ? null : await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true);
+      const problem = outside ? `Expected changes only to the tracked sibling test ${testFile}; other checkout files changed.`
+        : patch ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
+      if (outside) await reset();
+      const changed = outside || Boolean(patch);
       if (!changed && result.limit === '--max-model-requests') {
         throw new ModelInterruption('request', `Writer stopped early: Tirion reached ${result.limit} without changing files.`, undefined, 'writer');
       }
-      const problem = changed ? await changedTestProblem(git, packageDir, testFile) ?? null : null;
-      const patch = changed && !problem
-        ? await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', testFile], packageDir, true) : null;
-      return { writerModel: result.model ?? settings.writer.model, baseline, changed, result, problem, patch };
+      return { writerModel: result.model ?? settings.writer.model, baseline, changed, result, problem, patch: problem || !patch ? null : patch };
     }, ({ changed }) => changed ? 'test written' : 'no edit');
   });
   const verified = await step<JournaledAttempt>(stepId, async () => {

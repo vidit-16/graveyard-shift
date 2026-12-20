@@ -57,9 +57,9 @@ describe('Verifier', () => {
         if (!env?.GS_STRYKER_REPORT) throw new Error('Missing report path');
         writeFileSync(env.GS_STRYKER_REPORT, reportJson);
       } else {
-        const isSuite = args.at(-1) !== testFile;
+        const isSuite = !args.includes(testFile);
         vitestRuns++;
-        if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 3) || (failure === 'test' && vitestRuns === 1)) {
+        if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 4) || (failure === 'test' && vitestRuns === 1)) {
           writeFileSync(join(dir, 'node_modules/.graveyard-vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [
             { fullName: 'add new case', status: 'failed', failureMessages: ['Expected 1, received 2'] },
           ] }] }));
@@ -85,8 +85,9 @@ describe('Verifier', () => {
     expect(verification).toMatchObject({ verdict: 'accepted', failedCheck: null });
     expect(verification.evidence).toContain('Killed');
     const calls = run.mock.calls.map(([request]) => request);
-    expect(calls[4]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
-    expect(calls[5]?.args.slice(-2)).toEqual(['--', survivor.file]);
+    expect(calls[5]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
+    expect(calls[6]?.args.slice(-2)).toEqual(['--', survivor.file]);
+    expect(calls[4]?.args).toContain('--expect.requireAssertions');
     expect(calls.filter(({ args }) => args[0] === 'vitest' && args.at(-1) === testFile)).toHaveLength(21);
     expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts', '--reporter=json', '--outputFile=node_modules/.graveyard-vitest.json']);
   });
@@ -105,8 +106,8 @@ describe('Verifier', () => {
   });
 
   it.each([
-    ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 6],
-    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 8], ['suite', 'add new case: Expected 1, received 2', 27],
+    ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 7],
+    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 9], ['suite', 'add new case: Expected 1, received 2', 28],
   ] as const)('stops on a failed %s check with short evidence', async (failedCheck, evidence, calls) => {
     const { result, run } = runWith(failedCheck);
     const verification = await result;

@@ -47,6 +47,10 @@ describe('diffProblem', () => {
     expect(diffProblem(addition(line))).toBeUndefined();
   });
 
+  it('does not let a full-context diff move an extended import across an existing line', () => {
+    expect(diffProblem("@@ -1,2 +1,2 @@\n-import { A } from 'module'\n A();\n+import { A, B } from 'module'\n")).toBe(removal);
+  });
+
   it('handles very long import and comment lines in under a second', () => {
     const padding = ' '.repeat(250_000);
     const before = `import { A } from 'module'${padding};`;
