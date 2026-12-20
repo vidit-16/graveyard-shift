@@ -182,12 +182,12 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         if (!first) throw new Error('Shipping plan contains an empty proposal.');
         const sourceFor = (proposal: typeof proposals[number]) => proposal.source ?? `plan#${proposal.key}`;
         const primaryKeys = new Map(proposals.map((proposal) => [sourceFor(proposal), proposal.claims[0] && survivorKey(proposal.claims[0])]));
-        const labelFor = survivorLabels(proposals.flatMap(({ claims }) => claims));
+        const labelFor = survivorLabels(proposals.flatMap(({ claims }) => claims), true);
         const handoff = huntMailbox(stateDir, name, epoch, file, (id, event) => { events(id, event, 0); },
           (from, to, source) => {
             if (to === 'reporter') return;
             const key = primaryKeys.get(source);
-            log.write(`${from} → ${to}`, key ? labels?.[key] ?? labelFor(key) : label);
+            log.write(`${from} → ${to}`, key ? labelFor(key) : label);
           }, 'ship');
         const combined = await check('combined', async () => {
           for (const proposal of proposals) await handoff('reviewer', 'shipper', sourceFor(proposal), at('combined'));

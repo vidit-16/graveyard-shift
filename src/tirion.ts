@@ -85,18 +85,20 @@ export function safeModelError(message: string): string {
 }
 
 export type PlanCall = {
-  (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings) => Promise<TirionRun>,
+  (role: PlanRole, primary: ModelSettings, run: (model: ModelSettings, permissionRetry?: boolean) => Promise<TirionRun>,
     forbidden?: string, reset?: () => Promise<void>, context?: { id: string; readyAt?: number; review?: ReviewWork }): Promise<TirionRun>;
   activeTime?: () => number;
   checkWriter?: () => Promise<void>;
 };
 
-export async function retryPermission<T>(run: () => Promise<T>, reset?: () => Promise<void>): Promise<T> {
+export const folderReminder = 'Read and search only inside the current folder. Anything outside it stops this job.';
+
+export async function retryPermission<T>(run: (permissionRetry?: boolean) => Promise<T>, reset?: () => Promise<void>): Promise<T> {
   try { return await run(); }
   catch (error) {
     if (!(error instanceof ModelInterruption && error.kind === 'permission')) throw error;
     await reset?.();
-    return run();
+    return run(true);
   }
 }
 

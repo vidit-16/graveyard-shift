@@ -30,7 +30,7 @@ export function survivorKey({ file, line, column, endLine, endColumn, mutatorNam
 
 const characters = new Intl.Segmenter();
 
-export function survivorLabels(survivors: readonly Survivor[]) {
+export function survivorLabels(survivors: readonly Survivor[], showShortReplacement = false) {
   const items = new Map(survivors.map((item) => [survivorKey(item), item]));
   const base = (key: string) => {
     const [file = '?', line = '?', column = '?'] = key.split(':');
@@ -47,8 +47,8 @@ export function survivorLabels(survivors: readonly Survivor[]) {
   // Order ties by key so the suffix is independent of scan order or which claims ship first.
   for (const [key, item] of [...items].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     const label = base(key);
-    if (counts.get(label) === 1) continue;
     const changed = Array.from(characters.segment(oneLine(item.replacement) || '(deleted)'), ({ segment }) => segment);
+    if (counts.get(label) === 1 && (!showShortReplacement || changed.length > 17)) continue;
     // Leave three of the 20 characters for the arrow and its surrounding spaces.
     const code = changed.length > 17 ? `${changed.slice(0, 16).join('')}…` : changed.join('');
     const candidate = `${label} → ${code}`;

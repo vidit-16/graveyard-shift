@@ -26,6 +26,7 @@ describe('Writer', () => {
       'every existing test would still pass, so that bug would go unnoticed.',
       'Add ONE test to src/add/test.ts that passes on the current code and fails if that change is made.',
       'Rules:',
+      '- Read and search only inside the current folder. Anything outside it stops this job.',
       '- Edit only src/add/test.ts. Never change source files.',
       '- Only add lines. Never change or remove existing lines except to extend an import with more names.',
       "- Match the file's existing style (vitest, describe/it, the same imports).",

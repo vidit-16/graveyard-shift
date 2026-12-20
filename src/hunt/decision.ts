@@ -66,7 +66,8 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
         const dir = join(attemptDirectory(settings.stateDir, identity, attempt.number), `review-${reviewId.replace(':', '-')}`, String(call));
         try {
           const response = await reviewCall(runner, git, settings, worktree, packagePath, dir, prompt, bug, attempt.writerModel, readyAt,
-            { key: survivorKey(survivor), kind: attempt.verification === null ? 'claim' : 'test' });
+            { key: survivorKey(survivor), kind: attempt.verification === null ? 'claim' : 'test' },
+            () => { log('reviewer', 'retrying once after a permission stop; stay inside the current folder', 0); });
           log('reviewer', response.decision?.decision ?? 'failed call', clock() - start, response.error ?? undefined);
           return response;
         } catch (error) {

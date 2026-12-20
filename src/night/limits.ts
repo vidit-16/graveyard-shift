@@ -185,6 +185,7 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
     const request = context && `${services.scope ?? ''}:${context.id}`;
     let invoked = false;
     let retriedPermission = false;
+    let remind = false;
     for (;;) {
       const reviewReady = role === 'reviewer' && context?.readyAt !== undefined && context.readyAt < services.deadline;
       const canFinishReview = (state: Pause | undefined) => reviewReady && (state?.account !== undefined || !state?.request || state.request === request) &&
@@ -223,7 +224,9 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
               if (!finalReview && (invoked || afterHealth || !reviewReady || !await claimGrace())) throw deadline();
             }
             invoked = true;
-            return run(model);
+            const permissionRetry = remind;
+            remind = false;
+            return permissionRetry ? run(model, true) : run(model);
           }, context?.review);
           if (result) {
             recovered = undefined;
@@ -233,6 +236,7 @@ export function planCalls(models: PlanModels, initial: Pause | undefined, servic
           if (error.kind === 'permission') {
             if (retriedPermission || services.now() >= services.deadline) { recovered = undefined; throw error; }
             retriedPermission = true;
+            remind = true;
             continue;
           }
           if (invocation.afterDeadline) {

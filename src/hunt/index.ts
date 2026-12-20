@@ -142,6 +142,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
       const labelFor = survivorLabels(summary.survivors);
+      const logLabel = survivorLabels(summary.survivors, true);
       if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
         if (!options.night && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
@@ -216,7 +217,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             })]);
             completedSteps.add(candidate.identity);
             unfinished.delete(key);
-            night.write('system', `${labelFor(key)} -> covered by the test for ${labelFor(approved.key)}`);
+            night.write('system', `${logLabel(key)} -> covered by the test for ${logLabel(approved.key)}`);
           }
         }
         // Recover an approval that was finalized just before its covered outcomes.
@@ -231,7 +232,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             if (!admitted) continue;
           }
           const started = Date.now();
-          const label = labelFor(key);
+          const label = logLabel(key);
           const readable = { roleFailed: false, roleLeftUnfinished: false };
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;

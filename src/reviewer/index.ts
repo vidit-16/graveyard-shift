@@ -8,7 +8,7 @@ import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
 import { makeTempDir } from '../temp-dir.js';
-import { callTirion, retryPermission, type TirionReply } from '../tirion.js';
+import { callTirion, folderReminder, retryPermission, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
@@ -84,7 +84,8 @@ export async function copyTrackedFiles(git: Git, worktree: string, copy: string)
 }
 
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
-  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork): Promise<ReviewCall & { decision: Decision | null }> {
+  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork,
+  onPermissionRetry?: () => void): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
   const prefix = join(tmpdir(), 'gs-review-');
   let copy = makeTempDir(prefix);
@@ -96,8 +97,11 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
   };
   try {
     let before = await prepare();
-    const call = (model: HuntSettings['reviewer']) => callTirion(runner, settings.tirionBin, 'reviewer', model,
-      bug ? settings.bugEffort : settings.effort, cwd(), outputDir, prompt);
+    const call = (model: HuntSettings['reviewer'], retry?: boolean) => {
+      if (retry) onPermissionRetry?.();
+      return callTirion(runner, settings.tirionBin, 'reviewer', model,
+        bug ? settings.bugEffort : settings.effort, cwd(), outputDir, retry ? `${prompt}\n\nReminder: ${folderReminder}` : prompt);
+    };
     const reset = async () => {
       const previous = copy;
       copy = makeTempDir(prefix);
@@ -105,7 +109,7 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
       before = await prepare();
     };
     const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset,
-      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}) }) : retryPermission(() => call(settings.reviewer), reset));
+      { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}) }) : retryPermission((retry) => call(settings.reviewer, retry), reset));
     const { reply, status, limit, diagnostic } = result;
     const actual = result.model === undefined ? {} : { model: result.model };
     if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };

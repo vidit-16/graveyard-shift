@@ -197,9 +197,16 @@ describe('Hunt', { timeout: 15_000 }, () => {
     }).call;
     const report = vi.fn();
     const onResult = vi.fn(() => Promise.resolve());
-    expect(await runHunt(root, settings, 2, runner, report, { onResult })).toMatchObject([{ key: sibling.key, verdict: 'equivalent' }]);
+    const night = '2026-01-02';
+    expect(await runHunt(root, settings, 2, runner, report, { onResult, night })).toMatchObject([{ key: sibling.key, verdict: 'equivalent' }]);
     expect(reviews()).toHaveLength(3);
     expect(prompts()).toHaveLength(2);
+    expect(prompts()[0]).toContain('Anything outside it stops this job.');
+    expect(reviews()[0]?.args[1]).toContain('Anything outside it stops this job.');
+    expect(reviews()[0]?.args[1]).not.toContain('Reminder:');
+    expect(reviews()[1]?.args[1]).toContain('Reminder: Read and search only inside the current folder.');
+    expect(reviews()[2]?.args[1]).not.toContain('Reminder:');
+    expect(readFileSync(join(root, 'runs', `night-${night}.log`), 'utf8')).toContain('retrying once after a permission stop');
     expect(report).toHaveBeenCalledWith([{ key: survivor.key, error: 'Permission denied for shell' }]);
     expect(onResult).toHaveBeenCalledWith(survivor.key, 'permission', 'Permission denied for shell', 'reviewer', 'Permission denied for shell');
     expect(pause).not.toHaveBeenCalled();
@@ -300,6 +307,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const overlapping = { ...mutation, replacement: '*' };
     const label = survivorLabels([mutation, nearby, overlapping]);
     expect(label(survivorKey(nearby))).toBe('add 10:6');
+    expect(survivorLabels([nearby], true)(survivorKey(nearby))).toBe('add 10:6 → -');
     expect(label(survivorKey(mutation))).toBe('add 10:4 → -');
     expect(label(survivorKey(overlapping))).toBe('add 10:4 → *');
   });
@@ -328,17 +336,17 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const files = readdirSync(runs);
     const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n').slice(1);
     expect(lines).toEqual([
-      '02:14:07  scout → verifier  add 10:4',
-      '02:14:07  verifier  add 10:4 -> baseline captured',
-      '02:14:07  verifier → writer  add 10:4',
-      '02:14:07  writer    add 10:4 -> started',
-      '02:14:07  writer    add 10:4 -> test written',
-      '02:14:07  writer → verifier  add 10:4',
-      '02:14:07  verifier  add 10:4 -> accepted',
-      '02:14:07  verifier → reviewer  add 10:4',
-      '02:14:07  reviewer  add 10:4 -> started',
-      '02:14:07  reviewer  add 10:4 -> approve',
-      expect.stringMatching(/^02:14:07 {2}system {4}add 10:4 -> approved: First line\. Extra context.{1,105}…$/),
+      '02:14:07  scout → verifier  add 10:4 → -',
+      '02:14:07  verifier  add 10:4 → - -> baseline captured',
+      '02:14:07  verifier → writer  add 10:4 → -',
+      '02:14:07  writer    add 10:4 → - -> started',
+      '02:14:07  writer    add 10:4 → - -> test written',
+      '02:14:07  writer → verifier  add 10:4 → -',
+      '02:14:07  verifier  add 10:4 → - -> accepted',
+      '02:14:07  verifier → reviewer  add 10:4 → -',
+      '02:14:07  reviewer  add 10:4 → - -> started',
+      '02:14:07  reviewer  add 10:4 → - -> approve',
+      expect.stringMatching(/^02:14:07 {2}system {4}add 10:4 → - -> approved: First line\. Extra context.{1,105}…$/),
       expect.stringContaining('proof ledger: 1 entries;'),
       expect.stringMatching(/system +picked up again, \d+ finished steps kept$/),
     ]);
@@ -363,24 +371,24 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const files = readdirSync(runs);
     const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n');
     expect(lines.slice(1)).toEqual([
-      '05:35:24  scout → verifier  add 10:4',
-      '05:35:24  verifier  add 10:4 -> baseline captured',
-      '05:35:24  verifier → writer  add 10:4',
-      '05:35:24  writer    add 10:4 -> started',
-      '05:35:28  writer    add 10:4 -> no edit (4s)',
-      '05:35:28  writer → verifier  add 10:4',
-      '05:35:28  verifier  add 10:4 -> rejected (writer): Tirion completed without changing files or providing a claim. Reply: Checks negative inputs.',
-      '05:35:28  scout → verifier  add 10:4',
-      '05:35:28  verifier  add 10:4 -> baseline captured',
-      '05:35:28  verifier → writer  add 10:4',
-      '05:35:28  writer    add 10:4 -> started',
-      '05:35:30  writer    add 10:4 -> test written (2s)',
-      '05:35:30  writer → verifier  add 10:4',
-      '05:35:30  verifier  add 10:4 -> accepted',
-      '05:35:30  verifier → reviewer  add 10:4',
-      '05:35:30  reviewer  add 10:4 -> started',
-      '05:35:30  reviewer  add 10:4 -> approve',
-      '05:35:30  system    add 10:4 -> approved: Documented behavior.',
+      '05:35:24  scout → verifier  add 10:4 → -',
+      '05:35:24  verifier  add 10:4 → - -> baseline captured',
+      '05:35:24  verifier → writer  add 10:4 → -',
+      '05:35:24  writer    add 10:4 → - -> started',
+      '05:35:28  writer    add 10:4 → - -> no edit (4s)',
+      '05:35:28  writer → verifier  add 10:4 → -',
+      '05:35:28  verifier  add 10:4 → - -> rejected (writer): Tirion completed without changing files or providing a claim. Reply: Checks negative inputs.',
+      '05:35:28  scout → verifier  add 10:4 → -',
+      '05:35:28  verifier  add 10:4 → - -> baseline captured',
+      '05:35:28  verifier → writer  add 10:4 → -',
+      '05:35:28  writer    add 10:4 → - -> started',
+      '05:35:30  writer    add 10:4 → - -> test written (2s)',
+      '05:35:30  writer → verifier  add 10:4 → -',
+      '05:35:30  verifier  add 10:4 → - -> accepted',
+      '05:35:30  verifier → reviewer  add 10:4 → -',
+      '05:35:30  reviewer  add 10:4 → - -> started',
+      '05:35:30  reviewer  add 10:4 → - -> approve',
+      '05:35:30  system    add 10:4 → - -> approved: Documented behavior.',
       expect.stringContaining('05:35:30  system    proof ledger: 1 entries;'),
     ]);
     const detail = readFileSync(join(runs, files.find((file) => file.endsWith('-hunt.log')) ?? ''), 'utf8');
@@ -395,8 +403,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log).toMatch(/reviewer +add 10:4 -> failed call: Reviewer did not end with valid decision JSON\./);
-    const failure = log.split('\n').find((line) => line.includes('reviewer  add 10:4 -> infrastructure failure; left unfinished:'));
+    expect(log).toMatch(/reviewer +add 10:4 → - -> failed call: Reviewer did not end with valid decision JSON\./);
+    const failure = log.split('\n').find((line) => line.includes('reviewer  add 10:4 → - -> infrastructure failure; left unfinished:'));
     expect(failure).toContain('quota exhausted Try tomorrow.');
     reviewOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
@@ -416,7 +424,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const notes = readFileSync(join(runs, file), 'utf8').split('\n').filter((line) => line.includes('night deadline reached'));
-    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add 10:4 -> left unfinished: night deadline reached`)]);
+    expect(notes).toEqual([expect.stringContaining(`${role.padEnd(8)}  add 10:4 → - -> left unfinished: night deadline reached`)]);
     expect(report).toHaveBeenCalledExactlyOnceWith([{ key: survivor.key, error: 'night deadline reached' }]);
     expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, 'deadline', 'night deadline reached', undefined, 'night deadline reached');
   });
@@ -427,8 +435,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const runs = join(root, 'runs');
     const file = readdirSync(runs).find((name) => name.startsWith('night-')) ?? '';
     const log = readFileSync(join(runs, file), 'utf8');
-    expect(log.match(/verifier +add 10:4 -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
-    expect(log).toMatch(/system +add 10:4 -> stubborn\n.*proof ledger:/);
+    expect(log.match(/verifier +add 10:4 → - -> rejected \(writer\): Tirion completed without changing files or providing a claim\./g)).toHaveLength(2);
+    expect(log).toMatch(/system +add 10:4 → - -> stubborn\n.*proof ledger:/);
   });
 
   it('does not append again if interrupted after the ledger write but before publishing the outcome', async () => {
@@ -698,7 +706,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
     captureOverride = undefined;
     expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
     expect(prompts()).toHaveLength(callsBeforeResume + 1);
-    expect(new Set(prompts()).size).toBe(1);
+    expect(prompts().at(-1)).toBe(prompts()[0]);
+    if (callsBeforeResume === 2) expect(prompts()[1]).toContain('Reminder: Read and search only inside the current folder.');
   });
 
   it('keeps a completed first attempt when the retry hits an infrastructure error', async () => {

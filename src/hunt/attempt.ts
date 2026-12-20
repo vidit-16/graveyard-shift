@@ -137,7 +137,8 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
     const before = await snapshot(git, packageDir);
     const reset = await writerCheckpoint(git, worktree, packageDir, attemptDir);
     return timed('writer', async () => {
-      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset).catch(async (error: unknown) => {
+      const result = await writeTest(runner, settings, packageDir, attemptDir, prompt(retry), reset,
+        () => { log('writer', 'retrying once after a permission stop; stay inside the current folder', 0); }).catch(async (error: unknown) => {
         if (!settings.plan && error instanceof ModelInterruption) await reset();
         throw error;
       });
