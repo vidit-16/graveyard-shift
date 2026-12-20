@@ -29,17 +29,43 @@ type GateStatus = { projectStatus?: { status?: string; conditions?: { status?: s
 export type SonarIssue = { key: string; component: string; rule: string; line: number | null; message: string };
 type Issues = { issues: SonarIssue[]; paging?: { total?: number } };
 
-export function sonarCloud(settings: GithubSettings, fetcher: Fetch, clock = gateClock) {
+export function sonarCloud(settings: Pick<GithubSettings, 'sonarProject' | 'sonarToken' | 'token'>, fetcher: Fetch, clock = gateClock) {
   const project = settings.sonarProject;
   const headers = settings.sonarToken ? { Authorization: `Bearer ${settings.sonarToken}` } : {};
-  const secrets = [settings.token, ...(settings.sonarToken ? [settings.sonarToken] : [])];
+  const secrets = [settings.token, settings.sonarToken].filter((token): token is string => Boolean(token));
   const client = (fetch: Fetch, auth = {}) => jsonClient('SonarQube', 'https://sonarcloud.io', fetch, auth, secrets);
   const request = client(fetcher, headers);
   const query = (params: Record<string, string>) => new URLSearchParams(params).toString();
+  function analysisFor(send: typeof request, number: number, sha: string) {
+    const pullRequest = String(number);
+    const analyses = `/api/project_pull_requests/list?${query({ project })}`;
+    const current = async () => (await send<{ pullRequests: Analysis[] }>(analyses)).pullRequests.find((pr) => pr.key === pullRequest);
+    return async (onStatus?: (status: string | null) => void) => {
+      const analysis = await current();
+      const status = analysis?.commit?.sha === sha ? analysis.status?.qualityGateStatus ?? 'NONE' : null;
+      onStatus?.(status);
+      if (status !== 'OK' && status !== 'ERROR') return { status, verdict: null };
+      const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
+      if (projectStatus?.status !== status) return { status, verdict: null };
+      // The PR-wide gate is mutable. Reject it if the analysis changed during confirmation.
+      const confirmed = await current();
+      if (confirmed?.commit?.sha !== sha || confirmed.analysisDate !== analysis?.analysisDate || confirmed.status?.qualityGateStatus !== status) {
+        return { status, verdict: null };
+      }
+      if (status === 'OK') return { status, verdict: { verdict: 'passed', noAnalysis: false } as const };
+      const conditions = (projectStatus.conditions ?? []).filter(({ status }) => status === 'ERROR').map(({ metricKey, actualValue, errorThreshold }) =>
+        `${metricKey ?? 'metric'}: ${actualValue ?? 'unknown'} (threshold ${errorThreshold ?? 'unknown'})`);
+      return { status, verdict: { verdict: 'failed', noAnalysis: false,
+        reason: `SonarQube quality gate failed${conditions.length ? `: ${conditions.join('; ')}` : ''}.` } as const };
+    };
+  }
   return {
+    async observeGate(number: number, sha: string): Promise<GateObservation> {
+      const { status, verdict } = await analysisFor(client(fetcher), number, sha)();
+      return verdict ?? { verdict: 'no-verdict', noAnalysis: status === null };
+    },
     async gate(number: number, sha: string, deadline: number): Promise<GateObservation> {
       if (clock.now() >= deadline) return { verdict: 'no-verdict', noAnalysis: true };
-      const pullRequest = String(number);
       let noGateDeadline = Infinity;
       let outage: number | null = null;
       let observed = false;
@@ -48,32 +74,14 @@ export function sonarCloud(settings: GithubSettings, fetcher: Fetch, clock = gat
         const signal = AbortSignal.timeout(Math.max(1, until() - clock.now()));
         return fetcher(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
       });
-      const analyses = `/api/project_pull_requests/list?${query({ project })}`;
-      const current = async () => (await send<{ pullRequests: Analysis[] }>(analyses)).pullRequests.find((pr) => pr.key === pullRequest);
-      async function confirm(analysis: Analysis, status: 'OK' | 'ERROR') {
-        const { projectStatus } = await send<GateStatus>(`/api/qualitygates/project_status?${query({ projectKey: project, pullRequest })}`);
-        if (projectStatus?.status !== status) return null;
-        // The PR-wide gate is mutable. Reject it if the analysis changed during confirmation.
-        const confirmed = await current();
-        if (confirmed?.commit?.sha !== sha || confirmed.analysisDate !== analysis.analysisDate || confirmed.status?.qualityGateStatus !== status) return null;
-        if (status === 'OK') return { verdict: 'passed', noAnalysis: false } as const;
-        const conditions = (projectStatus.conditions ?? []).filter(({ status }) => status === 'ERROR').map(({ metricKey, actualValue, errorThreshold }) =>
-          `${metricKey ?? 'metric'}: ${actualValue ?? 'unknown'} (threshold ${errorThreshold ?? 'unknown'})`);
-        return { verdict: 'failed', noAnalysis: false, reason: `SonarQube quality gate failed${conditions.length ? `: ${conditions.join('; ')}` : ''}.` } as const;
-      }
-      async function poll() {
-        const analysis = await current();
-        if (analysis?.commit?.sha !== sha) { noGateDeadline = Infinity; return null; }
-        observed = true;
-        const status = analysis.status?.qualityGateStatus;
-        if (!status || status === 'NONE') noGateDeadline = Math.min(noGateDeadline, clock.now() + 60_000);
-        if (status !== 'OK' && status !== 'ERROR') return null;
-        noGateDeadline = Infinity;
-        return confirm(analysis, status);
-      }
+      const poll = analysisFor(send, number, sha);
       while (clock.now() < until()) {
         try {
-          const verdict = await poll();
+          const { verdict } = await poll((status) => {
+            if (status !== null) observed = true;
+            if (status === 'NONE' || status === '') noGateDeadline = Math.min(noGateDeadline, clock.now() + 60_000);
+            else if (status === null || status === 'OK' || status === 'ERROR') noGateDeadline = Infinity;
+          });
           outage = null;
           if (verdict && clock.now() < until()) return verdict;
         } catch (error) {

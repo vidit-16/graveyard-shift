@@ -116,8 +116,14 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
       const timer = setInterval(() => {
         pending = pending.then(async () => {
           const since = start?.start ?? 0;
-          const records = (await Promise.all([task('hunt'), task('ship')])).flat().filter((row) =>
-            row.status === 'succeeded' && Date.parse(row.updatedAt) >= since);
+          const [hunt, ship] = await Promise.all([task('hunt'), task('ship')]);
+          const records = [...hunt, ...ship].filter((row) => row.status === 'succeeded' && Date.parse(row.updatedAt) >= since);
+          const bases = new Map(ship.filter(({ status, stepId }) => status === 'succeeded' && stepId === 'plan')
+            .map(({ epochId, result }) => [epochId, (result as { sha: string }).sha]));
+          const killed = new Set(records.filter(({ stepId }) => stepId.startsWith('shipment:')).flatMap(({ epochId, result }) => {
+            const shipment = result as ShipResult;
+            return shipment.pr ? shipment.survivors.map((key) => JSON.stringify([bases.get(epochId) ?? null, key])) : [];
+          }));
           const outcomes = records.filter(({ taskId, stepId }) => taskId === `hunt:${name}` && stepId.startsWith('src/')).map(({ result }) => result as Outcome);
           const prs = records.filter(({ stepId }) => stepId.startsWith('pr-opened:')).map(({ result }) => result as { pr: ShipResult['pr'] }).filter(({ pr }) => pr);
           const tests = outcomes.reduce((count, outcome) => {
@@ -130,7 +136,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
             const frozen = phase.some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
             const pause = pauseHistory(phase).at(-1);
             if (!frozen) log(date, pause?.end === null ? `paused since ${clock.format(pause.start)}, next try ${clock.format(pause.until)}`
-              : `still working: ${counted(outcomes.length, 'survivor')} judged, ${counted(tests, 'test')} approved, ${counted(prs.length, 'PR')} open`);
+              : `still working: ${counted(outcomes.length, 'survivor')} judged, ${counted(tests, 'test')} approved, ${counted(prs.length, 'PR')} open, ${counted(killed.size, 'mutant')} killed`);
           } finally { release(); }
         }).catch((error: unknown) => { console.error(`Heartbeat unavailable: ${String(error)}`); });
       }, quarterHour);

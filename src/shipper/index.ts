@@ -374,7 +374,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
           await handoff('shipper', 'reporter', at('shipment'), at('reported'));
           const ledger = openProofLedger(stateDir);
           try {
-            const anchor = recordShipment(ledger, name, destination, shipment);
+            const anchor = recordShipment(ledger, name, destination, shipment, base);
             const gate = shipment.gate === 'not-run' ? 'not run' : shipment.gate === 'no-verdict' ? 'has no verdict' : shipment.gate;
             log.write('shipper', `${label} -> ${number === null ? 'local PR' : `PR #${String(number)}`} ${opened.reused ? 'reused' : 'opened'}, SonarQube ${gate}${shipment.error ? `; needs you: ${shipment.error}` : ''}`);
             events(at('reported'), `proof ledger: ${String(anchor.count)} entries; latest hash: ${anchor.latestHash ?? 'none'}`, 0);

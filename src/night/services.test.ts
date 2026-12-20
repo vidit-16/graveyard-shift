@@ -97,14 +97,15 @@ it('records heartbeat progress, announces a saved pause, and leaves a frozen rep
   await save('night', date, { start: { start: job.shift.start } });
   await save('hunt', 'scan', { 'src/add/index.ts:1': { verdict: 'approved', attempts: [{ verification: { verdict: 'accepted', addedTests: 2 } }] },
     'src/add/index.ts:2': { verdict: 'possible-bug', attempts: [] }, 'src/sub/index.ts:1': { verdict: 'approved', attempts: [{ verification: { verdict: 'accepted' } }] } });
-  await save('ship', date, { 'pr-opened:one': { pr: { number: 1 } }, 'pr-opened:missing': {} });
+  await save('ship', date, { 'pr-opened:one': { pr: { number: 1 } }, 'pr-opened:missing': {},
+    'shipment:one': { pr: { number: 1 }, survivors: ['one', 'two', 'one'] } });
   const tick = async () => {
     const stop = await services.heartbeat(date);
     vi.advanceTimersByTime(quarterHour);
     await stop();
   };
   await tick();
-  expect(log(dir)).toContain('still working: 3 survivors judged, 2 tests approved, 1 PR open');
+  expect(log(dir)).toContain('still working: 3 survivors judged, 2 tests approved, 1 PR open, 2 mutants killed');
   await save('night-phase', date, { 'provider-pause:1': { start: job.shift.start, until: job.shift.start + 5000, end: null } });
   await tick();
   const before = log(dir);

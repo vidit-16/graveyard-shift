@@ -2,6 +2,12 @@
 
 The automated tests use fake services and clocks; they do not contact model providers or publish PRs. The real-process checks are separate. For ledger checks, keep a trusted copy of the entry count and head hash: a valid shorter chain can still be missing its tail.
 
+## Check a finished night
+
+Run `npm run parity -- 2026-12-20`, or omit the date to check the latest dated report in `runs/`. The log is read alongside the report. For archived records, pass `--report path/to/report.json --log path/to/night.log`; use `--state-dir path/to/state` to override `GS_STATE_DIR`, or `--ledger path/to/ledger.sqlite` to select an exact ledger file.
+
+The command prints one line for each check and exits nonzero on any mismatch or unavailable evidence. Set `GS_SHIP_REPO` to `owner/repo` and optionally set `GS_GITHUB_TOKEN` for authenticated reads. PR files are checked against the shipper's `test.ts` convention, and the SonarCloud gate is checked against the current PR head using `GS_SONAR_PROJECT` or the report target's configured project. Use `--offline` to skip GitHub and SonarCloud explicitly. Old logs are checked using their recorded shipping events when they lack a killed counter; old proof receipts that lack an approved-test count cannot independently verify that total.
+
 | Case | How it is tested | Result |
 | --- | --- | --- |
 | A. Restart mid-write | `src/hunt/index.test.ts` — `defers a timed-out Writer (partial edits: %s) without recording an attempt` | Partial edits are discarded. The same attempt resumes and creates one outcome and receipt. |

@@ -58,13 +58,13 @@ describe('Scout logs', () => {
     night.write('system', 'still working');
     const start = new Date(2026, 0, 15, 23, 0, 0).getTime();
     const end = start + 3_662_000;
-    const counts = { judged: 84, approvedTests: 23, prs: 23 };
+    const counts = { judged: 84, approvedTests: 23, prs: 23, killed: 53 };
     finishNightLog(night.file, 'report.html', true, start, end, counts);
     finishNightLog(night.file, 'report.html', false, start, end, counts);
     finishNightLog(night.file, 'report.html', false, start, end + 5_000, counts);
     expect(readFileSync(night.file, 'utf8').trimEnd().split('\n').slice(1)).toEqual([
       expect.stringContaining('still working'),
-      '00:01:02  system    Report failed: report.html; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 23 tests approved, 23 PRs.',
+      '00:01:02  system    Report failed: report.html; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 23 tests approved, 23 PRs, 53 mutants killed.',
     ]);
   });
 

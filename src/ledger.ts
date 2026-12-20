@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createOmegaEvidenceProofReceipt, type JsonObject, type OmegaVisualProofReceiptCheck } from '@future-agi/omega-core';
 import { createGroundTruthReceipt, createPromotionDecision, type PromotionDecisionKind } from '@future-agi/omega-core/harness-os-contracts';
 import { createPromotionLedger, createPromotionLedgerSqliteStore, verifyPromotionChain,
@@ -52,13 +54,38 @@ export function openProofLedger(stateDir: string) {
   catch (error) { store.close?.(); throw error; }
 }
 
-export function verifyLedger(stateDir: string): { count: number; latestHash: string | null } {
-  if (!existsSync(ledgerPath(stateDir))) throw new Error(`No proof ledger at ${ledgerPath(stateDir)}.`);
-  const store = createPromotionLedgerSqliteStore({ databasePath: ledgerPath(stateDir) });
+type VerifiedLedger = ReturnType<typeof requireIntact>;
+type LedgerAnchor = Omit<VerifiedLedger, 'entries'>;
+
+export function verifyLedger(stateDir: string): LedgerAnchor;
+export function verifyLedger(stateDir: string, options: { file?: string }): VerifiedLedger;
+export function verifyLedger(stateDir: string, options?: { file?: string }): VerifiedLedger | LedgerAnchor {
+  const file = options?.file ?? ledgerPath(stateDir);
+  if (!existsSync(file)) throw new Error(`No proof ledger at ${file}.`);
+  if (!options) {
+    const { count, latestHash } = verifyLedgerFile(file);
+    return { count, latestHash };
+  }
+  // Omega opens its store for writing. Audit a SQLite snapshot (including committed WAL data) instead.
+  const dir = mkdtempSync(join(tmpdir(), 'gs-parity-'));
+  try {
+    const copy = ledgerPath(dir);
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      db.prepare('SELECT payload_json FROM omega_promotion_ledger_entries LIMIT 0');
+      db.prepare('VACUUM INTO ?').run(copy);
+    }
+    finally { db.close(); }
+    return verifyLedgerFile(copy);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function verifyLedgerFile(file: string): VerifiedLedger {
+  const store = createPromotionLedgerSqliteStore({ databasePath: file });
   try {
     const entries = store.load();
     assertIntact(verifyPromotionChain(entries));
-    return { count: entries.length, latestHash: entries.at(-1)?.hash ?? null };
+    return { entries, count: entries.length, latestHash: entries.at(-1)?.hash ?? null };
   } finally { store.close?.(); }
 }
 
@@ -102,6 +129,8 @@ export function recordVerdict(ledger: PromotionLedger, outcome: Outcome, diff: s
   const reason = outcome.review?.reason ?? outcome.explanation ?? 'No reviewable test or claim.';
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-hunt', subject, checks,
     metadata: { target: outcome.target, verdict: outcome.verdict, writerModel: finalAttempt?.writerModel ?? writer.model, reviewerModel: outcome.review?.model ?? reviewer.model,
+      approvedTests: outcome.verdict === 'approved' && finalAttempt?.verification?.verdict === 'accepted'
+        ? finalAttempt.verification.addedTests ?? null : null,
       promptHash: outcome.promptHash, coveredBy: outcome.coveredBy ?? null, patchSha256, reviewerReason: outcome.review?.reason ?? null,
       patches: outcome.attempts.map(({ number, patchSha256 }) => ({ number, sha256: patchSha256 ?? null })) },
     metrics: { tokensByAttempt: outcome.attempts.map(({ number, writer, writerModel, review }) => ({
@@ -153,7 +182,7 @@ export function shippedSurvivors(stateDir: string, target: string, destination: 
 }
 
 /** Shipper holds the same state-owner lock as Hunt. One receipt records the final state of the PR. */
-export function recordShipment(ledger: PromotionLedger, target: string, destination: string, result: ShipResult) {
+export function recordShipment(ledger: PromotionLedger, target: string, destination: string, result: ShipResult, base?: string) {
   const { pr, sha, head, file, survivors, gate, dropped } = result;
   if (!pr || !sha) throw new Error('A shipped receipt requires a PR and commit.');
   const id = digest(JSON.stringify(['shipment', target, head, pr.url]));
@@ -165,7 +194,7 @@ export function recordShipment(ledger: PromotionLedger, target: string, destinat
     status: gate === 'passed' ? 'passed' : gate === 'failed' ? 'failed' : 'skipped', summary: gate };
   const checks = [...verification, gateCheck];
   const receipt = createOmegaEvidenceProofReceipt({ surface: 'graveyard-shift-shipper', subject, checks,
-    metadata: { target, destination, file, head, sha, url: pr.url, survivors, gate, dropped, error: result.error ?? null } });
+    metadata: { target, destination, file, head, sha, base: base ?? null, url: pr.url, survivors, gate, dropped, error: result.error ?? null } });
   const decision = gate === 'passed' ? 'promote' : gate === 'not-run' ? 'oracle_insufficient' : 'needs_human';
   const groundTruthReceipts = gate === 'passed' ? [createGroundTruthReceipt({ subject,
     verifier: { id: crew.shipper.id, kind: 'execution', trustTier: 'medium', independent: true }, checks })] : [];

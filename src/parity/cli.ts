@@ -1,0 +1,105 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { loadEnv, parseScoutSettings } from '../config.js';
+import { verifyLedger } from '../ledger.js';
+import { nightLabel } from '../scout/log.js';
+import type { Fetch } from '../shipper/remote.js';
+import { checkGitHub } from './github.js';
+import { metrics, readNightLog } from './log.js';
+import { checkOutcomeTotals, compareVerdicts, ledgerRecords, parseReport } from './records.js';
+
+const datePattern = /^\d{4}-\d\d-\d\d$/;
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Unknown error';
+
+function latestReport(runs: string) {
+  const latest = readdirSync(runs, { withFileTypes: true }).filter((entry) => entry.isFile() &&
+    /^report-\d{4}-\d\d-\d\d(?:-[\w-]+)?\.json$/.test(entry.name))
+    .map(({ name }) => name).sort((a, b) => b.localeCompare(a))[0];
+  if (!latest) throw new Error('No dated report JSON in runs/.');
+  return join(runs, latest);
+}
+
+export async function main(args = process.argv.slice(2), cwd = process.cwd(), fetcher: Fetch = fetch): Promise<number> {
+  const env = process.env;
+  const print = (line: string) => {
+    for (const secret of [env.GS_GITHUB_TOKEN, env.GS_SONAR_TOKEN]) {
+      if (secret?.trim()) line = line.replaceAll(secret.trim(), '[redacted]');
+    }
+    console.log(line.replaceAll('\r', ' ').replaceAll('\n', ' '));
+  };
+  try {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+      log: { type: 'string' }, report: { type: 'string' }, ledger: { type: 'string' },
+      'state-dir': { type: 'string' }, offline: { type: 'boolean' },
+    } });
+    const [date] = positionals;
+    if (positionals.length > 1 || (date !== undefined && !datePattern.test(date))) throw new Error('Expected one optional date (YYYY-MM-DD).');
+    loadEnv('.env', cwd);
+    const scout = parseScoutSettings(env, cwd);
+    const runs = join(cwd, 'runs');
+    const reportFile = values.report !== undefined ? resolve(cwd, values.report)
+      : date ? join(runs, `report-${nightLabel(date, scout.target)}.json`) : latestReport(runs);
+    const report = parseReport(readFileSync(reportFile, 'utf8'));
+    if (date !== undefined && date !== report.date) throw new Error(`Requested ${date} but the report is for ${report.date}.`);
+    const logFile = values.log !== undefined ? resolve(cwd, values.log)
+      : join(dirname(reportFile), `night-${nightLabel(report.date, report.target)}.log`);
+    const checks: boolean[] = [];
+    const check = (name: string, issues: string[], success = 'ok') => {
+      print(`${name}: ${issues.length ? issues.join('; ') : success}`);
+      checks.push(!issues.length);
+    };
+    const attempt = <T>(run: () => T): { data: T; error?: never } | { data?: never; error: string } => {
+      try { return { data: run() }; }
+      catch (error) { return { error: errorMessage(error) }; }
+    };
+    const ledger = attempt(() => verifyLedger(values['state-dir'] === undefined ? scout.stateDir : resolve(cwd, values['state-dir']),
+      values.ledger === undefined ? {} : { file: resolve(cwd, values.ledger) }));
+    check('Ledger', ledger.data ? [] : [ledger.error], ledger.data ? `ok (${String(ledger.data.count)} entries)` : 'ok');
+    const proof = ledger.data ? attempt(() => ledgerRecords(ledger.data.entries, report)) : { error: 'ledger did not verify' };
+    const log = attempt(() => readNightLog(readFileSync(logFile, 'utf8'), report.date));
+    const totals: string[] = [];
+    if (!log.data) totals.push(log.error);
+    else if (!log.data.heartbeat) totals.push('missing still working line');
+    if (!proof.data) totals.push(proof.error);
+    if (report.prs.length !== report.counts.prs) totals.push(`report lists ${String(report.prs.length)} PRs but counts ${String(report.counts.prs)}`);
+    const reportTests = report.outcomes.filter(({ verdict }) => verdict === 'approved').reduce((sum, item) => sum + (item.approvedTests ?? 0), 0);
+    if (reportTests !== report.counts.approvedTests) totals.push(`report verdicts count ${String(reportTests)} approved tests, not ${String(report.counts.approvedTests)}`);
+    for (const [source, counts] of [['ledger', proof.data?.counts], ['last still working line', log.data?.heartbeat], ['closing line', log.data?.closing]] as const) {
+      if (!counts) continue;
+      for (const metric of metrics) {
+        if (counts[metric] !== report.counts[metric]) {
+          totals.push(`${source} ${metric} = ${String(counts[metric] ?? 'not recorded')}, report = ${String(report.counts[metric])}`);
+        }
+      }
+    }
+    check('Counts', totals);
+    check('Verdicts', proof.data ? compareVerdicts(report.outcomes, proof.data.outcomes) : [proof.error]);
+    if (values.offline) check('GitHub', [], 'skipped (--offline)');
+    else {
+      try { check('GitHub', await checkGitHub(report, env, cwd, fetcher)); }
+      catch (error) { check('GitHub', [`GitHub not checked: ${errorMessage(error)}`]); }
+    }
+    check('Outcome totals', checkOutcomeTotals(report));
+    const times: string[] = [];
+    if (!log.data) times.push(log.error);
+    else {
+      const { first, last } = log.data;
+      const iso = (time: number) => new Date(time).toISOString();
+      if (report.start > report.finished) times.push('report start is after finish');
+      for (const [name, time] of [['start', report.start], ['finish', report.finished]] as const) {
+        if (time < first || time > last) times.push(`report ${name} ${iso(time)} is outside ${iso(first)}–${iso(last)}`);
+      }
+    }
+    check('Time span', times);
+    return checks.every(Boolean) ? 0 : 1;
+  } catch (error) {
+    print(`Parity: ${errorMessage(error)}`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await main();
+}

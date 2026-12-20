@@ -22,7 +22,7 @@ export type Remote = {
 
 export type Fetch = typeof fetch;
 
-class HttpError extends Error {
+export class HttpError extends Error {
   readonly refusal: boolean;
 
   constructor(readonly status: number, name: string, rateLimited: boolean) {

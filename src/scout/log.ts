@@ -68,7 +68,7 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
 
 // Called with the night-log lock held, after the other log writers have stopped.
 export function finishNightLog(file: string, reportName: string, written: boolean, start: number, end: number,
-  { judged, approvedTests, prs }: { judged: number; approvedTests: number; prs: number }) {
+  { judged, approvedTests, prs, killed }: { judged: number; approvedTests: number; prs: number; killed: number }) {
   const status = written ? 'Report written:' : 'Report failed:';
   const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const elapsed = Math.floor(Math.max(0, end - start) / 1000);
@@ -79,7 +79,7 @@ export function finishNightLog(file: string, reportName: string, written: boolea
   const last = lines.at(-1) ?? '';
   if (footer.test(last) && last.includes(`  system    ${status} ${reportName};`)) return;
   const body = footer.test(last) ? lines.slice(0, -1).join('\n') + '\n' : text;
-  const summary = `${clock.format(end)}  system    ${status} ${reportName}; shift ${clock.format(start)}–${clock.format(end)} local (${length}); ${counted(judged, 'survivor')} judged, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}.`;
+  const summary = `${clock.format(end)}  system    ${status} ${reportName}; shift ${clock.format(start)}–${clock.format(end)} local (${length}); ${counted(judged, 'survivor')} judged, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}, ${counted(killed, 'mutant')} killed.`;
   writeFileSync(`${file}.tmp`, body + summary + '\n');
   renameSync(`${file}.tmp`, file);
 }
