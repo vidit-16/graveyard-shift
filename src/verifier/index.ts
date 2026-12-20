@@ -80,8 +80,9 @@ async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, test
   const report = testReport(cwd, testFile);
   try {
     try { await test(report.args); } catch (error) {
-      // A tool crash, missing runner, timeout or disk error is not a test verdict.
-      if (!report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(shortEvidence(error))) throw error;
+      // An interrupted runner may have left a report with some failing assertions.
+      const diagnostic = error instanceof Error ? error.message : String(error);
+      if (!report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
       const result = report.read();
       if (!result.failure) throw error;
       return result;
@@ -148,8 +149,8 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   }
   const mutationReport = JSON.parse(readFileSync(reportFile, 'utf8')) as MutationReport;
   const statuses = [survivor, ...siblings].map((item) => statusFor(mutationReport, item));
-  const unavailable = statuses.find((status) => status === 'Timeout' || status === 'RuntimeError');
-  if (requireAll && unavailable) throw new Error(`Stryker could not finish a claimed mutation: ${unavailable}.`);
+  const unavailable = (requireAll ? statuses : statuses.slice(0, 1)).find((status) => status === 'Timeout' || status === 'RuntimeError');
+  if (unavailable) throw new Error(`Stryker could not finish a claimed mutation: ${unavailable}.`);
   const [status] = statuses;
   if (status === undefined) {
     if (requireAll) return reject('mutant', `Exact mutant at ${range} was not found.`);

@@ -41,9 +41,9 @@ describe('Verifier', () => {
 
   function runWith(failure?: FailedCheck, { mutationError = false, patch = added,
     survivorUnderTest = survivor, reportJson = report(failure === 'mutant' ? 'Survived' : 'Killed'),
-    results = vitestReport([...baseline, 'add new case']), repeatResults = results,
+    results = vitestReport([...baseline, 'add new case']), repeatResults = results, testError = 'JSON report written to disk',
     onPassingTests }: { mutationError?: boolean; patch?: string; survivorUnderTest?: Survivor; reportJson?: string;
-      results?: string; repeatResults?: string; onPassingTests?: (names: string[]) => void } = {}) {
+      results?: string; repeatResults?: string; testError?: string; onPassingTests?: (names: string[]) => void } = {}) {
     let vitestRuns = 0;
     const run = vi.fn(async ({ command, args, env }: Command) => {
       await Promise.resolve();
@@ -63,7 +63,7 @@ describe('Verifier', () => {
           writeFileSync(join(dir, 'node_modules/.graveyard-vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [
             { fullName: 'add new case', status: 'failed', failureMessages: ['Expected 1, received 2'] },
           ] }] }));
-          throw new Error('JSON report written to disk');
+          throw new Error(testError);
         }
         const output = args.find((arg) => arg.startsWith('--outputFile='));
         if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), vitestRuns === 1 ? results : repeatResults);
@@ -115,6 +115,12 @@ describe('Verifier', () => {
     expect(run).toHaveBeenCalledTimes(calls);
   });
 
+  it.each(['ETIMEDOUT', 'SIGTERM', 'ENOSPC', 'EBUSY', 'EPERM'])('treats %s as infrastructure even with a failed assertion in the report', async (code) => {
+    const { result, run } = runWith('test', { testError: `${'diagnostic '.repeat(200)}${code}` });
+    await expect(result).rejects.toThrow(code);
+    expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
+  });
+
   it('does not mistake a different end position for the target', () => {
     expect(mutantStatus(report('Killed'), { ...survivor, endColumn: 20 })).toBeUndefined();
   });
@@ -154,6 +160,12 @@ describe('Verifier', () => {
     const { result, run } = runWith(undefined, { results });
     await expect(result).resolves.toMatchObject({ failedCheck: 'diff' });
     expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
+  });
+
+  it.each(['Timeout', 'RuntimeError'])('leaves the survivor retryable when Stryker reports %s for it', async (status) => {
+    const { result, run } = runWith(undefined, { reportJson: report(status) });
+    await expect(result).rejects.toThrow(`Stryker could not finish a claimed mutation: ${status}`);
+    expect(run.mock.lastCall?.[0].args.slice(-2)).toEqual(['--', survivor.file]);
   });
 
   it('restores the source even if the mutation command fails', async () => {
