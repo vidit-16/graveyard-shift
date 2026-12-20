@@ -21,7 +21,7 @@ export async function withLineAges(holes: Facts['holes'], checkout: string, runn
       const seconds = /^committer-time (-?\d+)\r?$/m.exec(output)?.[1];
       const zone = /^committer-tz ([+-])(\d{2})(\d{2})\r?$/m.exec(output);
       const offset = zone ? (zone[1] === '-' ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60 : 0;
-      const year = seconds === undefined ? NaN : new Date((Number(seconds) + offset) * 1000).getUTCFullYear();
+      const year = seconds === undefined ? Number.NaN : new Date((Number(seconds) + offset) * 1000).getUTCFullYear();
       cache.set(id, Number.isFinite(year) ? year : undefined);
     }
     const year = cache.get(id);
