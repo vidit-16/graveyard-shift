@@ -4,6 +4,7 @@ import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
+import { markdownCode } from './notices.js';
 import { minutes, timelineTotals } from './timeline.js';
 import type { Gate } from '../shipper/index.js';
 
@@ -96,7 +97,7 @@ export function shipmentSentence(facts: Facts, index: number, wording: Wording |
   const name = detail?.function ?? fileLabel(file);
   const evidence = shipmentHole(facts, shipment);
   if (pending) return `The PR for ${name} opened, but its final shipment record is incomplete.`;
-  return wording?.holes[index] ?? (evidence ? `The tests now catch a change from ${oneLine(evidence.original)} to ${oneLine(evidence.mutation)} at ${evidence.label}.`
+  return wording?.holes[index] ?? (evidence ? `The tests now catch a change from ${markdownCode(oneLine(evidence.original))} to ${markdownCode(oneLine(evidence.mutation))} at ${evidence.label}.`
     : survivors.length ? `The shipped tests were checked against changes in ${name}.` : `No mutant details were recorded for ${name}.`);
 }
 

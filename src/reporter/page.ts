@@ -53,6 +53,7 @@ const ist = 'Asia/Kolkata';
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: ist });
 const time = (value: number) => clock.format(value);
 const range = (start: number, end: number) => `${time(start)}–${time(end)}`;
+const inlineCode = (text: string) => `<code>${e(text)}</code>`;
 const display = (text: string) => e(text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g,
   (stamp) => Number.isFinite(Date.parse(stamp)) ? time(Date.parse(stamp)) : 'time not recorded'));
 const pct = (value: number | null | undefined) => value == null ? 'not measured' : `${String(value)}%`;
@@ -154,10 +155,11 @@ function notices(facts: Facts) {
     if (seen.has(identity)) return [];
     seen.add(identity);
     const name = nameOf(item);
-    let text = mutationSentence(hole, name);
-    if (used.has(text)) text = mutationSentence(hole, name, ` at ${hole.label}`);
-    if (used.has(text)) text = mutationSentence(hole, name, ` at ${hole.key}${hole.base ? ` (${hole.base})` : ''}`);
-    for (let n = used.size + 1; used.has(text); n++) text = mutationSentence(hole, name, ` (notice ${String(n)})`);
+    const sentenceFor = (location = '') => mutationSentence(hole, name, location, { prose: e, code: inlineCode });
+    let text = sentenceFor();
+    if (used.has(text)) text = sentenceFor(` at ${hole.label}`);
+    if (used.has(text)) text = sentenceFor(` at ${hole.key}${hole.base ? ` (${hole.base})` : ''}`);
+    for (let n = used.size + 1; used.has(text); n++) text = sentenceFor(` (notice ${String(n)})`);
     used.add(text);
     const { source, start, end } = mutationSpan(hole);
     const prefix = hole.line === undefined ? '' : `${String(hole.line)} │ `;
@@ -165,9 +167,10 @@ function notices(facts: Facts) {
     const code = `${prefix}${e(source.slice(0, start).trimStart())}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(end).trimEnd())}`;
     const remembrance = hole.year === undefined ? 'Until tonight, no test would notice if this line broke.'
       : `This line has been here since ${String(hole.year)}. Until tonight, no test would notice if it broke.`;
-    const pass = item.gate === 'passed' ? ` · SonarQube passed${item.sha ? ` on <code>${e(item.sha.slice(0, 7))}</code>` : ''}` : '';
-    return [`<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${e(text)}</p>
-<p class="proof">${remembrance} ${prLink(item)}${pass}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`];
+    const gate = item.gate === 'failed' ? 'failed, see Needs you' : item.gate === 'passed' && item.sha
+      ? `passed on ${inlineCode(item.sha.slice(0, 7))}` : e(gateLabel(item.gate));
+    return [`<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${text}</p>
+<p class="proof">${remembrance} ${prLink(item)} · SonarQube ${gate}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`];
   });
   return cards.length ? `<section><h2>Holes closed</h2>${more(cards, 6, true)}</section>` : '';
 }
@@ -228,8 +231,10 @@ function scorecard(facts: Facts) {
     const length = [elapsed >= 60 ? counted(Math.floor(elapsed / 60), 'hour') : '', elapsed % 60 ? counted(elapsed % 60, 'minute') : ''].filter(Boolean).join(' ');
     rows.push(row(`Rain stopped play ${range(start, end)}`, `${role ? `The ${role}` : 'The crew'} could not run for ${length} (${cause}).`));
   }
-  if (short.length) rows.push(row(`Chai breaks: ${String(short.length)} (${short.map(({ start, end }) => range(start, end)).join(', ')})`,
-    'Short provider or network pauses; the crew carried on.'));
+  if (short.length) {
+    const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${time(start)}, under a minute` : range(start, end));
+    rows.push(row(`Chai breaks: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
+  }
   return `<section><h2>Scorecard of the night</h2><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></section>`;
 }
 

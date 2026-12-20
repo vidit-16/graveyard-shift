@@ -22,8 +22,9 @@ describe('the night edition', () => {
     const facts = fixture('good');
     const html = renderPage(facts);
     const notices = region(html, '<h2>Holes closed</h2>', '</section>');
-    const sentences = [...notices.matchAll(/<p class="mutation">([^<]+)<\/p>/g)].map((match) => match[1]);
+    const sentences = [...notices.matchAll(/<p class="mutation">(.*?)<\/p>/gs)].map((match) => match[1]);
     expect(sentences).toHaveLength(12);
+    expect(sentences.join('')).not.toContain('`');
     expect(new Set(sentences).size).toBe(sentences.length);
     expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(6);
     expect(region(notices, '<details><summary>and 6 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(6);
@@ -39,7 +40,7 @@ describe('the night edition', () => {
     expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
     expect(notices).toContain('51 │ if (diff === 0) return <u>0</u>;');
     expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
-    expect(notices).toContain('If `years + year` became `years - year` in add, the expression would subtract');
+    expect(notices).toContain('If <code>years + year</code> became <code>years - year</code> in add, the expression would subtract');
     expect(notices).toContain('SonarQube passed on <code>4f2a91c</code>');
     expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
@@ -144,6 +145,19 @@ describe('the night edition', () => {
     expect(html).not.toContain('It cannot support the claim.');
   });
 
+  it.each([
+    ['failed', 'failed, see Needs you'],
+    ['no-verdict', 'no verdict'],
+    ['not-run', 'not run'],
+    ['passed', 'passed'],
+  ] as const)('shows a %s SonarQube gate on the sub notice', (gate, label) => {
+    const facts = fixture('rough');
+    if (gate !== 'failed') facts.shipping = facts.shipping.map((item) => item.pr.number === 2 ? { ...item, gate, sha: null } : item);
+    const notices = region(renderPage(facts), '<h2>Holes closed</h2>', '</section>');
+    const sub = region(notices, '<h3>sub</h3>', '</article>');
+    expect(sub).toContain(`<a href="https://example.test/pull/2">PR #2</a> · SonarQube ${label}</p>`);
+  });
+
   it('puts incomplete deliveries and waiting reviews in Needs you without overstating the work shipped', () => {
     const facts = fixture('rough');
     const [first, second] = facts.shipping;
@@ -164,6 +178,17 @@ describe('the night edition', () => {
     expect(needs).toContain('Review 1 PR: line count not recorded, tests only — about 1 minute minimum.');
     expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.');
     expect(html).not.toContain('Next night starts with');
+  });
+
+  it.each([
+    [0, 20_000, '00:35, under a minute'],
+    [50_000, 20_000, '00:35, under a minute'],
+    [0, 60_000, '00:35–00:36'],
+  ] as const)('labels a Chai break starting %i ms into the minute and lasting %i ms as %s', (offset, lengthMs, label) => {
+    const facts = fixture('good');
+    const start = facts.shift.start + 5 * 60_000 + offset;
+    const html = renderPage({ ...facts, pauses: [{ start, end: start + lengthMs, lengthMs, failures: [] }] });
+    expect(html).toContain(`Chai breaks: 1 (${label})</th>`);
   });
 
   it('labels a long network interruption and reports an open provider pause from the recorded timestamps', () => {
@@ -251,6 +276,7 @@ describe('the night edition', () => {
     expect(html).toContain('href="https://example.test/?q=&quot;&amp;v=&lt;x&gt;"');
     expect(html).toContain('&lt;script&gt; &amp; &quot;reason&quot;');
     expect(html).toContain('62 │ return <u>&lt;script&gt;code &amp; &quot;test&quot;</u></code>');
+    expect(html).toContain('<p class="mutation">If <code>&lt;script&gt;code &amp; &quot;test&quot;\n  continuation</code> became <code>0</code>');
     expect(html).not.toMatch(/href="(?:javascript:|\/\/)|<script|<img/);
   });
 

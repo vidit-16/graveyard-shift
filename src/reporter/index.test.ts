@@ -337,7 +337,7 @@ describe('morning report', () => {
     expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }, null))
       .toContain('1 test approved in 1 proposal; 1 PR opened.');
     expect(markdown).toContain(`${sentence} file:///example/set (SonarQube not run).`);
-    expect(markdown).toContain('The tests now catch a change from a + b to a - b at add 55:34.');
+    expect(markdown).toContain('The tests now catch a change from `a + b` to `a - b` at add 55:34.');
     expect(markdown).toContain('The new test passed but did not catch the change.');
     expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');
     expect(facts.outcomes[0]?.rejections).toEqual([raw]);

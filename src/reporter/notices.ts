@@ -97,12 +97,18 @@ function effect(hole: Hole, before: string, after: string, name: string) {
   return null;
 }
 
-export function mutationSentence(hole: Hole, name: string, location = '') {
-  const span = mutationSpan(hole);
-  const before = span.before;
-  const after = span.after;
+export function markdownCode(text: string): string {
+  const ticks = '`'.repeat(1 + Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)));
+  const padding = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' ') && text.trim()) ? ' ' : '';
+  return `${ticks}${padding}${text}${padding}${ticks}`;
+}
+
+export function mutationSentence(hole: Hole, name: string, location = '',
+  { prose, code } = { prose: (text: string) => text, code: markdownCode }) {
+  const { before, after } = mutationSpan(hole);
   const consequence = effect(hole, before.trim(), after.trim(), name);
-  const change = !before ? `the code gained \`${after}\`` : !after ? `\`${before}\` were removed` : `\`${before}\` became \`${after}\``;
-  if (consequence) return `If ${change}${consequence.startsWith(`${name} would `) ? location : ` in ${name}${location}`}, ${consequence}. A test now fails.`;
-  return `If ${change} in ${name}${location}, a test now fails.`;
+  const change = !before ? `the code gained ${code(after)}` : !after ? `${code(before)} were removed` : `${code(before)} became ${code(after)}`;
+  const where = prose(consequence?.startsWith(`${name} would `) ? location : ` in ${name}${location}`);
+  if (consequence) return `If ${change}${where}, ${prose(consequence)}. A test now fails.`;
+  return `If ${change}${where}, a test now fails.`;
 }
