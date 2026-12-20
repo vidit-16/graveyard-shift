@@ -75,7 +75,8 @@ describe('the night edition', () => {
     expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
     expect(html).toContain('23 approved + 30 covered + 6 equivalent + 17 unrealistic + 5 not settled (older run) + 2 disputed + 1 stubborn + 2 unfinished when the shift ended = 86 survivors (84 judged).');
     expect(html).not.toContain('claim awaiting review');
-    expect(html).toContain('12 reviewer rejections across proposal attempts (tests or claims).');
+    const rejections = region(html, '</tbody></table><details><summary>12 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
+    expect(rejections.match(/<li>/g)).toHaveLength(12);
     expect(html).not.toContain('Check 5 bugs');
   });
   it('checks the survivor total before rendering and warns above the masthead', () => {
@@ -129,7 +130,8 @@ describe('the night edition', () => {
     expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
     expect(html).toContain(`Latest hash: <code title="${facts.ledger.latestHash ?? ''}">3f5c6a13ad1a</code>`);
-    expect(html).not.toMatch(/<h2>What went wrong|Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
+    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+    expect(html).not.toMatch(/Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
     expect(md).toContain('not settled (older run)');
     expect(md).not.toContain('Known bug, reported upstream');
@@ -253,7 +255,8 @@ describe('the night edition', () => {
     expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
     expect(html).toContain('Crew 3/2 in 9.0 hours');
-    expect(html).toContain('Third umpire overruled 2</th><td>2 reviewer rejections across proposal attempts (tests or claims).');
+    const decisions = region(html, '</tbody></table><details><summary>2 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
+    expect(decisions.match(/<li>/g)).toHaveLength(2);
     expect(html).toContain('ranked by SonarQube and Git churn');
     expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
     expect(html).toContain('Chai breaks: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
@@ -269,7 +272,10 @@ describe('the night edition', () => {
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     const harmless = region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
     expect(harmless).toContain('getDay line 2: Both expressions return the same day.');
-    expect(wrong).toContain('isAfter line 3: The assertion checks the mock rather than the real return value.');
+    expect(decisions).toContain('isAfter line 3: The assertion checks the mock rather than the real return value.');
+    expect(wrong).not.toContain('The assertion checks the mock');
+    expect(wrong).toContain('GitHub refused the push: the token lacks write access.');
+    expect(wrong).toContain('SonarQube quality gate failed: new_coverage: 72% (threshold 80%).');
     expect(html).not.toContain('The new test passed without noticing the mutation.');
     expect(html.match(/The assertion checks the mock/g)).toHaveLength(1);
     expect(html).toContain('It cannot support the claim.');
@@ -393,10 +399,30 @@ describe('the night edition', () => {
         'Attempt 3: Reviewer rejected: Claim reason two.',
       ] },
     ];
-    expect(renderPage(facts)).toContain('3 reviewer rejections across proposal attempts (tests or claims).');
+    const html = renderPage(facts);
+    const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
+    const decisions = region(html, '</tbody></table><details><summary>3 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
+    expect(wrong).toContain('Writer step failed.');
+    expect(wrong).not.toContain('Claim reason');
+    expect(decisions.match(/<li>/g)).toHaveLength(3);
+    expect(decisions).not.toContain('Writer step failed.');
+    const markdown = renderReport(facts);
+    expect(markdown).toContain('<details><summary>3 reviewer rejections across proposal attempts (tests or claims)</summary>');
+    expect(region(markdown, '## What went wrong', '## Time and proof')).not.toContain('Claim reason');
   });
 
-  it('keeps failed verification in the scorecard and caps displayed reviewer reasons at five', () => {
+  it('reports no incidents when reviewer rejections were the only setbacks', () => {
+    const facts = fixture('good');
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing outcome fixture');
+    facts.outcomes = [{ ...outcome, rejections: ['Attempt 1: Reviewer rejected: Not a realistic test.'] }];
+    facts.incidents = [{ time: facts.shift.start, text: 'Rehearsal — not an official run.' }];
+    const html = renderPage(facts);
+    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+    expect(region(html, '</tbody></table><details><summary>1 reviewer rejection across proposal attempts (tests or claims)</summary>', '</details>')).toContain('Not a realistic test.');
+  });
+
+  it('includes every reviewer rejection in one collapsed list', () => {
     const facts = fixture('rough');
     const stubborn = facts.outcomes.find(({ verdict }) => verdict === 'stubborn');
     const rejected = facts.outcomes.find(({ verdict }) => verdict === 'rejected-by-reviewer');
@@ -406,7 +432,8 @@ describe('the night edition', () => {
     const html = renderPage({ ...facts, pauses: [], outcomes: [...facts.outcomes, ...extra] });
     expect(html).toContain('Crew 3 all out in 9.0 hours');
     expect(html).toContain('11 survivors tried but not killed');
-    expect(html).toContain('Third umpire overruled 7');
+    const decisions = region(html, '</tbody></table><details><summary>7 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
+    expect(decisions.match(/<li>/g)).toHaveLength(7);
     expect(html).toContain('<p class="standfirst">A hard night at the crease.</p>');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(1);

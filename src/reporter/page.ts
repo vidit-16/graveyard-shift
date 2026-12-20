@@ -5,7 +5,7 @@ import { fileLabel } from '../shipper/delivery.js';
 import { bugVerdicts } from '../reviewer/bug.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, shipmentHole } from './render.js';
+import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, shipmentHole, verificationFailure } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -70,7 +70,6 @@ type Shipment = Facts['shipping'][number];
 const closed = ({ pending, survivors }: Shipment) => !pending && survivors.length > 0;
 const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 const lineLocations = (label: string) => label.replace(/\b(\d+):\d+(?:[–-]\d+:\d+)?(?=[:\s)]|$)/g, 'line $1');
-const verificationFailure = /^(?:diff|test|regression|mutant|repeat|suite):/;
 
 function logLink(name: string | undefined) {
   if (!name || name === '.' || name === '..' || /[\\/:\p{Cc}\p{Surrogate}]/u.test(name)) return '';
@@ -210,15 +209,6 @@ function harmless(facts: Facts) {
   return entries.length ? `<section><h2>Harmless (the change makes no difference)</h2>${more(entries, 1)}</section>` : '';
 }
 
-function overruled(facts: Facts) {
-  return facts.outcomes.flatMap(({ verdict, label, reason, reviewerReason, reviewRejections, rejections }) => {
-    const recorded = rejections.flatMap((text) => /^Attempt \d+: Reviewer rejected: (.+)$/s.exec(text)?.[1] ?? []);
-    // Attempt records include rejected bug and equivalence claims; older summaries only list rejected tests.
-    const reasons = recorded.length ? recorded : reviewRejections ?? (verdict === 'rejected-by-reviewer' ? [reviewerReason || reason] : []);
-    return reasons.map((text) => `${lineLocations(label)}: ${period(oneLine(text))}`);
-  });
-}
-
 const distinctOutcomes = (facts: Facts) => [...new Map(facts.outcomes.map((item) => [item.key, item])).values()];
 
 const verdictLabels = {
@@ -278,7 +268,7 @@ export function standfirst(facts: Facts) {
   }
   if (!facts.shipping.some(closed)) return '';
   const wickets = survivorScorecard(facts).notKilled;
-  if (wickets === 0 && overruled(facts).length === 0) return 'Not one got away.';
+  if (wickets === 0 && reviewDecisions(facts).length === 0) return 'Not one got away.';
   return wickets >= 10 ? 'A hard night at the crease.' : '';
 }
 
@@ -303,7 +293,9 @@ function scorecard(facts: Facts, totals: string) {
   const { killed } = facts.counts;
   const summary = survivorScorecard(facts);
   const wickets = summary.notKilled;
-  const overrules = overruled(facts).length;
+  const decisions = reviewDecisions(facts);
+  const rejected = decisions.length ? `<details><summary>${e(reviewRejectionSummary(decisions.length))}</summary><ul>${list(decisions.map(({ label, reason }) =>
+    `${display(lineLocations(label))}: ${display(period(reason))}`))}</ul></details>` : '';
   const rows = [row(`Crew ${String(killed)}${wickets >= 10 ? ' all out' : `/${String(wickets)}`} in ${hours} hours`,
     `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by shipped tests; ${counted(wickets, 'survivor')} tried but not killed.`)];
   if (killed !== summary.killed) rows.push(row('Killed among those judged', counted(summary.killed, 'survivor')));
@@ -312,7 +304,6 @@ function scorecard(facts: Facts, totals: string) {
   if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map(({ label, reviewerReason, reason }) =>
     `${display(lineLocations(label))}: ${display(period(oneLine(reviewerReason || reason)))}`), 0)}`));
   if (summary.disputed) rows.push(row('Disputed or waiting for review', `${counted(summary.disputed, 'survivor')} still needed a review or a decision.`));
-  if (overrules) rows.push(row(`Third umpire overruled ${String(overrules)}`, `${counted(overrules, 'reviewer rejection')} across proposal attempts (tests or claims).`));
   const shipped = facts.shipping.filter(closed);
   const player = playerOfTheMatch(shipped);
   if (player) rows.push(markupRow('Player of the match',
@@ -337,17 +328,14 @@ function scorecard(facts: Facts, totals: string) {
     const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${time(start)}, under a minute` : range(start, end));
     rows.push(row(`Chai breaks: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
   }
-  return `<section><h2>Scorecard of the night</h2><p>${e(totals)}</p><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></section>`;
+  return `<section><h2>Scorecard of the night</h2><p>${e(totals)}</p><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table>${rejected}</section>`;
 }
 
 function whatWentWrong(facts: Facts) {
-  const pushReasons = [...(facts.pushFailures ?? []).map(({ reason }) => reason), ...facts.shipping.flatMap(({ pushError }) => pushError ? [pushError] : [])];
-  const outcomes = facts.outcomes.map((item) => ({ ...item, label: lineLocations(item.label), rejections: item.rejections.filter((reason) =>
-    !/^Attempt \d+: Reviewer rejected:/.test(reason) && !verificationFailure.test(reason.replace(/^Attempt \d+: /, ''))) }));
+  const outcomes = facts.outcomes.map((item) => ({ ...item, label: lineLocations(item.label) }));
   const leftUnfinished = facts.leftUnfinished.map((item) => ({ ...item, key: item.label ? lineLocations(item.label) : lineLocations(item.key),
     label: item.label ? lineLocations(item.label) : '' }));
-  const wrong = problems({ ...facts, outcomes, leftUnfinished, accountIssues: facts.accountIssues.filter(({ end }) => end !== null),
-    incidents: facts.incidents.filter((item) => !pushReasons.some((reason) => item.text.includes(reason))),
+  const wrong = problems({ ...facts, outcomes, leftUnfinished,
     pauses: facts.pauses.map((pause) => ({ ...pause, failures: pause.failures.map((failure) => {
       const fix = humanFix(failure.reason);
       return fix && facts.accountIssues.some(({ service, state, start }) => service === fix.service && state === fix.state && start <= pause.start)
@@ -356,12 +344,8 @@ function whatWentWrong(facts: Facts) {
   });
   const measurement = facts.measurement.error;
   if (measurement && !(facts.shipping.length === 0 && measurement === 'No tests shipped; no post-shipment measurement.')) wrong.push(measurement);
-  if (!facts.shift.rehearsal && facts.rankingOffReason) {
-    wrong.unshift(`SonarQube ranking was off: ${facts.rankingOffReason}; survivors were ranked by Git churn and mutation kind.`);
-  }
   const failures = [...new Set(wrong)].map((text) => display(text.replace(/^(\d{2}:\d{2}) — Restarted after/, 'Restarted at $1 after')));
-  const decisions = overruled(facts).map(display);
-  return failures.length || decisions.length ? `<section><h2>What went wrong</h2>${more([...decisions, ...failures], 1)}</section>` : '';
+  return `<section><h2>What went wrong</h2>${failures.length ? more(failures, 1) : '<p>Nothing went wrong.</p>'}</section>`;
 }
 
 function whatsNext(facts: Facts) {
@@ -401,6 +385,7 @@ ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 </dl>
 ${whatsNext(facts)}
 ${scorecard(facts, totals.line)}
+${!shift.rehearsal && facts.rankingOffReason ? `<p>SonarQube ranking was off: ${display(facts.rankingOffReason)}; survivors were ranked by Git churn and mutation kind.</p>` : ''}
 ${notices(facts)}
 ${harmless(facts)}
 ${bugRecords(facts)}

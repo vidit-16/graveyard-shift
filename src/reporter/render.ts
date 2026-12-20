@@ -100,6 +100,8 @@ function unclosed(facts: Facts) {
   });
   const shipped = new Set(facts.shipping.flatMap(({ survivors }) => survivors));
   return list([...summaries,
+    ...facts.outcomes.flatMap(({ label, rejections }) => rejections.filter((reason) => verificationFailure.test(reason.replace(attemptPrefix, '')))
+      .map((reason) => `${label}: ${explainSurvived(reason)}`)),
     ...(facts.outstanding.length ? [`${counted(facts.outstanding.length, 'survivor')} ${facts.outstanding.length === 1 ? 'was' : 'were'} not judged; review the unfinished candidates and recorded phase failures in the JSON report.`] : []),
     ...facts.outcomes.filter(({ key, verdict }) => (verdict === 'approved' || verdict === 'covered') && !shipped.has(key))
       .map(({ label }) => `${label}: approved coverage was not confirmed in a shipment.`),
@@ -159,10 +161,29 @@ export function bugRecords(facts: Facts) {
   return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...receipts.values()].filter(Boolean).join('\n');
 }
 
+const reviewerRejection = 'Reviewer rejected:';
+const attemptPrefix = /^Attempt \d+: /;
+export const verificationFailure = /^(?:diff|test|regression|mutant|repeat|suite):/;
+
+export function reviewDecisions(facts: Facts) {
+  return facts.outcomes.flatMap(({ verdict, label, reason, reviewerReason, reviewRejections, rejections }) => {
+    const recorded = rejections.flatMap((text) => {
+      const detail = text.replace(attemptPrefix, '');
+      return detail.startsWith(reviewerRejection) ? [detail.slice(reviewerRejection.length).trim()] : [];
+    });
+    // Attempt records include rejected claims; older summaries only list rejected tests.
+    const reasons = recorded.length ? recorded : reviewRejections ?? (verdict === 'rejected-by-reviewer' ? [reviewerReason || reason] : []);
+    return reasons.map((text) => ({ label, reason: oneLine(text) }));
+  });
+}
+
+export const reviewRejectionSummary = (count: number) =>
+  `${counted(count, 'reviewer rejection')} across proposal attempts (tests or claims)`;
+
 export function letGo(facts: Facts) {
   return (['equivalent', 'unrealistic', 'rejected-by-reviewer', 'stubborn'] as const).map((verdict) => {
     const items = facts.outcomes.filter((outcome) => outcome.verdict === verdict);
-    return { verdict, count: items.length, reasons: verdict === 'unrealistic' || verdict === 'rejected-by-reviewer'
+    return { verdict, count: items.length, reasons: verdict === 'unrealistic'
       ? items.map(({ label, reviewerReason }) => `${label}: ${reviewerReason ? oneLine(reviewerReason) : 'No reviewer reason recorded.'}`) : [] };
   });
 }
@@ -233,15 +254,30 @@ function explainSurvived(reason: string) {
 export function problems(facts: Facts) {
   const clock = clockFor(facts);
   const at = (time: number | undefined) => Number.isFinite(time) ? `${clock.format(time)} — ` : '';
+  const incidents = facts.incidents.map((incident) => typeof incident === 'string' ? { time: 0, text: incident } : incident)
+    .filter(({ text }) => text !== 'Rehearsal — not an official run.' && text !== 'network restored');
+  const shippingFailures = [
+    ...(facts.pushFailures ?? []).map(({ file, reason }) => [file, reason] as const),
+    ...facts.failedShipments.map(({ file, error }) => [file, error] as const),
+    ...facts.shipping.flatMap(({ file, gate, gateReason, pushError, error }) => [
+      [file, pushError], [file, error ?? (gate === 'failed' ? gateReason ?? 'SonarQube quality gate failed.' : null)],
+    ] as const),
+  ];
   return [
     ...facts.accountIssues.map((issue) => ({ time: issue.start, text: `${accountStatus(issue, clock)}.` })),
     ...facts.pauses.map((pause) => ({ time: pause.start, text: pauseSummary(pause, clock) })),
     ...facts.waits.map(({ start, end, lengthMs, reason }) => ({ time: start, text: `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}` })),
     ...facts.leftUnfinished.map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
       text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
-    ...facts.incidents.map((incident) => typeof incident === 'string' ? { time: 0, text: incident } : { ...incident, text: `${at(incident.time)}${incident.text}` }),
-    ...facts.outcomes.flatMap(({ label, time, rejections }) => rejections.map((reason) => ({ time,
-      text: `${at(time)}${label}: ${explainSurvived(reason)}` }))),
+    ...incidents.map(({ time, text }) => ({ time, text: `${time ? at(time) : ''}${text}` })),
+    ...shippingFailures.flatMap(([file, reason]) => reason && !incidents.some(({ text }) => text.includes(reason))
+      ? [{ time: 0, text: `${fileLabel(file)}: ${reason}` }] : []),
+    ...facts.outcomes.flatMap(({ label, time, rejections }) => rejections
+      .filter((reason) => {
+        const detail = reason.replace(attemptPrefix, '');
+        return !detail.startsWith(reviewerRejection) && !verificationFailure.test(detail);
+      })
+      .map((reason) => ({ time, text: `${at(time)}${label}: ${explainSurvived(reason)}` }))),
   ].sort((a, b) => (a.time || Infinity) - (b.time || Infinity)).map(({ text }) => text);
 }
 
@@ -252,6 +288,9 @@ export function renderReport(facts: Facts): string {
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
+  const decisions = reviewDecisions(facts);
+  const reviewDetails = collapsed(escapeHtml(reviewRejectionSummary(decisions.length)),
+    decisions.map(({ label, reason }) => `${escapeHtml(label)}: ${sentence(reason)}`));
   return redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
@@ -261,7 +300,7 @@ export function renderReport(facts: Facts): string {
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
-    '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
+    reviewDetails, '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
       const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';
       return `${shipmentSentence(facts, index)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
