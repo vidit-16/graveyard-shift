@@ -239,6 +239,10 @@ describe('morning report', () => {
       await nightStep(ship, `verified:${file}`, () => ({ sha, addedTests: 1, addedLines: 3 }));
       await nightStep(ship, `pr-opened:${file}`, () => ({ pr }));
       await nightStep(ship, `shipment:${file}`, () => shipment);
+      const failedFile = 'src/other/index.ts';
+      await nightStep(ship, `delivery-head:${failedFile}`, () => 'tests-other');
+      await nightStep(ship, `verified:${failedFile}`, () => ({ sha }));
+      await nightStep(ship, `pushed:${failedFile}`, () => 'Remote Git push failed.');
       await nightStep(child, `hunt:1:admitted:${key}`, () => true);
       await nightStep(child, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'permission', role: 'reviewer' }));
       await nightStep(child, `hunt:2:admitted:${key}`, () => true);
@@ -250,6 +254,7 @@ describe('morning report', () => {
         label: 'example 17:3', original: 'a + b', mutation: 'a - b', replacement: '-', mutator: 'ArithmeticOperator',
         testTitle: 'Subtract instead of adding when requested' }]);
       expect(evidence.shipping[0]?.detail.tests).toEqual([{ title: 'Subtract instead of adding when requested', survivors: [key] }]);
+      expect(evidence.pushFailures).toEqual([{ file: failedFile, head: 'tests-other', sha, reason: 'Remote Git push failed.' }]);
       const run = vi.fn<CaptureRunner['run']>().mockResolvedValueOnce('committer-time 1577835000\ncommitter-tz +0530\n')
         .mockRejectedValueOnce(new Error('No blame for this line'));
       const checkout = scoutPackage(state, 'demo', 'packages/example');

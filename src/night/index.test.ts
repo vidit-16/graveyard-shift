@@ -37,6 +37,20 @@ describe('night shift', () => {
     }
   }, 60_000);
 
+  it('resumes a final report failure without restarting logging or workers', async () => {
+    const execute = services.execute;
+    services.execute = (job) => job.phase === 'reporter' ? Promise.reject(new Error('disk write failed')) : execute(job);
+    services.reportFailed = vi.fn(() => Promise.reject(new Error('stopped while finalizing the log')));
+    await expect(runNight(options, services)).rejects.toThrow('stopped while finalizing the log');
+    const previous = messages.slice();
+    const reportFailed = vi.fn(() => Promise.resolve());
+    services.reportFailed = reportFailed;
+    expect(await runNight(options, services)).toBe('report unavailable');
+    expect(reportFailed).toHaveBeenCalledOnce();
+    expect(messages).toEqual(previous);
+    expect(await runNight(options, services)).toBe('already finished');
+  });
+
   it('finishes an empty night and refuses to re-run a completed shift', async () => {
     expect(await runNight(options, services)).toBe('finished');
     expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);

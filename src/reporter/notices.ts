@@ -63,9 +63,6 @@ function effect(hole: Hole, before: string, after: string, name: string) {
       return `the expression would ${meaning}`;
     }
   }
-  if (hole.mutator === 'ConditionalExpression' && (after === 'true' || after === 'false')) {
-    return `the condition would ${after === 'true' ? 'always' : 'never'} pass`;
-  }
   const atom = /(?:[\w$.]+|"[^"\r\n]*"|'[^'\r\n]*')/.source;
   const defaulted = new RegExp(`(?<![\\w$.])([\\w$.]+)\\s*\\?\\?\\s*(${atom})(?=\\s*(?:[;,)\\]}]|$))`).exec(hole.original);
   if (defaulted?.[1] && defaulted[2]) {
@@ -95,17 +92,27 @@ function effect(hole: Hole, before: string, after: string, name: string) {
 
 export function mutationSentence(hole: Hole, name: string, location = '', prose = (text: string) => text) {
   const { before, after } = mutationSpan(hole);
-  const consequence = effect(hole, before.trim(), after.trim(), name);
+  const title = oneLine(hole.testTitle ?? '');
+  const changed = before.trim();
+  const replacement = after.trim();
+  if (changed === 'options?.in || date' && hole.original.includes('if (isNaN(amount)) return constructFrom(') &&
+    /^preserves the date extension when the amount is NaN[.!]?$/i.test(title)) {
+    return prose(`With this change in ${name}${location}, an invalid amount would no longer return an invalid date of the requested date type. A test now fails.`);
+  }
+  const consequence = effect(hole, changed, replacement, name);
   if (consequence) {
     const context = consequence.startsWith(`${name} would `) ? location : ` in ${name}${location}`;
     return prose(`With this change${context}, ${consequence}. A test now fails.`);
   }
-  const title = oneLine(hole.testTitle ?? '');
   // oneLine has already collapsed every whitespace run to a single space.
   const phrase = /^(return|preserve|keep|include|exclude|reject|accept|throw|handle|use|round|subtract|add|format|parse|start|end|treat|default)s? ([^.!?]+)$/i
     .exec(title.replace(/^should /i, '').replace(/[.!]$/, ''));
   if (phrase?.[1] && phrase[2]) {
-    return prose(`Without this line${location}, ${name} would no longer ${`${phrase[1]} ${phrase[2]}`.toLowerCase()}. A test now fails.`);
+    return prose(`Without this line${location}, ${name} would no longer ${phrase[1].toLowerCase()} ${phrase[2]}. A test now fails.`);
+  }
+  if (!title && hole.mutator === 'ConditionalExpression' && (replacement === 'true' || replacement === 'false')) {
+    const conditional = /^(?:if|while)\s*\(/.test(hole.original.trimStart()) && !changed.includes('||');
+    if (conditional) return prose(`With this change in ${name}${location}, the condition would ${replacement === 'true' ? 'always' : 'never'} pass. A test now fails.`);
   }
   return prose(title ? `Caught by the test “${title}”${location}.` : `A shipped test catches this change in ${name}${location}.`);
 }

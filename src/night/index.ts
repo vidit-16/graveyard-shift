@@ -29,6 +29,7 @@ export type NightServices = {
   execute: (job: Job) => Promise<PhaseResult>;
   log(date: string, message: string): void;
   heartbeat(date: string): Promise<() => Promise<void>>;
+  reportFailed?: (shift: Shift) => Promise<void>;
   monitor?: (date: string, probe: () => Promise<boolean>) => () => Promise<void>;
   afterStep?: (id: string) => void;
 };
@@ -107,8 +108,12 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         const until = services.now() + delay;
         const reason = safeModelError(errorMessage(error));
         lastReason = reason;
+        const frozen = phase === 'reporter' && (await journalRecords(options.stateDir, `night-phase:${options.target}`, shift.date))
+          .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
         await save(`${key}:failure`, () => {
-          log(`${id} stopped: ${reason}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`);
+          const message = `${id} stopped: ${reason}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`;
+          if (frozen) console.warn(message);
+          else log(message);
           return { streak, until, reason, end: services.now() };
         });
         if (streak >= 5) break;
@@ -193,6 +198,12 @@ export async function runNight(options: NightOptions, services: NightServices): 
       services.checkLogMode?.(date);
       if (await journal.completedResult('finished')) return 'already finished';
       const previous = await journal.completedResult('start') as Shift | undefined;
+      // A crash after the final report failure must not append a restart or heartbeat after its footer.
+      if (previous && await journal.completedResult('reporter') === null) {
+        await services.reportFailed?.(previous);
+        await nightStep(journal, 'finished', () => true, services.afterStep);
+        return 'report unavailable';
+      }
       const frozen = previous && (await journalRecords(options.stateDir, `night-phase:${options.target}`, date))
         .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
       const log = frozen ? (message: string) => { console.warn(message); } : (message: string) => { services.log(date, message); };
@@ -216,6 +227,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
       if (restart) await nightStep(journal, `restart:${randomUUID()}`, () => { services.log(date, restart); return restart; });
       const heartbeat = await services.heartbeat(date);
       const monitor = services.monitor?.(date, network.sample);
+      let heartbeatStopped = false;
       try {
         try {
           if (diskProblem) await nightStep(journal, 'scout-disk-stop', () => { log(diskProblem); return diskProblem; });
@@ -237,9 +249,14 @@ export async function runNight(options: NightOptions, services: NightServices): 
           return summary;
         });
         const report = await phase('reporter');
+        if (report === null) {
+          heartbeatStopped = true;
+          await heartbeat();
+          await services.reportFailed?.(shift);
+        }
         await nightStep(journal, 'finished', () => true, services.afterStep);
         return report === null ? 'report unavailable' : 'finished';
-      } finally { await heartbeat(); }
+      } finally { if (!heartbeatStopped) await heartbeat(); }
     } finally { journal.close(); }
   } finally { release(); }
 }

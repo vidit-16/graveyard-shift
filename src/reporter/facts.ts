@@ -23,7 +23,7 @@ import { phaseSpans, type Span } from './timeline.js';
 
 export type Shipment = Omit<ShipResult, 'pr'> & { base: string | null; pr: NonNullable<ShipResult['pr']>; pending: boolean;
   gateReason?: string; repairAttempted?: boolean; sonarUrl?: string; pushError?: string };
-type PushFailure = { file: string; head: string; reason: string };
+type PushFailure = { file: string; head: string; reason: string; sha?: string };
 type NextSurvivor = { file: string; rankedBy: string };
 type RoleMinutes = Partial<Record<TimedRole, number>>;
 const successful = (rows: Row[]) => rows.filter(({ status }) => status === 'succeeded');
@@ -115,10 +115,12 @@ function pushFailures(rows: Row[], shift: Shift): PushFailure[] {
   for (const row of inShift(rows, shift).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
     if (!row.stepId.startsWith('pushed:')) continue;
     const file = row.stepId.slice('pushed:'.length);
-    const head = find(successful(rows).filter(({ epochId }) => epochId === row.epochId), `delivery-head:${file}`);
+    const batch = successful(rows).filter(({ epochId }) => epochId === row.epochId);
+    const head = find(batch, `delivery-head:${file}`);
+    const verified = find(batch, `verified:${file}`) as { sha?: string | null } | undefined;
     const reason = row.status === 'failed' ? row.error : row.status === 'succeeded' && typeof row.result === 'string' ? row.result : null;
     const id = JSON.stringify([row.epochId, file]);
-    if (reason) failures.set(id, { file, head: typeof head === 'string' ? head : '', reason });
+    if (reason) failures.set(id, { file, head: typeof head === 'string' ? head : '', reason, ...(verified?.sha ? { sha: verified.sha } : {}) });
     else if (row.status === 'succeeded' && row.result === null) failures.delete(id);
   }
   return [...failures.values()];
@@ -257,7 +259,7 @@ export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' 
     Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string })[];
   waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
-  timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string;
+  timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; pushRemote?: string;
 };
 export type Incident = { time: number; text: string };
 

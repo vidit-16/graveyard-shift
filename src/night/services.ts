@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statfsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { collectEvidence } from '../reporter/facts.js';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
 import { waitForLock } from '../scout/lock.js';
-import { assertNightLogMode, counted, createNightLog, nightLogLock, oneLine } from '../scout/log.js';
+import { assertNightLogMode, counted, createNightLog, finishNightLog, nightLabel, nightLogLock, oneLine } from '../scout/log.js';
 import { createRunner } from '../scout/runner.js';
 import { checkModelHealth } from '../tirion.js';
 import type { ShipResult } from '../shipper/index.js';
@@ -99,6 +100,14 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
           .finally(() => { pending = undefined; });
       }, networkInterval);
       return async () => { clearInterval(timer); await pending; };
+    },
+    async reportFailed(shift) {
+      const { counts } = await collectEvidence(stateDir, name, shift);
+      const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
+      try {
+        const night = createNightLog(cwd, shift.date, name, settings.rehearsal);
+        finishNightLog(night.file, `report-${nightLabel(shift.date, name)}.html`, false, shift.start, Date.now(), counts);
+      } finally { release(); }
     },
     async heartbeat(date) {
       const start = (await task('night', date)).find(({ stepId, status }) => stepId === 'start' && status === 'succeeded')?.result as { start: number } | undefined;

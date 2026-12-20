@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { journalRecords, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordModelCall, recordReport, verifyLedger } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
@@ -8,7 +9,7 @@ import { nightStep, type Shift } from '../night/index.js';
 import { pauseEnd, pauseHistory } from '../night/limits.js';
 import type { NightSettings } from '../night/settings.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
-import { createNightLog, nightLabel, nightLogLock } from '../scout/log.js';
+import { createNightLog, finishNightLog, nightLabel, nightLogLock } from '../scout/log.js';
 import { createRunner, type CaptureRunner } from '../scout/runner.js';
 import { redactSignInFile } from '../tirion.js';
 import { collectEvidence, type Facts } from './facts.js';
@@ -82,12 +83,14 @@ async function writeReport(cwd: string, { stateDir, name, target, ship }: NightS
       const query = new URLSearchParams({ id: ship.sonarProject, pullRequest: String(item.pr.number) });
       return { ...item, sonarUrl: `https://sonarcloud.io/dashboard?${query.toString()}` };
     });
-    return { ...facts, incidents, shipping, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
+    const pushRemote = ship.mode === 'github' ? `https://github.com/${ship.repo}.git` : pathToFileURL(join(stateDir, 'remote', `${name}.git`)).href;
+    return { ...facts, incidents, shipping, pushRemote, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
   });
   await nightStep(journal, 'report-sealed', () => {
     const reportJson = publish(`${reports}.json`, json(final));
     const reportMarkdown = publish(`${reports}.md`, renderReport(final));
     const reportHtml = publish(`${reports}.html`, renderPage(final));
+    finishNightLog(night.file, basename(`${reports}.html`), true, shift.start, Date.now(), final.counts);
     const nightLog = digest(readFileSync(night.file));
     const hashes = { reportJson, reportMarkdown, reportHtml, nightLog };
     recordReport(stateDir, name, shift.date, hashes);

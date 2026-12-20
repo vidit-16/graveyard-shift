@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLog, createNightLog } from './log.js';
+import { createLog, createNightLog, finishNightLog } from './log.js';
 
 describe('Scout logs', () => {
   let dir: string;
@@ -51,6 +51,21 @@ describe('Scout logs', () => {
     const before = readFileSync(first.file, 'utf8');
     expect(() => { createNightLog(dir, first.date, 'demo', !rehearsal).write('system', 'wrong mode'); }).toThrow(/rehearsal/i);
     expect(readFileSync(first.file, 'utf8')).toBe(before);
+  });
+
+  it('replaces an unsealed success with one final failure line, even after a retry', () => {
+    const night = createNightLog(dir, '2026-01-15');
+    night.write('system', 'still working');
+    const start = new Date(2026, 0, 15, 23, 0, 0).getTime();
+    const end = start + 3_662_000;
+    const counts = { judged: 84, approvedTests: 23, prs: 23 };
+    finishNightLog(night.file, 'report.html', true, start, end, counts);
+    finishNightLog(night.file, 'report.html', false, start, end, counts);
+    finishNightLog(night.file, 'report.html', false, start, end + 5_000, counts);
+    expect(readFileSync(night.file, 'utf8').trimEnd().split('\n').slice(1)).toEqual([
+      expect.stringContaining('still working'),
+      '00:01:02  system    Report failed: report.html; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 23 tests approved, 23 PRs.',
+    ]);
   });
 
   it('reports a blocked log directory', () => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,8 +7,8 @@ import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
-import { frontStory, renderPage, standfirst } from './page.js';
-import { problems, renderReport } from './render.js';
+import { frontStory, renderPage, standfirst, survivorScorecard } from './page.js';
+import { problems, renderReport, shortReason } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
 
 function fixture(name: 'good' | 'bad' | 'rough'): Facts {
@@ -18,6 +18,49 @@ function fixture(name: 'good' | 'bad' | 'rough'): Facts {
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
 
 describe('the night edition', () => {
+  it.each(['St. John’s', 'J. R. Smith', 'v2.1.3', 'a 2.5-hour jump', 'file.ts', '`target?.x`', '11:30 p.m. local time'])('keeps the complete sentence around %s', (term) => {
+    const first = `This depends on ${term}, not the locale.`;
+    expect(shortReason(`${first} Another sentence.`)).toBe(first);
+  });
+
+  it('groups proposals once and escapes inline code in prose', () => {
+    const facts = fixture('rough');
+    const bug = facts.outcomes.find(({ verdict }) => verdict === 'possible-bug');
+    if (!bug) throw new Error('Missing possible bug');
+    const proposal = { ...bug, key: 'proposal', label: 'unique claim', verdict: 'disputed' as const, reason: 'See `<script>&</script>` for evidence.' };
+    const html = renderPage({ ...facts, waitingReviews: [{ key: 'proposal', kind: 'claim' }], outcomes: [...facts.outcomes, proposal] });
+    const needs = region(html, '<aside class="needs">', '</aside>');
+    expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.<ul>');
+    expect(needs.match(/unique claim/g)).toHaveLength(1);
+    expect(needs).toContain('<code>&lt;script&gt;&amp;&lt;/script&gt;</code>');
+    expect(needs).not.toContain('`');
+  });
+
+  const savedRun = new URL('../../brief-data/report-2026-12-20.json', import.meta.url);
+  it('accounts for every judged survivor in the facts and lists unfinished work separately', () => {
+    const rough = fixture('rough');
+    const baseOutcome = rough.outcomes[0];
+    if (!baseOutcome) throw new Error('Missing shipped outcome');
+    for (const key of ['add', 'isBefore']) rough.outcomes.push({ ...baseOutcome, key });
+    const roughSummary = survivorScorecard(rough);
+    expect(roughSummary.killed + roughSummary.harmless + roughSummary.notKilled + roughSummary.possibleBugs).toBe(rough.counts.judged);
+    expect(roughSummary.unfinished).toBe(rough.counts.unfinished);
+    // The original six-hour evidence is ignored by Git and may not be present in a fresh checkout.
+    if (!existsSync(savedRun)) return;
+    const facts = JSON.parse(readFileSync(savedRun, 'utf8')) as Facts;
+    const { leftAlone, unfinished, ...counts } = survivorScorecard(facts);
+    expect({ ...counts, leftAlone: leftAlone.length, unfinished }).toEqual({
+      killed: 53, harmless: 6, possibleBugs: 5, disputed: 2, notKilled: 1, leftAlone: 17, unfinished: 2,
+    });
+    expect(Object.values(counts).reduce((sum, count) => sum + count, leftAlone.length)).toBe(facts.counts.judged);
+    expect(unfinished).toBe(facts.counts.unfinished);
+    const html = renderPage(facts);
+    expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
+    expect(html).toContain('When clocks in St. John’s rolled back across midnight');
+    expect(html).toContain('use <code>firstWeekContainsDate</code>');
+    expect(html).toContain('same ISO week in New York');
+    expect(html.match(/invalid amount would no longer return an invalid date of the requested date type/g)).toHaveLength(2);
+  });
   it('keeps twelve distinct, factual notices compact and hides empty sections', () => {
     const facts = fixture('good');
     const html = renderPage(facts);
@@ -26,9 +69,9 @@ describe('the night edition', () => {
     expect(sentences).toHaveLength(12);
     expect(sentences.join('')).not.toContain('`');
     expect(new Set(sentences).size).toBe(sentences.length);
-    expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(6);
-    expect(region(notices, '<details><summary>and 6 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(6);
-    expect(html).toContain('Review 12 PRs: 72 lines total, tests only — about 12 minutes.');
+    expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(3);
+    expect(region(notices, '<details><summary>and 9 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(9);
+    expect(html).toContain('Review 11 PRs: 66 lines total, tests only — about 11 minutes.');
     expect(html).toContain('Night Edition · IST · ₹0');
     expect(html).toContain('date-fns · <time>2026-01-01</time> · 00:30–01:30');
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
@@ -53,11 +96,11 @@ describe('the night edition', () => {
     expect(html).not.toMatch(/<h2>What went wrong|Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
     expect(md).toContain('Already reported upstream: A fix is already open upstream.');
-    expect(md).toContain('The mocked value cannot come from a real date…');
+    expect(md).toContain('The mocked value cannot come from a real date.');
     expect(md).toContain('add: 2 mutants, opened 19:46; added tests: 1, added lines: 6.');
   });
 
-  it('keeps all prose at 16px or more and labels and code at 15px or more', () => {
+  it('keeps prose, labels and code at 16px or more and wraps long lines', () => {
     const html = renderPage(fixture('good'));
     const css = region(html, '<style>', '</style>');
     const root = Number(/:root\{[^}]*font-size:([\d.]+)px/.exec(css)?.[1]);
@@ -70,15 +113,17 @@ describe('the night edition', () => {
       if (!size) continue;
       for (const selector of selectors.trim().split(',')) {
         const px = Number(size[1]) * (size[2] === 'rem' ? root : 1);
-        expect(px, selector).toBeGreaterThanOrEqual(selector === '.numbers dt' || selector === 'code' ? 15 : 16);
+        expect(px, selector).toBeGreaterThanOrEqual(16);
         sizes.set(selector, px);
       }
     }
     for (const prose of ['.edition', '.glossary', '.next', '.needs small', '.notice .proof', 'footer']) {
       expect(sizes.get(prose), prose).toBeGreaterThanOrEqual(16);
     }
-    expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(15);
-    expect(sizes.get('code')).toBeGreaterThanOrEqual(15);
+    expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(16);
+    expect(sizes.get('code')).toBeGreaterThanOrEqual(16);
+    expect(css).toContain('.notice-source{white-space:pre-wrap;overflow-wrap:anywhere}');
+    expect(css).not.toContain('overflow-x:auto');
     expect(css.match(/\bbody\{/g)).toHaveLength(1);
     expect(html).toContain('width=device-width, initial-scale=1');
     expect(css).toContain('overflow-wrap:anywhere');
@@ -94,7 +139,7 @@ describe('the night edition', () => {
     expect(html).toContain('1 tested survivor is waiting for review');
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
-    expect(html).toContain('<th scope="row">Not out</th><td>1 survivor started but unfinished.');
+    expect(html).toContain('<th scope="row">Not out</th><td>1 survivor started but unfinished (not included in the judged total).');
     expect(html).toContain('3 survivors left. Next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
     expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
@@ -122,8 +167,8 @@ describe('the night edition', () => {
     facts.outcomes = [{ ...outcome, reason: `The date${blankLines}changes` },
       { ...outcome, reason: 'The offset changes\n\n  ```js\nexampleCode()\n```' }];
     const needs = region(renderPage(facts), '<aside class="needs">', '</aside>');
-    expect(needs).toContain('<small>The date changes.');
-    expect(needs).toContain('<small>The offset changes.');
+    expect(needs).toContain('The date changes.');
+    expect(needs).toContain('The offset changes.');
     expect(needs).not.toContain('exampleCode');
   });
 
@@ -154,20 +199,23 @@ describe('the night edition', () => {
     const rough = fixture('rough');
     const known = rough.outcomes.find(({ verdict }) => verdict === 'possible-bug');
     if (!known) throw new Error('Missing upstream bug fixture');
-    const html = renderPage({ ...rough, accountIssues: fixture('bad').accountIssues,
+    const sha = 'a'.repeat(40);
+    const html = renderPage({ ...rough, accountIssues: fixture('bad').accountIssues, pushRemote: 'https://github.com/example/date-fns.git',
+      shipping: rough.shipping.map((item) => item.pushError ? { ...item, sha } : item),
       outcomes: [...rough.outcomes, { ...known, key: 'src/add/index.ts:1:1:claim' }] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 3 PRs:', 'Check a possible bug in add —', 'Check the upstream report for'];
+    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 2 functions for possible bugs', 'Already reported upstream'];
     const positions = actions.map((text) => needs.indexOf(text));
     expect(positions[0]).toBeGreaterThan(-1);
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(true);
-    expect(needs).toContain('push <code>graveyard-shift/2026-01-02/subDays</code> or rerun shipping — about 1 minute.<small>GitHub refused the push: the token lacks write access.');
+    expect(needs).toContain(`<code>git push -- https://github.com/example/date-fns.git ${sha}:refs/heads/graveyard-shift/2026-01-02/subDays</code> from the shipping checkout`);
     expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.<small>The crew tried one repair; the gate still fails.');
     expect(needs).toContain('new_coverage: 72% (threshold 80%).');
     expect(needs).toContain('Preserve the date subclass when the amount is invalid.');
     expect(needs).toContain('https://github.com/date-fns/date-fns/pull/4349">Already reported upstream');
-    expect(needs).toContain('Review 3 PRs: 26 lines total, tests only — about 3 minutes.');
-    expect(html).toContain('Crew 3/1 in 9.0 hours');
+    expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
+    expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
+    expect(html).toContain('Crew 3/2 in 9.0 hours');
     expect(html).toContain('Third umpire overruled 2</th><td>The reviewer rejected 2 tests.');
     expect(html).toContain('ranked by SonarQube and Git churn');
     expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
@@ -184,7 +232,7 @@ describe('the night edition', () => {
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     const harmless = region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
     expect(harmless).toContain('getDay line 2: Both expressions return the same day.');
-    expect(wrong).toContain('isAfter line 3: The assertion checks the mock rather than the real return value…');
+    expect(wrong).toContain('isAfter line 3: The assertion checks the mock rather than the real return value.');
     expect(html).not.toContain('The new test passed without noticing the mutation.');
     expect(html.match(/The assertion checks the mock/g)).toHaveLength(1);
     expect(html).not.toContain('It cannot support the claim.');
@@ -208,7 +256,7 @@ describe('the night edition', () => {
     const [first, second] = facts.shipping;
     if (!first || !second) throw new Error('Missing shipment fixtures');
     const local = { ...first, head: '', gate: 'not-run' as const, pr: { number: null, url: 'file:///local' } };
-    const unknownLines = { ...first, gate: 'not-run' as const };
+    const unknownLines = { ...first };
     delete unknownLines.detail;
     const html = renderPage({ ...facts, shipping: [local, { ...second, pending: true, gate: 'no-verdict', error: 'Result missing' }, unknownLines],
     failedShipments: [{ ...first, pr: null, survivors: [], error: 'Checkout failed' }, { ...first, pr: null, head: 'other', survivors: [], dropped: [{ key: 'x', reason: 'diff: changed source' }] }],
@@ -278,7 +326,8 @@ describe('the night edition', () => {
     const html = renderPage({ ...facts, shipping });
     expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in compareAsc, <a href="https://example.test/pull/2">PR #2</a>.');
     const unknown = { ...third, survivors: ['a', 'b', 'c'], detail: { ...third.detail, addedTests: 3 } };
-    expect(renderPage({ ...facts, shipping: [second, unknown] })).toContain('Player of the match</th><td>Not recorded:');
+    expect(renderPage({ ...facts, shipping: [second, unknown] })).not.toContain('Player of the match');
+    expect(renderPage({ ...facts, shipping: shipping.slice(2) })).not.toContain('Player of the match');
   });
 
   it('labels a long network interruption and reports an open provider pause from the recorded timestamps', () => {
@@ -303,12 +352,12 @@ describe('the night edition', () => {
       reviewRejections: i < 5 ? [`Rejected reason ${String(i)}`] : [] }));
     const html = renderPage({ ...facts, pauses: [], outcomes: [...facts.outcomes, ...extra] });
     expect(html).toContain('Crew 3 all out in 9.0 hours');
-    expect(html).toContain('10 survivors tried but not killed');
+    expect(html).toContain('11 survivors tried but not killed');
     expect(html).toContain('Third umpire overruled 7');
     expect(html).toContain('<p class="standfirst">A hard night at the crease.</p>');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
-    expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(5);
-    expect(wrong).toContain('<details><summary>and 2 more</summary>');
+    expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(1);
+    expect(wrong).toContain('<details><summary>and ');
     expect(wrong).not.toContain('The new test passed without noticing the mutation.');
   });
 
@@ -329,7 +378,7 @@ describe('the night edition', () => {
   it('uses a test title for literal and call changes, and does not invent missing titles', () => {
     const text = (original: string, mutation: string, testTitle?: string) =>
       mutationSentence({ key: 'change', label: 'change', original, mutation, ...(testTitle ? { testTitle } : {}) }, 'example');
-    expect(text('return true;', 'return false;', 'Should Accept Invalid Dates')).toBe('Without this line, example would no longer accept invalid dates. A test now fails.');
+    expect(text('return true;', 'return false;', 'Should Accept Invalid Dates')).toBe('Without this line, example would no longer accept Invalid Dates. A test now fails.');
     expect(text('return a?.b;', 'return a.b;')).toContain('would crash when a is missing');
     expect(text('return "hi";', 'return "";', 'Greeting with no name')).toBe('Caught by the test “Greeting with no name”.');
     expect(mutationSentence({ key: 'comparison', label: 'comparison', original: 'return a < b;', mutation: 'return a <= b;',

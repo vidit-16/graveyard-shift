@@ -82,6 +82,9 @@ it.each(['before', 'after'])('resumes %s report sealing without a model call or 
     expect(runner.run).not.toHaveBeenCalled();
     expect(files.every((file) => readFileSync(file, 'utf8').length > 0)).toBe(true);
     expect(verifyLedger(settings.stateDir).count).toBe(1);
+    const log = readFileSync(join(cwd, 'runs', `night-${shift.date}-demo.log`), 'utf8');
+    expect(log.match(/Report written:/g)).toHaveLength(1);
+    expect(log.trimEnd().split('\n').at(-1)).toMatch(/Report written: report-2026-07-11-demo\.html; shift \d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2} local \(\d+h \d+m \d+s\); 0 survivors judged, 0 tests approved, 0 PRs\.$/);
     if (existing) {
       expect(files.map((file) => ({ text: readFileSync(file, 'utf8'), modified: statSync(file).mtimeMs }))).toEqual(existing);
       expect(verifyLedger(settings.stateDir)).toEqual(anchor);

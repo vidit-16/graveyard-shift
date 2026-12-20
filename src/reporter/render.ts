@@ -5,6 +5,7 @@ import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
 import { mutationSentence } from './notices.js';
+import { firstSentence } from './sentences.js';
 import { minutes, timelineTotals } from './timeline.js';
 import type { Gate } from '../shipper/index.js';
 
@@ -115,14 +116,7 @@ export function possibleBugs(facts: Facts) {
 }
 
 export function shortReason(reason: string): string {
-  const text = oneLine(reason);
-  const limit = 160;
-  const sentenceEnd = /[.!?](?=\s)/.exec(text)?.index;
-  if (sentenceEnd !== undefined && sentenceEnd < limit) return `${text.slice(0, sentenceEnd)}…`;
-  if (text.length <= limit) return text;
-  const boundary = text.lastIndexOf(' ', limit);
-  const firstSpace = text.indexOf(' ');
-  return boundary > 0 ? `${text.slice(0, boundary)}…` : firstSpace > 0 && firstSpace <= limit ? `${text.slice(0, firstSpace)}…` : '…';
+  return firstSentence(reason);
 }
 
 export function letGo(facts: Facts) {

@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type Log = (step: string, event: string, duration: number, error?: string) => void;
@@ -64,6 +64,24 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
     const elapsed = seconds > 0 ? ` (${String(seconds)}s)` : '';
     appendFileSync(file, `${clock}  ${role.padEnd(8)}  ${oneLine(message).replace(/\b(?:[a-f\d]{64}|[a-f\d]{40})\b/gi, (hash) => hash.slice(0, 12))}${elapsed}\n`);
   } };
+}
+
+// Called with the night-log lock held, after the other log writers have stopped.
+export function finishNightLog(file: string, reportName: string, written: boolean, start: number, end: number,
+  { judged, approvedTests, prs }: { judged: number; approvedTests: number; prs: number }) {
+  const status = written ? 'Report written:' : 'Report failed:';
+  const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const elapsed = Math.floor(Math.max(0, end - start) / 1000);
+  const length = `${String(Math.floor(elapsed / 3600))}h ${String(Math.floor(elapsed / 60) % 60)}m ${String(elapsed % 60)}s`;
+  const text = readFileSync(file, 'utf8');
+  const footer = /^\d{2}:\d{2}:\d{2} {2}system {4}Report (?:written|failed): /;
+  const lines = text.trimEnd().split('\n');
+  const last = lines.at(-1) ?? '';
+  if (footer.test(last) && last.includes(`  system    ${status} ${reportName};`)) return;
+  const body = footer.test(last) ? lines.slice(0, -1).join('\n') + '\n' : text;
+  const summary = `${clock.format(end)}  system    ${status} ${reportName}; shift ${clock.format(start)}–${clock.format(end)} local (${length}); ${counted(judged, 'survivor')} judged, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}.`;
+  writeFileSync(`${file}.tmp`, body + summary + '\n');
+  renameSync(`${file}.tmp`, file);
 }
 
 export function createLog(projectDir: string, kind: 'scout' | 'hunt' | 'ship' = 'scout'): Log {
