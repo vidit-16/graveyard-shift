@@ -72,21 +72,26 @@ describe('runner', () => {
     await expect(pending).resolves.toEqual({ stdout: '', stderr: '', code: 1, signal: null, cutOff: true });
   });
 
-  it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
+  it.each(['writer', 'reviewer', 'health', 'reporter'] as const)('launches the %s worker with the same lock and no inherited secrets or npm settings', async (role) => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
     vi.stubEnv('GH_TOKEN', 'not for Tirion');
+    vi.stubEnv('FIXTURE_API_KEY', 'not allowlisted');
+    vi.stubEnv('GS_TIRION_ENV', undefined);
     vi.stubEnv('GS_GITHUB_TOKEN', 'not for any worker');
     vi.stubEnv('GS_SONAR_TOKEN', 'also not for any worker');
     vi.stubEnv('USERPROFILE', 'profile root');
     try {
-      const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'writer' });
+      const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: role,
+        env: { REQUEST_SECRET: 'not allowlisted either' } });
       child.emit('close', 0, null);
       await filtered;
       const [, args, options] = spawn.mock.calls[0] ?? [];
       expect(args?.[0]).toMatch(/tirion-worker\.js$/);
-      expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), 'writer', 'tirion']);
+      expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), role, 'tirion']);
       expect(options?.env).toMatchObject({ USERPROFILE: 'profile root' });
       expect(options?.env).not.toHaveProperty('GH_TOKEN');
+      expect(options?.env).not.toHaveProperty('FIXTURE_API_KEY');
+      expect(options?.env).not.toHaveProperty('REQUEST_SECRET');
       expect(options?.env).not.toHaveProperty('GS_GITHUB_TOKEN');
       expect(options?.env).not.toHaveProperty('GS_SONAR_TOKEN');
       const command = createRunner(stateDir).run(request);
