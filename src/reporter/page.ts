@@ -5,8 +5,7 @@ import { fileLabel } from '../shipper/delivery.js';
 import { bugVerdicts } from '../reviewer/bug.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, shipmentHole, shortReason } from './render.js';
-import { firstSentence } from './sentences.js';
+import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, shipmentHole } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -147,7 +146,7 @@ function needs(facts: Facts) {
   }));
   for (const { key, label, verdict, reason } of facts.outcomes) {
     if (!attached.has(key) && (verdict === 'disputed' || verdict === 'unreviewed')) {
-      proposals.set(key, `${display(lineLocations(label))} (${verdict}): ${display(period(firstSentence(reason)))}`);
+      proposals.set(key, `${display(lineLocations(label))} (${verdict}): ${display(period(oneLine(reason)))}`);
     }
   }
   if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(proposals.size)} minimum.<ul>${list([...proposals.values()])}</ul>`);
@@ -206,7 +205,7 @@ function harmless(facts: Facts) {
   const entries = facts.outcomes.flatMap(({ key, verdict, label, reviewerReason, reason }) => {
     if (verdict !== 'equivalent' || seen.has(key)) return [];
     seen.add(key);
-    return [`${e(lineLocations(label))}: ${display(period(firstSentence(reviewerReason || reason)))}`];
+    return [`${e(lineLocations(label))}: ${display(period(oneLine(reviewerReason || reason)))}`];
   });
   return entries.length ? `<section><h2>Harmless (the change makes no difference)</h2>${more(entries, 1)}</section>` : '';
 }
@@ -216,7 +215,7 @@ function overruled(facts: Facts) {
     const recorded = rejections.flatMap((text) => /^Attempt \d+: Reviewer rejected: (.+)$/s.exec(text)?.[1] ?? []);
     // Attempt records include rejected bug and equivalence claims; older summaries only list rejected tests.
     const reasons = recorded.length ? recorded : reviewRejections ?? (verdict === 'rejected-by-reviewer' ? [reviewerReason || reason] : []);
-    return reasons.map((text) => `${lineLocations(label)}: ${period(shortReason(text))}`);
+    return reasons.map((text) => `${lineLocations(label)}: ${period(oneLine(text))}`);
   });
 }
 
@@ -311,7 +310,7 @@ function scorecard(facts: Facts, totals: string) {
   if (summary.bugClaims) rows.push(row('Bug claims', `${counted(summary.bugClaims, 'survivor')} had a bug claim recorded.`));
   if (summary.harmless) rows.push(row('Harmless', `${counted(summary.harmless, 'change')} made no difference.`));
   if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map(({ label, reviewerReason, reason }) =>
-    `${display(lineLocations(label))}: ${display(period(firstSentence(reviewerReason || reason)))}`), 0)}`));
+    `${display(lineLocations(label))}: ${display(period(oneLine(reviewerReason || reason)))}`), 0)}`));
   if (summary.disputed) rows.push(row('Disputed or waiting for review', `${counted(summary.disputed, 'survivor')} still needed a review or a decision.`));
   if (overrules) rows.push(row(`Third umpire overruled ${String(overrules)}`, `${counted(overrules, 'reviewer rejection')} across proposal attempts (tests or claims).`));
   const shipped = facts.shipping.filter(closed);

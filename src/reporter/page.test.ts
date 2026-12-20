@@ -8,7 +8,7 @@ import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
 import { frontStory, renderPage, standfirst, survivorScorecard } from './page.js';
-import { problems, renderReport, shortReason } from './render.js';
+import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
 
 function fixture(name: 'good' | 'bad' | 'rough'): Facts {
@@ -18,9 +18,26 @@ function fixture(name: 'good' | 'bad' | 'rough'): Facts {
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
 
 describe('the night edition', () => {
-  it.each(['St. John’s', 'J. R. Smith', 'v2.1.3', 'a 2.5-hour jump', 'file.ts', '`target?.x`', '11:30 p.m. local time'])('keeps the complete sentence around %s', (term) => {
-    const first = `This depends on ${term}, not the locale.`;
-    expect(shortReason(`${first} Another sentence.`)).toBe(first);
+  it('keeps complete afternoon prose, including abbreviations and case-sensitive names', () => {
+    // Verbatim prose excerpts from the afternoon outcomes, without the fenced examples.
+    const stJohns = 'When clocks in St. John’s rolled back across midnight, an interval whose endpoints are both October 31 at 11:30 p.m. returned November 1 as well. The current code compares timestamps, so it includes the first occurrence of November 1 midnight even though both endpoints fall on October 31.';
+    const utcDate = 'Without a context, addBusinessDays line 54 calls constructFrom(undefined, NaN), which falls through to new Date(NaN). A UTCDate input with a NaN amount therefore returns a plain Date, which contradicts the documented and typed ResultDate inferred from the arguments.';
+    const week = 'Passing weekStartsOn: 6 moves it to the next week, giving \'в следующее воскресенье в 12:00\', which matches the current code. This tests the intended rule that the explicit option overrides the locale default.';
+    const optionNames = 'roundingMethod and weekStartsOn are case-sensitive, e.g. in options passed to UTCDate helpers. UTCDate is not Date.';
+    const facts = fixture('rough');
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing prose fixture');
+    facts.outcomes = [
+      { ...outcome, verdict: 'possible-bug', reason: stJohns },
+      { ...outcome, key: 'utc', verdict: 'disputed', reason: utcDate },
+      { ...outcome, key: 'week', verdict: 'equivalent', reviewerReason: week },
+      { ...outcome, key: 'options', verdict: 'unrealistic', reviewerReason: optionNames },
+    ];
+    const html = renderPage(facts);
+    expect(html).toContain(stJohns);
+    expect(html).toContain(utcDate);
+    expect(html).toContain(week.replaceAll("'", '&#39;'));
+    expect(html).toContain(optionNames);
   });
 
   it('groups proposals once and escapes inline code in prose', () => {
@@ -255,7 +272,7 @@ describe('the night edition', () => {
     expect(wrong).toContain('isAfter line 3: The assertion checks the mock rather than the real return value.');
     expect(html).not.toContain('The new test passed without noticing the mutation.');
     expect(html.match(/The assertion checks the mock/g)).toHaveLength(1);
-    expect(html).not.toContain('It cannot support the claim.');
+    expect(html).toContain('It cannot support the claim.');
   });
 
   it.each([

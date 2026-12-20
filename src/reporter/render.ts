@@ -5,7 +5,6 @@ import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
 import { mutationSentence } from './notices.js';
-import { firstSentence } from './sentences.js';
 import { minutes, timelineTotals } from './timeline.js';
 import type { Gate } from '../shipper/index.js';
 
@@ -146,7 +145,7 @@ export function bugRecords(facts: Facts) {
     if (verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
       settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${sentence(reason)}${receiptLink(outcome)}`);
     } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${sentence(reason)}${receiptLink(outcome)}`);
-    else if (verdict === 'possible-bug') other.push(`${name} — not settled (older run): ${escapeHtml(firstSentence(oneLine(reason.split('```', 1)[0] ?? reason)))}`);
+    else if (verdict === 'possible-bug') other.push(`${name} — not settled (older run): ${escapeHtml(oneLine(reason))}`);
     else if (verdict === 'not-reproduced') other.push(`${name} — not reproduced: the assertion passed on current code.${receiptLink(outcome)}`);
     for (const receipt of outcome.receipts ?? []) {
       const anchor = receiptAnchor(receipt.id);
@@ -160,15 +159,11 @@ export function bugRecords(facts: Facts) {
   return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...receipts.values()].filter(Boolean).join('\n');
 }
 
-export function shortReason(reason: string): string {
-  return firstSentence(reason);
-}
-
 export function letGo(facts: Facts) {
   return (['equivalent', 'unrealistic', 'rejected-by-reviewer', 'stubborn'] as const).map((verdict) => {
     const items = facts.outcomes.filter((outcome) => outcome.verdict === verdict);
     return { verdict, count: items.length, reasons: verdict === 'unrealistic' || verdict === 'rejected-by-reviewer'
-      ? items.map(({ label, reviewerReason }) => `${label}: ${reviewerReason ? shortReason(reviewerReason) : 'No reviewer reason recorded.'}`) : [] };
+      ? items.map(({ label, reviewerReason }) => `${label}: ${reviewerReason ? oneLine(reviewerReason) : 'No reviewer reason recorded.'}`) : [] };
   });
 }
 
