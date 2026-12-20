@@ -58,15 +58,23 @@ function testReport(cwd: string, testFile?: string) {
 function readTestReport(report: string) {
   const json = JSON.parse(readFileSync(report, 'utf8')) as {
     testResults: { name?: string; status?: string; message?: string;
-      assertionResults: { status: string; fullName: string; failureMessages?: string[] }[] }[];
+      assertionResults: { status: string; fullName: string; ancestorTitles?: string[]; title?: string; failureMessages?: string[] }[] }[];
   };
   const passed: string[] = [];
+  const filterNames = new Map<string, Set<string>>();
   const failures: string[] = [];
   for (const suite of json.testResults) {
     let failed = false;
-    for (const { status, fullName, failureMessages } of suite.assertionResults) {
+    for (const { status, fullName, ancestorTitles, title, failureMessages } of suite.assertionResults) {
       if (typeof status !== 'string' || typeof fullName !== 'string') throw new Error('Invalid Vitest JSON assertion result.');
-      if (status === 'passed') passed.push(fullName);
+      if (status === 'passed') {
+        passed.push(fullName);
+        // The JSON reporter joins titles with spaces, but Vitest 5 filters on the
+        // hierarchy joined with " > ". Use the original components, not split(fullName).
+        const names = filterNames.get(fullName) ?? new Set<string>();
+        names.add(ancestorTitles && title !== undefined ? [...ancestorTitles, title].join(' > ') : fullName);
+        filterNames.set(fullName, names);
+      }
       if (status === 'failed') {
         failed = true;
         failures.push(`${fullName}: ${failureMessages?.join('\n') || 'No error details reported.'}`);
@@ -74,7 +82,7 @@ function readTestReport(report: string) {
     }
     if (!failed && suite.status === 'failed' && suite.message) failures.push(`${suite.name ?? 'Test file'}: ${suite.message}`);
   }
-  return { passed, failure: failures.join('\n') };
+  return { passed, filterNames, failure: failures.join('\n') };
 }
 
 async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string, options: string[] = []) {
@@ -123,7 +131,7 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const problem = diffProblem(patch) ?? testContentProblem(patch, cwd, testFile);
   if (problem) return reject('diff', problem);
 
-  const { passed, failure } = await checkTests(test, cwd, testFile);
+  const { passed, filterNames, failure } = await checkTests(test, cwd, testFile);
   if (failure) return reject('test', failure);
   const before = new Set(baseline);
   // If the suite contains duplicate names, still require every previous occurrence to pass.
@@ -140,7 +148,8 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   if (newTests.length === 0) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
   // Escape each UTF-16 unit for a literal name match, including Windows shell-sensitive characters.
   const literal = (name: string) => name.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
-  const assertions = await checkTests(test, cwd, testFile, ['--expect.requireAssertions', `--testNamePattern=^(?:${newTests.map(literal).join('|')})$`]);
+  const patterns = new Set(newTests.flatMap((name) => [...(filterNames.get(name) ?? [name])]));
+  const assertions = await checkTests(test, cwd, testFile, ['--expect.requireAssertions', `--testNamePattern=^(?:${[...patterns].map(literal).join('|')})$`]);
   if (assertions.failure) return reject('test', assertions.failure);
   const asserted = new Set(assertions.passed);
   if (newTests.some((name) => !asserted.has(name))) return reject('test', 'New tests did not run with assertions required.');

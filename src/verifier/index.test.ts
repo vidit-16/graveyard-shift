@@ -1,6 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Command } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
@@ -29,6 +31,47 @@ const report = (status: string) => JSON.stringify({ files: { 'src\\add\\index.ts
   { ...mutation, status: 'Killed', location: { ...mutation.location, end: { line: 9, column: 8 } } },
   { ...mutation, status },
 ] } } });
+
+const exec = promisify(execFile);
+const vitest = resolve('node_modules/vitest/vitest.mjs');
+
+it.each([
+  ['passes a real assertion', 'expect(add(50, 1)).toBe(51);', 'mutant', 'was Survived'],
+  ['rejects an assertion-free test', 'add(50, 1);', 'test', 'expected any number of assertion'],
+] as const)('%s in a nested Vitest suite with special characters', async (_name, body, failedCheck, evidence) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gs-verifier-vitest-'));
+  try {
+    const config = 'vitest.stryker.config.mjs';
+    const reportFile = join(dir, 'mutation.json');
+    const before = ["import { add } from './index';", "describe('outer suite [50%]', () => {",
+      "  describe('inner > suite (é)', () => {", "    it('existing smoke test', () => { add(1, 1); });"];
+    const addedLine = `    it('adds "one" to $50 [a-z].*? and \\'two\\'', () => { ${body} });`;
+    const after = ['  });', '});'];
+    mkdirSync(dirname(join(dir, testFile)), { recursive: true });
+    writeFileSync(join(dir, survivor.file), 'export const add = (a: number, b: number) => a + b;\n');
+    writeFileSync(join(dir, testFile), [...before, addedLine, ...after, ''].join('\n'));
+    writeFileSync(join(dir, config), "export default { envDir: false, test: { globals: true, include: ['**/test.ts'] } };\n");
+    const run = vi.fn(async ({ command, args, cwd }: Command) => {
+      if (command === 'git') {
+        if (args.includes('--name-only')) return `${testFile}\0`;
+        if (args[0] === 'diff') return ['@@ -1,6 +1,7 @@', ...before.map((line) => ` ${line}`),
+          `+${addedLine}`, ...after.map((line) => ` ${line}`), ''].join('\n');
+        return '';
+      }
+      if (args.includes('stryker')) {
+        // Stop at the mutation check: both Vitest runs above it are real.
+        writeFileSync(reportFile, report('Survived'));
+        return '';
+      }
+      return (await exec(process.execPath, [vitest, ...args.slice(1)], { cwd })).stdout;
+    });
+    const result = await verify({ run }, dir, `npx vitest run -c ${config}`, survivor, reportFile,
+      ['outer suite [50%] inner > suite (é) existing smoke test']);
+    expect(result).toMatchObject({ verdict: 'rejected', failedCheck });
+    expect(result.evidence).toContain(evidence);
+    expect(run.mock.calls.filter(([{ args }]) => args[0] === 'vitest')).toHaveLength(2);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+}, 19_000);
 
 describe('Verifier', () => {
   let dir: string;
