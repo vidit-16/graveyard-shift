@@ -3,11 +3,12 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadEnv, parseScoutSettings } from '../config.js';
-import { verifyLedger } from '../ledger.js';
+import { ledgerPath, verifyLedger } from '../ledger.js';
 import { nightLabel } from '../scout/log.js';
 import type { Fetch } from '../shipper/remote.js';
 import { checkGitHub } from './github.js';
 import { metrics, readNightLog } from './log.js';
+import { parityPaths } from './paths.js';
 import { checkOutcomeTotals, compareVerdicts, ledgerRecords, parseReport } from './records.js';
 
 const datePattern = /^\d{4}-\d\d-\d\d$/;
@@ -18,7 +19,7 @@ function latestReport(runs: string) {
     /^report-\d{4}-\d\d-\d\d(?:-[\w-]+)?\.json$/.test(entry.name))
     .map(({ name }) => name).sort((a, b) => b.localeCompare(a))[0];
   if (!latest) throw new Error('No dated report JSON in runs/.');
-  return join(runs, latest);
+  return latest;
 }
 
 export async function main(args = process.argv.slice(2), cwd = process.cwd(), fetcher: Fetch = fetch): Promise<number> {
@@ -32,19 +33,26 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
   try {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       log: { type: 'string' }, report: { type: 'string' }, ledger: { type: 'string' },
-      'state-dir': { type: 'string' }, offline: { type: 'boolean' },
+      'state-dir': { type: 'string' }, offline: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     } });
+    if (values.help) {
+      print('Usage: npm run parity -- [YYYY-MM-DD] [--offline] [--report FILE] [--log FILE] [--ledger FILE] [--state-dir DIR]');
+      print('Paths must stay inside the crew folder (including runs/ and local state) or a folder named in .env (GS_PARITY_ROOTS or GS_STATE_DIR).');
+      print('Relative paths start at the crew folder. Parent (..) segments and links outside the allowed folder are not permitted.');
+      return 0;
+    }
     const [date] = positionals;
     if (positionals.length > 1 || (date !== undefined && !datePattern.test(date))) throw new Error('Expected one optional date (YYYY-MM-DD).');
     loadEnv('.env', cwd);
     const scout = parseScoutSettings(env, cwd);
+    const allowedPath = parityPaths(cwd);
     const runs = join(cwd, 'runs');
-    const reportFile = values.report !== undefined ? resolve(cwd, values.report)
-      : date ? join(runs, `report-${nightLabel(date, scout.target)}.json`) : latestReport(runs);
+    const reportPath = values.report ?? (date ? join(runs, `report-${nightLabel(date, scout.target)}.json`)
+      : join(runs, latestReport(allowedPath(runs, 'runs/'))));
+    const reportFile = allowedPath(reportPath, '--report');
     const report = parseReport(readFileSync(reportFile, 'utf8'));
     if (date !== undefined && date !== report.date) throw new Error(`Requested ${date} but the report is for ${report.date}.`);
-    const logFile = values.log !== undefined ? resolve(cwd, values.log)
-      : join(dirname(reportFile), `night-${nightLabel(report.date, report.target)}.log`);
+    const logFile = allowedPath(values.log ?? join(dirname(resolve(cwd, reportPath)), `night-${nightLabel(report.date, report.target)}.log`), '--log');
     const checks: boolean[] = [];
     const check = (name: string, issues: string[], success = 'ok', note = '') => {
       print(`${name}: ${issues.length ? issues.join('; ') : success}${note}`);
@@ -54,8 +62,13 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
       try { return { data: run() }; }
       catch (error) { return { error: errorMessage(error) }; }
     };
-    const ledger = attempt(() => verifyLedger(values['state-dir'] === undefined ? scout.stateDir : resolve(cwd, values['state-dir']),
-      values.ledger === undefined ? {} : { file: resolve(cwd, values.ledger) }));
+    const ledger = attempt(() => {
+      const state = values['state-dir'] ?? scout.stateDir;
+      if (values['state-dir'] !== undefined || values.ledger === undefined) allowedPath(state, '--state-dir');
+      const file = allowedPath(values.ledger ?? ledgerPath(resolve(cwd, state)), '--ledger');
+      for (const suffix of ['-wal', '-shm', '-journal']) allowedPath(file + suffix, '--ledger');
+      return verifyLedger(state, { file });
+    });
     check('Ledger', ledger.data ? [] : [ledger.error], ledger.data ? `ok (${String(ledger.data.count)} entries)` : 'ok');
     const proof = ledger.data ? attempt(() => ledgerRecords(ledger.data.entries, report)) : { error: 'ledger did not verify' };
     const log = attempt(() => readNightLog(readFileSync(logFile, 'utf8'), report.date));

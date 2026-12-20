@@ -25,6 +25,16 @@ it('denies every hook payload using the same Node executable, including a script
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it.each([
+  ['.env.production', false], ['src/.gitignore', false], ['.ssh', false], ['.aws/config', false],
+  ['saved.env.txt', true], ['src/backup.git.txt', true], ['src/myCredentials.txt', false],
+  ['src/mySECRET.txt', false], ['src/myToken.txt', false], ['src/myPassword.txt', false],
+  ['src/myprivate-key.txt', false], ['src/myprivate_key.txt', false], ['src/privatekey.txt', true],
+])('preserves prefix-only and anywhere-sensitive path matching for %s', (path, visible) => {
+  const { denied } = parseRefusals(`tool: read_slice, ${path}, denied: private reason`, (value) => value);
+  expect(denied).toEqual([visible ? { tool: 'read_slice', path } : { tool: 'read_slice' }]);
+});
+
 it('parses both refusal formats and never emits absolute paths, credentials, commands, or raw reasons', () => {
   const stderr = [
     'tool: glob, **/@date-fns/tz/package.json, denied: private reason',

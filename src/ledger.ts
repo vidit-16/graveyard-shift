@@ -14,7 +14,7 @@ import type { ModelCall } from './night/limits.js';
 import type { ShipResult } from './shipper/index.js';
 import { verifierChecks } from './verifier/index.js';
 
-const ledgerPath = (stateDir: string) => join(stateDir, 'proof-ledger.sqlite');
+export const ledgerPath = (stateDir: string) => join(stateDir, 'proof-ledger.sqlite');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 const actions: Record<Outcome['verdict'], PromotionDecisionKind> = {

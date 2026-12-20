@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +7,13 @@ import type { Outcome } from '../hunt/results.js';
 import { openProofLedger, recordShipment, recordVerdict, verifyLedger } from '../ledger.js';
 import type { Fetch } from '../shipper/remote.js';
 import { main } from './cli.js';
+
+const links = vi.hoisted(() => new Map<string, string>());
+vi.mock('node:fs', async (load) => {
+  const fs = await load<typeof import('node:fs')>();
+  // Model junction resolution without needing permission to create reparse points on Windows.
+  return { ...fs, realpathSync: (path: string) => fs.realpathSync(links.get(path) ?? path) };
+});
 
 const date = '2026-12-20';
 const metrics = { judged: 2, approvedTests: 2, prs: 1, killed: 1 };
@@ -69,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  links.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -174,6 +182,68 @@ it('accepts explicit paths and does not create a missing ledger', async () => {
   expect(await main([date, '--offline', '--ledger', ledger, '--report', `runs/report-${date}.json`, '--log', `runs/night-${date}.log`], dir)).toBe(1);
   expect(existsSync(ledger)).toBe(false);
   expect(print).toHaveBeenCalledWith(expect.stringContaining('Ledger: No proof ledger'));
+});
+
+it('documents the path boundary without reading any run artifacts', async () => {
+  rmSync(join(dir, 'runs'), { recursive: true });
+  expect(await main(['--help'], dir)).toBe(0);
+  expect(print).toHaveBeenCalledWith(expect.stringContaining('crew folder (including runs/ and local state)'));
+});
+
+it.each(['--report', '--log', '--ledger', '--state-dir'])('rejects parent segments and external absolute paths for %s', async (option) => {
+  for (const path of ['runs/../state', join(dir + '-other', 'artifact')]) {
+    expect(await main(['--offline', option, path], dir)).toBe(1);
+    expect(print).toHaveBeenCalledWith(expect.stringContaining(`${option} must be`));
+    print.mockClear();
+  }
+});
+
+it('rejects escaping links for explicit paths and the default runs and state directories', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'gs-parity-outside-'));
+  const reportName = `report-${date}.json`;
+  const logName = `night-${date}.log`;
+  try {
+    copyFileSync(join(dir, 'runs', reportName), join(outside, reportName));
+    writeFileSync(join(outside, logName), lines);
+    const link = join(dir, 'copy');
+    mkdirSync(link);
+    links.set(link, outside);
+    for (const [option, path] of [['--report', join(link, reportName)], ['--log', join(link, logName)],
+      ['--ledger', join(link, 'proof-ledger.sqlite')], ['--state-dir', link]] as const) {
+      expect(await main(['--offline', option, path], dir)).toBe(1);
+      expect(print).toHaveBeenCalledWith(expect.stringContaining(`${option} follows a link outside`));
+    }
+    vi.stubEnv('GS_STATE_DIR', link);
+    print.mockClear();
+    expect(await offline()).toBe(1);
+    expect(print).toHaveBeenCalledWith(expect.stringContaining('--state-dir follows a link outside'));
+    links.set(join(dir, 'runs'), outside);
+    expect(await offline()).toBe(1);
+    expect(print).toHaveBeenCalledWith(expect.stringContaining('runs/ follows a link outside'));
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+it('accepts in-folder links and external copies named in .env, not a shell-only override', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'gs-parity-copy-'));
+  const reportName = `report-${date}.json`;
+  const logName = `night-${date}.log`;
+  const ledger = join(outside, 'proof-ledger.sqlite');
+  try {
+    copyFileSync(join(dir, 'runs', reportName), join(outside, reportName));
+    writeFileSync(join(outside, logName), lines);
+    copyFileSync(join(state, 'proof-ledger.sqlite'), ledger);
+    mkdirSync(join(dir, 'copy'));
+    links.set(join(dir, 'copy'), join(dir, 'runs'));
+    expect(await main(['--offline', '--report', join('copy', reportName)], dir)).toBe(0);
+    const args = ['--offline', '--report', join(outside, reportName), '--ledger', ledger];
+    vi.stubEnv('GS_PARITY_ROOTS', outside);
+    expect(await main(args, dir)).toBe(1);
+    writeFileSync(join(dir, '.env'), `GS_PARITY_ROOTS='${outside}'\n`);
+    expect(await main(args, dir)).toBe(0);
+    writeFileSync(join(dir, '.env'), `GS_STATE_DIR='${outside}'\n`);
+    vi.stubEnv('GS_STATE_DIR', outside);
+    expect(await offline()).toBe(0);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
 function remote({ bad = false, missing = false, stale = false } = {}) {

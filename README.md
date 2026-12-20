@@ -28,6 +28,12 @@ Analyst writes `analysis.json` in the state directory. It ranks by `2 × commits
 
 Read `runs/night-YYYY-MM-DD.log` during the shift. The morning reports are `runs/report-YYYY-MM-DD.json`, `.md`, and `.html`; a non-default target adds its name to the filename. Open the HTML for a one-page offline summary, or regenerate it from saved facts with `npm run report-page -- <report.json>`. The report only gives an after score if it can rerun a comparable set of mutants with all shipped tests applied together. Prior open and merged PRs are excluded; if GitHub cannot confirm a previous PR’s status, its survivors are conservatively left alone and the report says why. The report counts started, finished and unfinished survivors. It lists unresolved account problems first under **Needs you**, and recovered account problems, pauses, restarts and unfinished reasons under **What went wrong**. The last proof receipt seals all three reports and the night log; use `npm run verify-ledger` in the same state directory configuration to verify the chain.
 
+### Check report parity
+
+Run `npm run parity -- [YYYY-MM-DD]` from the crew folder. By default it checks the latest dated JSON report in `runs/`, the matching night log beside it, and the ledger in `GS_STATE_DIR` (default `.graveyard/`). It compares the closing totals and shift time with the report and ledger. Use `--offline` to skip GitHub and SonarQube checks, or `--help` for the options.
+
+`--report`, `--log`, `--ledger`, and `--state-dir` may point inside the crew folder, including `runs/` and local state. Relative paths start at the crew folder. Paths with `..` segments and links that lead outside the allowed folder are rejected. To audit a separate copy, name its existing directory in the crew’s `.env` with `GS_PARITY_ROOTS` (separate directories with `;` on Windows or `:` on Unix), then pass the copied files by path. An external state directory can also be named with `GS_STATE_DIR` in `.env`. Name the directories directly, not via a link; shell-only environment overrides do not grant access to external folders.
+
 ## Hunt
 
 `npm run hunt -- --limit 4` picks up to four unfinished Scout survivors (the default limit is three). On Windows use `npm.cmd` in place of `npm`. Configure Hunt in the environment or in `.env`:

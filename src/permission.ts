@@ -15,7 +15,7 @@ function relativePath(path: string, redact: (text: string) => string) {
   const quote = text[0];
   const clean = text.length >= 2 && (quote === '"' || quote === "'") && text.endsWith(quote) ? text.slice(1, -1) : text;
   if (!clean || clean.length > 200 || /^[~/]/.test(clean) || !/^[\w@./*?{}+ -]+$/.test(clean) ||
-      clean.split('/').some((part) => /^(?:\.env|\.git|\.ssh|\.aws)|credential|secret|token|password|private[-_]key/i.test(part)) || redact(clean) !== clean) return undefined;
+      clean.split('/').some((part) => /(?:^(?:\.env|\.git|\.ssh|\.aws)|credential|secret|token|password|private[-_]key)/i.test(part)) || redact(clean) !== clean) return undefined;
   return clean;
 }
 
