@@ -367,7 +367,7 @@ describe('the night edition', () => {
       expect(() => renderSavedReport(join(cwd, 'report.html'))).toThrow('Usage:');
       expect(readFileSync(input, 'utf8')).toBe(json);
       expect(readFileSync(ledger, 'utf8')).toBe('ledger placeholder');
-      expect(readdirSync(cwd).sort()).toEqual(['proof-ledger.sqlite', 'report.html', 'report.json']);
+      expect(readdirSync(cwd).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)).toEqual(['proof-ledger.sqlite', 'report.html', 'report.json']);
     } finally { rmSync(cwd, { force: true, recursive: true }); }
   });
 });

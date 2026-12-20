@@ -48,7 +48,7 @@ describe('mutation batches', () => {
         writeFileSync(file, '');
       }
       mkdirSync(join(root, 'src', 'not-a-file', 'index.ts'), { recursive: true });
-      expect(matchingFiles(root, loadTarget(process.cwd(), 'date-fns').mutate).sort())
+      expect(matchingFiles(root, loadTarget(process.cwd(), 'date-fns').mutate).sort((a, b) => a < b ? -1 : a > b ? 1 : 0))
         .toEqual(['src/a/index.ts', 'src/index.ts']);
     } finally {
       rmSync(root, { recursive: true, force: true });

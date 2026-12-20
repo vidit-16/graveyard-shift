@@ -41,7 +41,9 @@ describe('Verifier', () => {
 
   function runWith(failure?: FailedCheck, { mutationError = false, patch = added,
     survivorUnderTest = survivor, reportJson = report(failure === 'mutant' ? 'Survived' : 'Killed'),
-    results = vitestReport([...baseline, 'add new case']) } = {}) {
+    results = vitestReport([...baseline, 'add new case']), repeatResults = results,
+    onPassingTests }: { mutationError?: boolean; patch?: string; survivorUnderTest?: Survivor; reportJson?: string;
+      results?: string; repeatResults?: string; onPassingTests?: (names: string[]) => void } = {}) {
     let vitestRuns = 0;
     const run = vi.fn(async ({ command, args, env }: Command) => {
       await Promise.resolve();
@@ -64,11 +66,11 @@ describe('Verifier', () => {
           throw new Error('JSON report written to disk');
         }
         const output = args.find((arg) => arg.startsWith('--outputFile='));
-        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), results);
+        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), vitestRuns === 1 ? results : repeatResults);
       }
       return '';
     });
-    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivorUnderTest, reportFile, baseline) };
+    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivorUnderTest, reportFile, baseline, [], false, onPassingTests) };
   }
 
   it('matches the exact mutant and not another kill on that line', () => {
@@ -87,6 +89,19 @@ describe('Verifier', () => {
     expect(calls[5]?.args.slice(-2)).toEqual(['--', survivor.file]);
     expect(calls.filter(({ args }) => args[0] === 'vitest' && args.at(-1) === testFile)).toHaveLength(21);
     expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts', '--reporter=json', '--outputFile=node_modules/.graveyard-vitest.json']);
+  });
+
+  it('recognizes the same passing names in a different discovery order without locale collation', async () => {
+    const collate = vi.spyOn(String.prototype, 'localeCompare').mockReturnValue(0);
+    const names = [...baseline, 'Zebra', 'äpfel', 'Apple'];
+    const reversed = [...names].reverse();
+    const onPassingTests = vi.fn<(names: string[]) => void>();
+    try {
+      await runWith(undefined, { results: vitestReport(names), repeatResults: vitestReport(reversed), onPassingTests }).result;
+      const usedLocale = collate.mock.calls.length;
+      expect(usedLocale).toBe(0);
+      expect(onPassingTests).toHaveBeenCalledExactlyOnceWith(reversed);
+    } finally { collate.mockRestore(); }
   });
 
   it.each([

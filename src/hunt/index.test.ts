@@ -309,7 +309,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     const second = { ...first, endColumn: first.endColumn + 1, replacement: 'aVeryLongExpressionThatEndsTwo' };
     const forward = survivorLabels([first, second]);
     const reverse = survivorLabels([second, first]);
-    const keys = [first, second].map(survivorKey).sort();
+    const keys = [first, second].map(survivorKey).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
     expect(keys.map(forward)).toEqual(['add 10:4 → aVeryLongExpress…', 'add 10:4 → aVeryLongExpress… #2']);
     expect(keys.map(reverse)).toEqual(keys.map(forward));
   });

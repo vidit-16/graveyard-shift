@@ -20,7 +20,7 @@ describe('Scout logs', () => {
     first('prepare', 'finished', 10);
     second('prepare', 'replayed', 0);
     const runs = join(dir, 'runs');
-    const files = readdirSync(runs).sort();
+    const files = readdirSync(runs).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
     expect(files).toEqual(['2026-01-01T00-00-00.000Z-scout.log', '2026-01-01T00-00-00.001Z-scout.log']);
     const log = readFileSync(join(runs, files[0] ?? ''), 'utf8').trimEnd().split('\n');
     expect(log).toHaveLength(2);

@@ -160,14 +160,16 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const killed = siblings.filter((item) => statusFor(mutationReport, item) === 'Killed').map(survivorKey);
   if (requireAll && killed.length !== others.length) return reject('mutant', 'Not all claimed survivors were Killed.');
 
-  const originalNames = onPassingTests ? [...passed].sort() : [];
+  // Match the default UTF-16 code-unit order regardless of locale.
+  const compareNames = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const originalNames = onPassingTests ? [...passed].sort(compareNames) : [];
   for (let run = 1; run <= 20; run++) {
     const repeat = await checkTests(test, cwd, testFile);
     if (repeat.failure) return reject('repeat', `Run ${String(run)}/20 failed:\n${repeat.failure}`);
     if (run === 20) {
       // Reuse only a consistent passing-test list. If discovery varies, the
       // caller still takes a fresh inventory after full verification.
-      const names = [...repeat.passed].sort();
+      const names = [...repeat.passed].sort(compareNames);
       if (names.length === passed.length && names.every((name, index) => name === originalNames[index])) onPassingTests?.(repeat.passed);
     }
   }
