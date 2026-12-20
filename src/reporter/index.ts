@@ -23,10 +23,13 @@ const digest = (text: string | Buffer) => createHash('sha256').update(text).dige
 const json = (data: Facts) => JSON.stringify(data, (_key, value: unknown) => typeof value === 'string' ? redactSignInFile(value) : value, 2) + '\n';
 
 function publish(file: string, text: string) {
+  // A replay after the files were published must preserve their publication time and seal.
+  const hash = digest(text);
+  if (existsSync(file) && digest(readFileSync(file)) === hash) return { hash, written: false };
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(`${file}.tmp`, text);
   renameSync(`${file}.tmp`, file);
-  return digest(text);
+  return { hash, written: true };
 }
 
 async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner) {
@@ -90,9 +93,10 @@ async function writeReport(cwd: string, { stateDir, name, target, ship }: NightS
     const reportJson = publish(`${reports}.json`, json(final));
     const reportMarkdown = publish(`${reports}.md`, renderReport(final));
     const reportHtml = publish(`${reports}.html`, renderPage(final));
-    finishNightLog(night.file, basename(`${reports}.html`), true, shift.start, Date.now(), final.counts);
+    const republished = reportJson.written || reportMarkdown.written || reportHtml.written;
+    finishNightLog(night.file, { reportName: basename(`${reports}.html`), republished }, shift.start, Math.max(final.finished, Date.now()), final.counts);
     const nightLog = digest(readFileSync(night.file));
-    const hashes = { reportJson, reportMarkdown, reportHtml, nightLog };
+    const hashes = { reportJson: reportJson.hash, reportMarkdown: reportMarkdown.hash, reportHtml: reportHtml.hash, nightLog };
     recordReport(stateDir, name, shift.date, hashes);
     return hashes;
   });

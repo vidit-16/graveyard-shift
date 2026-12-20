@@ -67,19 +67,22 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
 }
 
 // Called with the night-log lock held, after the other log writers have stopped.
-export function finishNightLog(file: string, reportName: string, written: boolean, start: number, end: number,
+export function finishNightLog(file: string, result: { reportName: string; republished?: boolean } | { failure: string }, start: number, end: number,
   { judged, approvedTests, prs, killed }: { judged: number; approvedTests: number; prs: number; killed: number }) {
-  const status = written ? 'Report written:' : 'Report failed:';
+  const status = 'reportName' in result ? `Night over: ${result.reportName} written; exit status 0`
+    : `Report failed: ${oneLine(result.failure) || 'Reporter did not finish'}; exit status 1`;
   const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const elapsed = Math.floor(Math.max(0, end - start) / 1000);
   const length = `${String(Math.floor(elapsed / 3600))}h ${String(Math.floor(elapsed / 60) % 60)}m ${String(elapsed % 60)}s`;
   const text = readFileSync(file, 'utf8');
-  const footer = /^\d{2}:\d{2}:\d{2} {2}system {4}Report (?:written|failed): /;
+  const footer = /^\d{2}:\d{2}:\d{2} {2}system {4}(?:Night over|Report (?:written|failed)): /;
   const lines = text.trimEnd().split('\n');
-  const last = lines.at(-1) ?? '';
-  if (footer.test(last) && last.includes(`  system    ${status} ${reportName};`)) return;
-  const body = footer.test(last) ? lines.slice(0, -1).join('\n') + '\n' : text;
-  const summary = `${clock.format(end)}  system    ${status} ${reportName}; shift ${clock.format(start)}–${clock.format(end)} local (${length}); ${counted(judged, 'survivor')} judged, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}, ${counted(killed, 'mutant')} killed.`;
+  const closing = footer.test(lines.at(-1) ?? '') ? lines.pop() : undefined;
+  const totals = `${counted(judged, 'survivor')} judged, ${counted(killed, 'mutant')} killed, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}.`;
+  if (closing?.slice(20).startsWith(`${status}; shift `) && closing.endsWith(`; ${totals}`) &&
+      !('republished' in result && result.republished)) return;
+  const body = lines.join('\n') + '\n';
+  const summary = `${clock.format(end)}  system    ${status}; shift ${clock.format(start)}–${clock.format(end)} local (${length}); ${totals}`;
   writeFileSync(`${file}.tmp`, body + summary + '\n');
   renameSync(`${file}.tmp`, file);
 }

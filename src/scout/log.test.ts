@@ -59,12 +59,14 @@ describe('Scout logs', () => {
     const start = new Date(2026, 0, 15, 23, 0, 0).getTime();
     const end = start + 3_662_000;
     const counts = { judged: 84, approvedTests: 23, prs: 23, killed: 53 };
-    finishNightLog(night.file, 'report.html', true, start, end, counts);
-    finishNightLog(night.file, 'report.html', false, start, end, counts);
-    finishNightLog(night.file, 'report.html', false, start, end + 5_000, counts);
+    finishNightLog(night.file, { reportName: 'report.html' }, start, end, counts);
+    expect(readFileSync(night.file, 'utf8').trimEnd().split('\n').at(-1)).toBe(
+      '00:01:02  system    Night over: report.html written; exit status 0; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 53 mutants killed, 23 tests approved, 23 PRs.');
+    finishNightLog(night.file, { failure: 'disk write\nfailed' }, start, end, counts);
+    finishNightLog(night.file, { failure: 'disk write failed' }, start, end + 5_000, counts);
     expect(readFileSync(night.file, 'utf8').trimEnd().split('\n').slice(1)).toEqual([
       expect.stringContaining('still working'),
-      '00:01:02  system    Report failed: report.html; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 23 tests approved, 23 PRs, 53 mutants killed.',
+      '00:01:02  system    Report failed: disk write failed; exit status 1; shift 23:00:00–00:01:02 local (1h 1m 2s); 84 survivors judged, 53 mutants killed, 23 tests approved, 23 PRs.',
     ]);
   });
 

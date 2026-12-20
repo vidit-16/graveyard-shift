@@ -29,7 +29,7 @@ export type NightServices = {
   execute: (job: Job) => Promise<PhaseResult>;
   log(date: string, message: string): void;
   heartbeat(date: string): Promise<() => Promise<void>>;
-  reportFailed?: (shift: Shift) => Promise<void>;
+  reportFailed?: (shift: Shift, reason: string) => Promise<void>;
   monitor?: (date: string, probe: () => Promise<boolean>) => () => Promise<void>;
   afterStep?: (id: string) => void;
 };
@@ -121,7 +121,10 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         continue;
       }
       if (phase === 'ship') await pushAttention(id);
-      return save(id, () => ({ ...result, phaseFinished: services.now() }));
+      const completedPhase = { ...result, phaseFinished: services.now() };
+      if (phase !== 'reporter') return save(id, () => completedPhase);
+      await saveAfterSeal(journal, id, completedPhase, services.afterStep);
+      return completedPhase;
     }
     if (phase === 'ship' && lastReason?.includes('Remote Git push failed.')) await pushAttention(id, lastReason);
     return save(id, () => null);
@@ -188,6 +191,28 @@ async function activeDate(options: NightOptions, today: string) {
   return starts.find((row) => !finished.has(row.epochId))?.epochId ?? today;
 }
 
+async function saveAfterSeal(journal: ScoutJournal, id: string, value: JsonValue, after?: NightServices['afterStep']) {
+  const saved: string[] = [];
+  try { await nightStep(journal, id, () => value, (step) => { saved.push(step); }); }
+  catch (error) {
+    // Bookkeeping must not change the exit status already recorded in the log.
+    console.warn(`Could not save ${id} after sealing the night log: ${nightStartError(error)}`);
+  }
+  for (const step of saved) after?.(step);
+}
+
+async function reporterFailure(journal: ScoutJournal) {
+  let lastAttempt = 0;
+  let lastStep: string | undefined;
+  for (const step of await journal.completedSteps()) {
+    const match = /^reporter:attempt:(\d+):failure$/.exec(step);
+    const attempt = Number(match?.[1]);
+    if (attempt > lastAttempt) { lastAttempt = attempt; lastStep = step; }
+  }
+  const failure = lastStep ? await journal.completedResult(lastStep) as { reason?: string } | undefined : undefined;
+  return failure?.reason || 'Reporter did not finish';
+}
+
 export async function runNight(options: NightOptions, services: NightServices): Promise<'finished' | 'already finished' | 'report unavailable'> {
   mkdirSync(options.stateDir, { recursive: true });
   const release = acquireLock(join(options.stateDir, 'night-owner.sqlite'));
@@ -206,7 +231,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
       // A crash after the final report failure must not append a restart or heartbeat after its footer.
       if (previous && await journal.completedResult('reporter') === null) {
         logFrozen = true;
-        await services.reportFailed?.(previous);
+        await services.reportFailed?.(previous, await reporterFailure(journal));
         await nightStep(journal, 'finished', () => true, services.afterStep);
         return 'report unavailable';
       }
@@ -258,12 +283,10 @@ export async function runNight(options: NightOptions, services: NightServices): 
         // The Reporter may seal the readable log before the parent records this phase.
         logFrozen = true;
         const report = await phase('reporter');
-        if (report === null) {
-          heartbeatStopped = true;
-          await heartbeat();
-          await services.reportFailed?.(shift);
-        }
-        await nightStep(journal, 'finished', () => true, services.afterStep);
+        heartbeatStopped = true;
+        await heartbeat();
+        if (report === null) await services.reportFailed?.(shift, await reporterFailure(journal));
+        await saveAfterSeal(journal, 'finished', true, services.afterStep);
         return report === null ? 'report unavailable' : 'finished';
       } finally { if (!heartbeatStopped) await heartbeat(); }
     } finally { journal.close(); }

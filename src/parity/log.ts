@@ -21,9 +21,10 @@ function counter(text: string, labels: string[]) {
   return space > 0 && Number.isSafeInteger(n) && n >= 0 && String(n) === text.slice(0, space) && labels.includes(text.slice(space + 1)) ? n : undefined;
 }
 
-function summary(text: string, shipped: ReadonlyMap<string, number | undefined>): LogCounts {
-  const [judged = '', tests = '', prs = '', killed, ...rest] = text.replace(/\.$/, '').split(', ');
-  if (rest.length) return {};
+function summary(text: string, shipped: ReadonlyMap<string, number | undefined>, final = false): LogCounts {
+  const parts = text.replace(/\.$/, '').split(', ');
+  if (parts.length > 4 || (final && parts.length !== 4)) return {};
+  const [judged = '', tests = '', prs = '', killed] = final ? [parts[0], parts[2], parts[3], parts[1]] : parts;
   const opened = counter(prs, ['PR', 'PRs', 'PR open', 'PRs open']);
   let total = killed === undefined ? 0 : counter(killed, ['mutant killed', 'mutants killed']);
   if (killed === undefined) {
@@ -34,8 +35,27 @@ function summary(text: string, shipped: ReadonlyMap<string, number | undefined>)
     approvedTests: counter(tests, ['test approved', 'tests approved']), prs: opened, killed: total };
 }
 
+const span = /^shift (\d\d:\d\d:\d\d)–(\d\d:\d\d:\d\d) local \((\d{1,13})h (\d{1,2})m (\d{1,2})s\)$/;
+
+function finishDetails(event: string, time: number, midnight: number, tick: number) {
+  const fields = event.split('; ');
+  fields.pop(); // Totals are checked separately.
+  const shift = fields.pop();
+  const exit = fields.pop();
+  const status = fields.join('; ');
+  const failed = status.startsWith('system    Report failed: ') && status.length > 25;
+  const written = status.startsWith('system    Night over: ') && status.endsWith('.html written');
+  if (!(failed && exit === 'exit status 1' || written && exit === 'exit status 0')) throw new Error('Invalid closing line report result or exit status.');
+  const match = span.exec(shift ?? '');
+  if (!match || seconds(match[2] ?? '') !== tick) throw new Error('Closing line shift end does not match its timestamp.');
+  const [, start, , hours, minutes, secs] = match;
+  const duration = Number(hours) * 3600 + Number(minutes) * 60 + Number(secs);
+  if (!Number.isSafeInteger(duration) || Number(minutes) > 59 || Number(secs) > 59) throw new Error('Invalid closing line shift duration.');
+  return { time, startClock: seconds(start ?? ''), midnight, duration, failed };
+}
+
 export function readNightLog(text: string, date: string) {
-  const [header = '', ...lines] = text.split('\n');
+  const [header = '', ...lines] = text.trimEnd().split('\n');
   const offset = /\(UTC([+-]\d\d:\d\d)\)$/.exec(header.trimEnd())?.[1];
   const midnight = Date.parse(`${date}T00:00:00${offset ?? '?'}`);
   if (!header.includes(`— night of ${date} (`) || !Number.isFinite(midnight)) throw new Error('Log header date or UTC offset does not match the report.');
@@ -45,9 +65,10 @@ export function readNightLog(text: string, date: string) {
   let days = 0;
   let heartbeat: LogCounts | undefined;
   let closing: LogCounts | undefined;
+  let finish: ReturnType<typeof finishDetails> | undefined;
   const combined = new Map<string, number | undefined>();
   const shipped = new Map<string, number | undefined>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const clock = line.slice(0, 8);
     if (!clockPattern.test(clock) || line.slice(8, 10) !== '  ') continue;
     const tick = seconds(clock);
@@ -70,11 +91,15 @@ export function readNightLog(text: string, date: string) {
       }
     }
     if (event.startsWith('system    still working: ')) heartbeat = summary(event.slice(25), shipped);
-    if (event.startsWith('system    Report written: ') || event.startsWith('system    Report failed: ')) {
+    if (event.startsWith('system    Night over: ') || event.startsWith('system    Report failed: ') && event.includes('; exit status ')) {
+      if (index !== lines.length - 1) throw new Error('Closing line is not the last line of the log.');
+      finish = finishDetails(event, time, midnight, tick);
+      closing = summary(event.split('; ').at(-1) ?? '', shipped, true);
+    } else if (event.startsWith('system    Report written: ') || event.startsWith('system    Report failed: ')) {
       closing = summary(event.split('; ').at(-1) ?? '', shipped);
     }
   }
   if (!Number.isFinite(first)) throw new Error('Log contains no timestamped events.');
   // A printed clock denotes the entire second, not just its first millisecond.
-  return { first, last: last + 999, heartbeat, closing };
+  return { first, last: last + 999, heartbeat, closing, finish };
 }

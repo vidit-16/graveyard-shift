@@ -70,7 +70,7 @@ describe('night shift', () => {
     const reportFailed = vi.fn(() => Promise.resolve());
     services.reportFailed = reportFailed;
     expect(await runNight(options, services)).toBe('report unavailable');
-    expect(reportFailed).toHaveBeenCalledOnce();
+    expect(reportFailed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ start }), 'disk write failed');
     expect(messages).toEqual(previous);
     expect(await runNight(options, services)).toBe('already finished');
   });

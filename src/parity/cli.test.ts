@@ -84,6 +84,31 @@ it('uses the latest dated report, compares across midnight, and skips the networ
     'GitHub: skipped (--offline)', 'Outcome totals: ok', 'Time span: ok']);
 });
 
+const modernFooter = '00:02:03  system    Night over: report.html written; exit status 0; shift 23:59:00–00:02:03 local (0h 3m 2s); 2 survivors judged, 1 mutant killed, 2 tests approved, 1 PR.';
+const modernLog = [...lines.split('\n').slice(0, -2), modernFooter].join('\n');
+
+it('uses the new closing line as the authoritative total even without a heartbeat', async () => {
+  writeLog(modernLog);
+  expect(await offline()).toBe(0);
+  expect(print).toHaveBeenCalledWith('Counts: ok');
+  expect(print).toHaveBeenCalledWith('Time span: ok');
+});
+
+it.each([
+  [modernLog.replace('1 mutant killed', '2 mutants killed'), 'closing line killed = 2, report = 1'],
+  [modernLog.replaceAll('00:02:03', '00:01:59'), 'closing time is before the report finish'],
+  [modernLog.replace('shift 23:59:00', 'shift 23:59:01'), 'closing line shift start does not match the report'],
+  [modernLog.replace('0h 3m 2s', '0h 3m 5s'), 'closing line shift duration does not match'],
+  [modernLog.replace('–00:02:03', '–00:02:04'), 'Closing line shift end does not match its timestamp'],
+  [modernLog.replace('exit status 0', 'exit status 1'), 'Invalid closing line report result or exit status'],
+  [modernLog.replace('Night over: report.html written; exit status 0', 'Report failed: disk full; retry failed; exit status 1'), 'closing line says the report failed'],
+  [`${modernLog}\n00:02:04  system    unexpected event`, 'Closing line is not the last line of the log'],
+])('rejects a mismatching closing line (%#)', async (text, issue) => {
+  writeLog(text);
+  expect(await offline()).toBe(1);
+  expect(print).toHaveBeenCalledWith(expect.stringContaining(issue));
+});
+
 it.each([1, 2])('counts a legacy approval as one test when the report counts %i', async (approvedTests) => {
   const data = report();
   data.counts.approvedTests = approvedTests;

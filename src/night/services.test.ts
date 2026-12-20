@@ -92,6 +92,11 @@ it('trusts the durable phase receipt after a child interruption and counts only 
   await expect(services.execute(reporter)).resolves.toEqual({});
 });
 
+it('ends the log with the report failure and its exit status', async () => {
+  await services.reportFailed?.(job.shift, 'disk write failed');
+  expect(log(dir).trimEnd().split('\n').at(-1)).toMatch(/Report failed: disk write failed; exit status 1; shift .*; 0 survivors judged, 0 mutants killed, 0 tests approved, 0 PRs\.$/);
+});
+
 it('records heartbeat progress, announces a saved pause, and leaves a frozen report log alone', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   await save('night', date, { start: { start: job.shift.start } });

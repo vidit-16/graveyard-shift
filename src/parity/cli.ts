@@ -61,12 +61,16 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
     const log = attempt(() => readNightLog(readFileSync(logFile, 'utf8'), report.date));
     const totals: string[] = [];
     if (!log.data) totals.push(log.error);
-    else if (!log.data.heartbeat) totals.push('missing still working line');
+    else {
+      if (!log.data.closing) totals.push('missing closing line');
+      if (!log.data.finish && !log.data.heartbeat) totals.push('missing still working line');
+      if (log.data.finish?.failed) totals.push('closing line says the report failed (exit status 1)');
+    }
     if (!proof.data) totals.push(proof.error);
     if (report.prs.length !== report.counts.prs) totals.push(`report lists ${String(report.prs.length)} PRs but counts ${String(report.counts.prs)}`);
     const reportTests = report.outcomes.filter(({ verdict }) => verdict === 'approved').reduce((sum, item) => sum + (item.approvedTests ?? 0), 0);
     if (reportTests !== report.counts.approvedTests) totals.push(`report verdicts count ${String(reportTests)} approved tests, not ${String(report.counts.approvedTests)}`);
-    for (const [source, counts] of [['ledger', proof.data?.counts], ['last still working line', log.data?.heartbeat], ['closing line', log.data?.closing]] as const) {
+    for (const [source, counts] of [['ledger', proof.data?.counts], ['last still working line', log.data?.finish ? undefined : log.data?.heartbeat], ['closing line', log.data?.closing]] as const) {
       if (!counts) continue;
       for (const metric of metrics) {
         if (counts[metric] !== report.counts[metric]) {
@@ -86,11 +90,19 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
     const times: string[] = [];
     if (!log.data) times.push(log.error);
     else {
-      const { first, last } = log.data;
+      const { first, last, finish } = log.data;
       const iso = (time: number) => new Date(time).toISOString();
       if (report.start > report.finished) times.push('report start is after finish');
       for (const [name, time] of [['start', report.start], ['finish', report.finished]] as const) {
         if (time < first || time > last) times.push(`report ${name} ${iso(time)} is outside ${iso(first)}–${iso(last)}`);
+      }
+      if (finish) {
+        if (finish.time + 999 < report.finished) times.push('closing time is before the report finish');
+        const reportStartClock = Math.floor((report.start - finish.midnight) / 1000) % 86_400;
+        if (finish.startClock !== reportStartClock) times.push('closing line shift start does not match the report');
+        const min = Math.floor((finish.time - report.start) / 1000);
+        const max = Math.floor((finish.time + 999 - report.start) / 1000);
+        if (finish.duration < min || finish.duration > max) times.push('closing line shift duration does not match the report start and closing time');
       }
     }
     check('Time span', times);

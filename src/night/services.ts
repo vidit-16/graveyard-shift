@@ -8,7 +8,7 @@ import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
 import { waitForLock } from '../scout/lock.js';
-import { assertNightLogMode, counted, createNightLog, finishNightLog, nightLabel, nightLogLock, oneLine } from '../scout/log.js';
+import { assertNightLogMode, counted, createNightLog, finishNightLog, nightLogLock, oneLine } from '../scout/log.js';
 import { createRunner } from '../scout/runner.js';
 import { checkModelHealth } from '../tirion.js';
 import type { ShipResult } from '../shipper/index.js';
@@ -102,12 +102,12 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
       }, networkInterval);
       return async () => { clearInterval(timer); await pending; };
     },
-    async reportFailed(shift) {
+    async reportFailed(shift, reason) {
       const { counts } = await collectEvidence(stateDir, name, shift);
       const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
       try {
         const night = createNightLog(cwd, shift.date, name, settings.rehearsal);
-        finishNightLog(night.file, `report-${nightLabel(shift.date, name)}.html`, false, shift.start, Date.now(), counts);
+        finishNightLog(night.file, { failure: reason }, shift.start, Date.now(), counts);
       } finally { release(); }
     },
     async heartbeat(date) {
