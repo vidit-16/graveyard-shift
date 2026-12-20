@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { shortHash } from '../scout/batches.js';
 import type { Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
 import { survivorKey, survivorLabels } from '../scout/survivors.js';
+import { makeTempDir } from '../temp-dir.js';
 import type { Combined } from './combine.js';
 import type { Remote } from './remote.js';
 
@@ -37,9 +37,9 @@ export const shipAuthor = { name: 'Graveyard Shift', email: 'regression-tests@ex
 export type CommitMetadata = { author: typeof shipAuthor; date: string; message: string };
 
 export async function reproducibleCommit(runner: Runner, worktree: string, path: string, parent: string, metadata: CommitMetadata) {
-  const dir = mkdtempSync(join(tmpdir(), 'gs-index-'));
+  const dir = makeTempDir(join(tmpdir(), 'gs-index-'));
   const { author, date, message } = metadata;
-  const env = { GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: author.name, GIT_COMMITTER_NAME: author.name,
+  const env = { GIT_INDEX_FILE: join(dir.path, 'index'), GIT_AUTHOR_NAME: author.name, GIT_COMMITTER_NAME: author.name,
     GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_EMAIL: author.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   const git = (args: string[]) => runner.run({ command: 'git', args, cwd: worktree, env });
   try {
@@ -50,7 +50,7 @@ export async function reproducibleCommit(runner: Runner, worktree: string, path:
     const sha = (await git(['-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', parent, '-m', message])).trim();
     if (!commitPattern.test(sha)) throw new Error('Git did not return a commit ID.');
     return sha;
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { await dir.cleanup(); }
 }
 
 export async function publishBranch(remote: Remote, head: string, sha: string, previous: string | null = null) {

@@ -120,7 +120,8 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
     const baseline = await requireStep<string[]>(read, await handoff('verifier', 'writer', baselineId, writeId));
     let retry: Failure | undefined;
     if (source) {
-      const ref = await handoff(source.role, 'writer', source.stepId, writeId);
+      // Verifier's feedback is a second reference for the same handoff as the baseline.
+      const ref = await handoff(source.role, 'writer', source.stepId, writeId, { detailOnly: source.role === 'verifier' });
       if (source.role === 'reviewer') {
         const { decision } = await requireStep<{ decision: { reason: string } | null }>(read, ref);
         if (decision) retry = { failedCheck: 'reviewer', evidence: decision.reason };
@@ -129,7 +130,10 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
         if (attempt.verification?.verdict === 'rejected') retry = attempt.verification;
       }
       if (!retry) throw new Error(`Missing retry feedback in ${ref}.`);
-    } else await handoff('scout', 'writer', survivorKeyRef(survivor), writeId);
+    } else {
+      // Keep Scout's reference in the mailbox, but its visible route is via the baseline Verifier.
+      await handoff('scout', 'writer', survivorKeyRef(survivor), writeId, { detailOnly: true });
+    }
     const before = await snapshot(git, packageDir);
     const reset = await writerCheckpoint(git, worktree, packageDir, attemptDir);
     return timed('writer', async () => {

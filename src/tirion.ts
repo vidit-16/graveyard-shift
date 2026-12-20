@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@future-agi/omega-core';
@@ -7,6 +7,7 @@ import { TIRION_TIMEOUT_SECONDS, tirionTimeout, type PlanRole, type TirionRole }
 import type { ReviewWork } from './night/attention.js';
 import { oneLine } from './scout/log.js';
 import type { CaptureRunner } from './scout/runner.js';
+import { makeTempDir } from './temp-dir.js';
 
 export type TirionReply = {
   answer: string | null;
@@ -148,14 +149,14 @@ function shortError(error: unknown, stderr: string): string | undefined {
 }
 
 export async function checkModelHealth(runner: Pick<CaptureRunner, 'capture'>, command: string, model: ModelSettings, outputDir?: string): Promise<TirionRun> {
-  const input = mkdtempSync(join(tmpdir(), 'gs-health-'));
+  const input = makeTempDir(join(tmpdir(), 'gs-health-'));
   try {
-    const result = await callTirion(runner, command, 'health', model, 'low', input, outputDir ?? input, 'Reply with the word ok.');
+    const result = await callTirion(runner, command, 'health', model, 'low', input.path, outputDir ?? input.path, 'Reply with the word ok.');
     if (result.status !== 'completed' || result.reply.answer?.trim().toLowerCase() !== 'ok') {
       throw new ModelInterruption('provider', 'Provider health check did not reply with ok.');
     }
     return result;
-  } finally { rmSync(input, { recursive: true, force: true }); }
+  } finally { await input.cleanup(); }
 }
 
 export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command: string, role: TirionRole,

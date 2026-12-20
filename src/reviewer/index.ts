@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { HuntSettings } from '../config.js';
@@ -7,6 +7,7 @@ import type { ReviewWork } from '../night/attention.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
+import { makeTempDir } from '../temp-dir.js';
 import { callTirion, retryPermission, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
@@ -85,18 +86,23 @@ export async function copyTrackedFiles(git: Git, worktree: string, copy: string)
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
   packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork): Promise<ReviewCall & { decision: Decision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
-  const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
+  const prefix = join(tmpdir(), 'gs-review-');
+  let copy = makeTempDir(prefix);
+  const cwd = () => join(copy.path, packagePath);
+  const prepare = async () => {
+    await copyTrackedFiles(git, worktree, copy.path);
+    mkdirSync(cwd(), { recursive: true });
+    return snapshot(copy.path);
+  };
   try {
-    await copyTrackedFiles(git, worktree, copy);
-    const cwd = join(copy, packagePath);
-    mkdirSync(cwd, { recursive: true });
-    const before = snapshot(copy);
+    let before = await prepare();
     const call = (model: HuntSettings['reviewer']) => callTirion(runner, settings.tirionBin, 'reviewer', model,
-      bug ? settings.bugEffort : settings.effort, cwd, outputDir, prompt);
+      bug ? settings.bugEffort : settings.effort, cwd(), outputDir, prompt);
     const reset = async () => {
-      rmSync(copy, { recursive: true, force: true });
-      await copyTrackedFiles(git, worktree, copy);
-      mkdirSync(cwd, { recursive: true });
+      const previous = copy;
+      copy = makeTempDir(prefix);
+      await previous.cleanup();
+      before = await prepare();
     };
     const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset,
       { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}) }) : retryPermission(() => call(settings.reviewer), reset));
@@ -104,7 +110,7 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
     const actual = result.model === undefined ? {} : { model: result.model };
     if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
     if (status !== 'completed') throw new Error(`Reviewer did not complete: ${diagnostic}`);
-    if (snapshot(copy) !== before) {
+    if (snapshot(copy.path) !== before) {
       return { ...actual, decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
     }
     try {
@@ -113,6 +119,6 @@ export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Gi
       return { ...actual, decision: null, reply, error: error instanceof Error ? error.message : String(error) };
     }
   } finally {
-    rmSync(copy, { recursive: true, force: true });
+    await copy.cleanup();
   }
 }

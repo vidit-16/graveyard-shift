@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Runner } from '../scout/runner.js';
-import { gitRunner, strykerConfig } from '../scout/setup.js';
+import { gitRunner, runStryker } from '../scout/setup.js';
 import { survivorKey, type MutationReport, type Survivor } from '../scout/survivors.js';
 import { testFileFor } from '../writer/index.js';
 import { diffProblem } from './diff.js';
@@ -137,14 +137,12 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   if (![...counts.keys()].some((name) => !before.has(name))) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
 
   rmSync(reportFile, { force: true });
-  rmSync(join(cwd, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
   const siblings = others.filter(({ file }) => file === survivor.file);
   const ranges = [...new Set([survivor, ...siblings].map(({ file, line, endLine }) => `${file}:${String(line)}-${String(endLine)}`))];
   const line = String(survivor.line);
   const range = `${survivor.file}:${line}:${String(survivor.column)}-${String(survivor.endLine)}:${String(survivor.endColumn)}`;
   try {
-    await runner.run({ command: 'npx', args: ['--no-install', 'stryker', 'run', strykerConfig,
-      '--mutate', ranges.join(',')], cwd, env: { GS_STRYKER_REPORT: reportFile } });
+    await runStryker(runner, cwd, ranges.join(','), reportFile);
   } finally {
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', survivor.file], cwd);
   }

@@ -1,10 +1,11 @@
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { resetPackage, type Git } from '../scout/git.js';
 import type { Runner } from '../scout/runner.js';
 import { gitRunner } from '../scout/setup.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
+import { makeTempDir } from '../temp-dir.js';
 import { capturePassingTests, verify } from '../verifier/index.js';
 import { testFileFor } from '../writer/index.js';
 import { applyEdits, patchEdits, PatchProblem } from './edits.js';
@@ -24,7 +25,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
   const packageDir = join(worktree, packagePath);
   const testPath = posix.join(packagePath.replaceAll('\\', '/'), testFileFor(survivor.file));
   const testFile = join(worktree, testPath);
-  const dir = mkdtempSync(join(tmpdir(), 'gs-combine-'));
+  const dir = makeTempDir(join(tmpdir(), 'gs-combine-'));
   try {
     await resetPackage(git, packageDir, true);
     if (!lstatSync(testFile, { throwIfNoEntry: false })?.isFile()) throw new Error(`Expected a regular test file at ${testPath}.`);
@@ -58,7 +59,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
       if (!first) throw new Error('A proposal must claim at least one survivor.');
       // An identical block contributes no new test name, but can still prove another kill.
       let verifiedPassing: string[] | undefined;
-      const verification = await verify(runner, packageDir, testCommand, first, join(dir, 'mutation.json'),
+      const verification = await verify(runner, packageDir, testCommand, first, join(dir.path, 'mutation.json'),
         text === prior ? baseline : passing, others, true, (names) => { verifiedPassing = names; });
       if (verification.verdict === 'rejected') {
         result.dropped.push({ key: proposal.key, reason: `${verification.failedCheck}: ${verification.evidence}` });
@@ -79,19 +80,19 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
     }
     return result;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await dir.cleanup();
   }
 }
 
 export async function restoreCombined(git: Git, worktree: string, packagePath: string, patch: string) {
   await resetPackage(git, join(worktree, packagePath), true);
   if (!patch) return;
-  const dir = mkdtempSync(join(tmpdir(), 'gs-restore-'));
+  const dir = makeTempDir(join(tmpdir(), 'gs-restore-'));
   try {
-    const file = join(dir, 'combined.patch');
+    const file = join(dir.path, 'combined.patch');
     writeFileSync(file, patch);
     await git(['apply', '--whitespace=nowarn', '--', file], worktree);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await dir.cleanup();
   }
 }

@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import type { HuntSettings } from '../config.js';
@@ -8,6 +8,7 @@ import type { CaptureRunner } from '../scout/runner.js';
 import { readTemplate } from '../scout/setup.js';
 import type { Target } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
+import { makeTempDir } from '../temp-dir.js';
 import { ModelInterruption } from '../tirion.js';
 import { testFileFor, writeTest } from '../writer/index.js';
 import { restoreCombined, testDiff, type Combined } from './combine.js';
@@ -23,15 +24,17 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
   const [primary] = combined.claims;
   if (!primary) throw new Error('No survivor to repair.');
   await restoreCombined(git, worktree, target.packageDir, combined.patch);
-  const copy = mkdtempSync(join(tmpdir(), 'gs-repair-'));
+  const prefix = join(tmpdir(), 'gs-repair-');
+  let copy = makeTempDir(prefix);
+  const cwd = () => join(copy.path, target.packageDir);
+  const test = testFileFor(primary.file);
+  const path = () => join(cwd(), test);
+  const prepare = async () => {
+    await copyTrackedFiles(git, worktree, copy.path);
+    return { mode: lstatSync(path()).mode, snapshot: snapshot(copy.path, path()), text: readFileSync(path(), 'utf8') };
+  };
   try {
-    await copyTrackedFiles(git, worktree, copy);
-    const cwd = join(copy, target.packageDir);
-    const test = testFileFor(primary.file);
-    const path = join(cwd, test);
-    const stat = lstatSync(path);
-    const before = snapshot(copy, path);
-    const original = readFileSync(path, 'utf8');
+    let before = await prepare();
     const prompt = [
       `Fix the SonarQube findings in the proposed tests in ${test}. Edit that test file only.`,
       'You may revise the proposed additions, but preserve all lines from the scanned commit (except to extend a named import).',
@@ -51,9 +54,11 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
     }
     let model: string | undefined;
     try {
-      const written = await writeTest(runner, settings, cwd, join(artifactDir, 'writer'), prompt, () => {
-        rmSync(copy, { recursive: true, force: true });
-        return copyTrackedFiles(git, worktree, copy);
+      const written = await writeTest(runner, settings, cwd, join(artifactDir, 'writer'), prompt, async () => {
+        const previous = copy;
+        copy = makeTempDir(prefix);
+        await previous.cleanup();
+        before = await prepare();
       });
       if (written.status !== 'completed' || written.limit) return { patch: null, error: 'The repair Writer did not complete.' };
       model = written.model;
@@ -62,16 +67,16 @@ export async function revise(ctx: RepairContext, issues: SonarIssue[]): Promise<
       if (!settings.plan) rmSync(marker, { force: true });
       throw error;
     }
-    const after = lstatSync(path, { throwIfNoEntry: false });
-    if (!after?.isFile() || after.mode !== stat.mode || snapshot(copy, path) !== before) {
+    const after = lstatSync(path(), { throwIfNoEntry: false });
+    if (!after?.isFile() || after.mode !== before.mode || snapshot(copy.path, path()) !== before.snapshot) {
       return { patch: null, error: 'The repair must edit only the existing test file.' };
     }
-    const revised = readFileSync(path, 'utf8');
-    if (revised === original) return { patch: null, error: 'The repair did not change the test file.' };
+    const revised = readFileSync(path(), 'utf8');
+    if (revised === before.text) return { patch: null, error: 'The repair did not change the test file.' };
     const relative = posix.join(target.packageDir.replaceAll('\\', '/'), test);
     writeFileSync(join(worktree, relative), revised);
     return { patch: await testDiff(git, worktree, relative), error: null, ...(model ? { model } : {}) };
-  } finally { rmSync(copy, { recursive: true, force: true }); }
+  } finally { await copy.cleanup(); }
 }
 
 export async function reviewRepair(ctx: RepairContext, patch: string, parent: string, metadata: CommitMetadata, writerModel?: string) {

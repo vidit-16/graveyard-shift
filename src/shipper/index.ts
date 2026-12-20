@@ -10,7 +10,7 @@ import type { RemoteAccount } from '../night/attention.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createLog, createNightLog } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
-import { survivorKey } from '../scout/survivors.js';
+import { survivorKey, survivorLabels } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { verify } from '../verifier/index.js';
 import { ModelInterruption } from '../tirion.js';
@@ -180,10 +180,17 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
         };
         const first = proposals[0]?.claims[0];
         if (!first) throw new Error('Shipping plan contains an empty proposal.');
+        const sourceFor = (proposal: typeof proposals[number]) => proposal.source ?? `plan#${proposal.key}`;
+        const primaryKeys = new Map(proposals.map((proposal) => [sourceFor(proposal), proposal.claims[0] && survivorKey(proposal.claims[0])]));
+        const labelFor = survivorLabels(proposals.flatMap(({ claims }) => claims));
         const handoff = huntMailbox(stateDir, name, epoch, file, (id, event) => { events(id, event, 0); },
-          (from, to) => { if (to !== 'reporter') log.write(`${from} → ${to}`, label); }, 'ship');
+          (from, to, source) => {
+            if (to === 'reporter') return;
+            const key = primaryKeys.get(source);
+            log.write(`${from} → ${to}`, key ? labels?.[key] ?? labelFor(key) : label);
+          }, 'ship');
         const combined = await check('combined', async () => {
-          for (const proposal of proposals) await handoff('reviewer', 'shipper', proposal.source ?? `plan#${proposal.key}`, at('combined'));
+          for (const proposal of proposals) await handoff('reviewer', 'shipper', sourceFor(proposal), at('combined'));
           return combine(runner, worktree, target.packageDir, target.testCommand, first, proposals);
         });
         if (!combined) continue;

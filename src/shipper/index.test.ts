@@ -261,7 +261,7 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   for (const file of readdirSync(logs)) expect(readFileSync(join(logs, file), 'utf8')).not.toContain(secret);
   const night = readdirSync(logs).find((file) => file.startsWith('night-'));
   const milestones = readFileSync(join(logs, night ?? 'missing'), 'utf8');
-  expect(milestones.match(/reviewer → shipper {2}add/g)).toHaveLength(1);
+  expect(milestones.match(/reviewer → shipper {2}add 1:1/g)).toHaveLength(1);
   expect(milestones).not.toContain('handed to reporter');
   expect(milestones.match(/add -> PR #1 reused, SonarQube passed/g)).toHaveLength(1);
   expect(milestones.match(/add -> 1 test combined, 1 survivor killed/g)).toHaveLength(1);

@@ -148,7 +148,9 @@ describe('Hunt', { timeout: 15_000 }, () => {
       'writer -> verifier: acknowledged', 'verifier -> reviewer: acknowledged', 'reviewer -> reporter: acknowledged',
     ]);
     expect(edited).toBe(false);
-    expect(calls.find(({ args }) => args[0] === 'clone')?.args.at(-1)).toBe(join(settings.stateDir, 'work', 'date-fns', 'writer-cloning'));
+    const staging = calls.find(({ args }) => args[0] === 'clone')?.args.at(-1) ?? '';
+    expect(staging.startsWith(join(settings.stateDir, 'work', 'date-fns', 'writer-cloning-'))).toBe(true);
+    expect(existsSync(dirname(staging))).toBe(false);
     expect(await hunt()).toEqual([outcome]);
     expect(prompts()).toHaveLength(1);
     expect(outcomeLines()).toHaveLength(1);
@@ -329,7 +331,6 @@ describe('Hunt', { timeout: 15_000 }, () => {
       '02:14:07  scout → verifier  add 10:4',
       '02:14:07  verifier  add 10:4 -> baseline captured',
       '02:14:07  verifier → writer  add 10:4',
-      '02:14:07  scout → writer  add 10:4',
       '02:14:07  writer    add 10:4 -> started',
       '02:14:07  writer    add 10:4 -> test written',
       '02:14:07  writer → verifier  add 10:4',
@@ -346,6 +347,45 @@ describe('Hunt', { timeout: 15_000 }, () => {
       expect(json).toContain(JSON.stringify(event));
     }
     expect(outcomeLines()[0]).toContain(JSON.stringify(reason));
+  });
+
+  it('logs one Verifier handoff per Writer step while preserving the retry results and timestamps', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 15, 5, 35, 24).getTime());
+    failUntil = 1;
+    captureOverride = (call) => {
+      now.mockReturnValue(new Date(2026, 0, 15, 5, 35, 26 + call * 2).getTime());
+      return response({ outcome: { status: 'completed' }, final_text: 'Checks negative inputs.' });
+    };
+    try {
+      expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    } finally { now.mockRestore(); }
+    const runs = join(root, 'runs');
+    const files = readdirSync(runs);
+    const lines = readFileSync(join(runs, files.find((file) => file.startsWith('night-')) ?? ''), 'utf8').trimEnd().split('\n');
+    expect(lines.slice(1)).toEqual([
+      '05:35:24  scout → verifier  add 10:4',
+      '05:35:24  verifier  add 10:4 -> baseline captured',
+      '05:35:24  verifier → writer  add 10:4',
+      '05:35:24  writer    add 10:4 -> started',
+      '05:35:28  writer    add 10:4 -> no edit (4s)',
+      '05:35:28  writer → verifier  add 10:4',
+      '05:35:28  verifier  add 10:4 -> rejected (writer): Tirion completed without changing files or providing a claim. Reply: Checks negative inputs.',
+      '05:35:28  scout → verifier  add 10:4',
+      '05:35:28  verifier  add 10:4 -> baseline captured',
+      '05:35:28  verifier → writer  add 10:4',
+      '05:35:28  writer    add 10:4 -> started',
+      '05:35:30  writer    add 10:4 -> test written (2s)',
+      '05:35:30  writer → verifier  add 10:4',
+      '05:35:30  verifier  add 10:4 -> accepted',
+      '05:35:30  verifier → reviewer  add 10:4',
+      '05:35:30  reviewer  add 10:4 -> started',
+      '05:35:30  reviewer  add 10:4 -> approve',
+      '05:35:30  system    add 10:4 -> approved: Documented behavior.',
+      expect.stringContaining('05:35:30  system    proof ledger: 1 entries;'),
+    ]);
+    const detail = readFileSync(join(runs, files.find((file) => file.endsWith('-hunt.log')) ?? ''), 'utf8');
+    expect(detail.match(/verifier -> writer: acknowledged"/g)).toHaveLength(3);
+    expect(detail.match(/scout -> writer: acknowledged"/g)).toHaveLength(1);
   });
 
   it('includes readable one-line reasons for failed calls and infrastructure failures', async () => {

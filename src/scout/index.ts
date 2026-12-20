@@ -11,7 +11,7 @@ import { commandLockPath, createRunner, type Runner } from './runner.js';
 import { parseSurvivors, summarizeSurvivors, type Survivor } from './survivors.js';
 import { loadTarget } from './target.js';
 
-import { checkoutActivities, gitRunner, remoteCommit, resetCheckout, strykerConfig } from './setup.js';
+import { checkoutActivities, gitRunner, remoteCommit, resetCheckout, runStryker } from './setup.js';
 
 function assertSucceeded(receipt: OmegaDurableTaskEpochReceipt): void {
   const failed = receipt.steps.find(({ status }) => status === 'failed');
@@ -67,14 +67,8 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             const filename = id.replaceAll(':', '-');
             const partial = join(reportDir, `${filename}.partial.json`);
             rmSync(partial, { force: true });
-            rmSync(join(packageDir, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
             try {
-              await runner.run({
-                command: 'npx',
-                args: ['--no-install', 'stryker', 'run', strykerConfig, '--mutate', files.join(',')],
-                cwd: packageDir,
-                env: { GS_STRYKER_REPORT: partial },
-              });
+              await runStryker(runner, packageDir, files.join(','), partial);
               const result = parseSurvivors(readFileSync(partial, 'utf8'));
               renameSync(partial, join(reportDir, `${filename}.json`));
               return { result };

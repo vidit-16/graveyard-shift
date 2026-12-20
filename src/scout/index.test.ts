@@ -48,6 +48,9 @@ describe('Scout', () => {
       if (request.command === 'git' && verb === 'clone') {
         const cloneDir = request.args.at(-1);
         if (!cloneDir) throw new Error('Missing fake clone destination');
+        const leftover = join(cloneDir, 'pkgs', 'core', 'node_modules', '.stryker-tmp');
+        mkdirSync(leftover, { recursive: true });
+        writeFileSync(join(leftover, 'marker'), 'prior mutation run');
         const dirs = Array.from({ length: 16 }, (_, i) => [String(i).padStart(2, '0')]);
         for (const dir of [...dirs, ['tp', 'experimental']]) {
           const source = join(cloneDir, 'pkgs', 'core', 'src', ...dir, 'index.ts');
@@ -59,6 +62,8 @@ describe('Scout', () => {
       if (isMutation(request)) {
         const report = request.env?.GS_STRYKER_REPORT;
         if (!report) throw new Error('Missing reporter filename');
+        const scratch = request.env?.GS_STRYKER_TEMP_DIR;
+        if (scratch) writeFileSync(join(request.cwd, scratch, 'marker'), 'current run');
         if (failedBatch && request.args.at(-1)?.split(',').includes(failedBatch)) {
           writeFileSync(report, '{');
           return Promise.reject(new Error('No tests were executed'));
@@ -74,7 +79,11 @@ describe('Scout', () => {
   const commands = () => calls.map(({ command, args }) => [command, ...args]);
 
   it('resets the package before any other command on restart and replays all finished activities', async () => {
+    const abandonedClone = join(stateDir, 'work', 'date-fns', 'scout-cloning');
+    mkdirSync(abandonedClone, { recursive: true });
+    writeFileSync(join(abandonedClone, 'marker'), 'prior clone');
     expect(await run()).toBe(6);
+    expect(readFileSync(join(abandonedClone, 'marker'), 'utf8')).toBe('prior clone');
     expect(commands().slice(0, 3).map((command) => command.slice(0, 2))).toEqual([
       ['git', 'ls-remote'], ['git', 'clone'], ['git', 'checkout'],
     ]);
@@ -84,6 +93,11 @@ describe('Scout', () => {
     const mutations = calls.filter(isMutation);
     expect(mutations.map(({ args }) => args.filter((arg) => arg === '--mutate').length)).toEqual([1, 1]);
     expect(mutations.map(({ args }) => args.at(-1)?.split(',').length)).toEqual([15, 1]);
+    const scratch = mutations.map(({ env }) => env?.GS_STRYKER_TEMP_DIR);
+    expect(scratch).toEqual([expect.stringMatching(/^node_modules\/\.stryker-tmp-/), expect.stringMatching(/^node_modules\/\.stryker-tmp-/)]);
+    expect(new Set(scratch).size).toBe(2);
+    expect(readdirSync(join(packageDir, 'node_modules'))).toEqual(['.stryker-tmp']);
+    expect(readFileSync(join(packageDir, 'node_modules', '.stryker-tmp', 'marker'), 'utf8')).toBe('prior mutation run');
     expect(readFileSync(join(packageDir, 'stryker.gs.mjs'), 'utf8')).toContain('inPlace: true');
     expect(readFileSync(join(packageDir, 'vitest.stryker.config.ts'), 'utf8')).toContain("pool: 'forks'");
     const reports = join(stateDir, 'reports', 'date-fns', oldSha);

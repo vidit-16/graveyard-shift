@@ -4,7 +4,7 @@ import { journalRecords, openScoutJournal } from '../journal.js';
 import { makeBatches } from '../scout/batches.js';
 import { waitForLock } from '../scout/lock.js';
 import { commandLockPath, type Runner } from '../scout/runner.js';
-import { checkoutActivities, gitRunner, strykerConfig } from '../scout/setup.js';
+import { checkoutActivities, gitRunner, runStryker } from '../scout/setup.js';
 import type { MutationReport } from '../scout/survivors.js';
 import { applyEdits, patchEdits } from '../shipper/edits.js';
 import { testFileFor } from '../writer/index.js';
@@ -92,9 +92,7 @@ async function rescan(cwd: string, settings: NightSettings, runner: Runner, date
       const path = join(reports, `${batch.id.replaceAll(':', '-')}.json`);
       const [finished] = (await setup.run([activity(`measure:${batch.id}`, async () => {
         rmSync(path, { force: true });
-        rmSync(join(packageDir, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
-        await runner.run({ command: 'npx', args: ['--no-install', 'stryker', 'run', strykerConfig, '--mutate', batch.files.join(',')],
-          cwd: packageDir, env: { GS_STRYKER_REPORT: path } });
+        await runStryker(runner, packageDir, batch.files.join(','), path);
         return { result: null };
       })])).steps;
       if (finished?.status !== 'succeeded') throw new Error(finished?.error ?? 'Mutation rerun failed.');
