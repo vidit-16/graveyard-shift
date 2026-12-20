@@ -1,7 +1,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Fetch } from './remote.js';
-import { jsonClient } from './remote.js';
+import { isRemoteRefusal, jsonClient } from './remote.js';
 import type { GithubSettings } from './settings.js';
 
 export type SonarVerdict = 'passed' | 'failed' | 'no-verdict';
@@ -76,7 +76,10 @@ export function sonarCloud(settings: GithubSettings, fetcher: Fetch, clock = gat
           const verdict = await poll();
           outage = null;
           if (verdict && clock.now() < until()) return verdict;
-        } catch { outage ??= clock.now(); }
+        } catch (error) {
+          if (isRemoteRefusal(error)) throw error;
+          outage ??= clock.now();
+        }
         const remaining = until() - clock.now();
         if (remaining > 0) await clock.wait(Math.min(remaining, interval));
       }

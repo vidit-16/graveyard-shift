@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { activity, openScoutJournal } from '../journal.js';
+import type { Fetch } from './remote.js';
 import type { GithubSettings } from './settings.js';
 import { gateTimeout, gateWait, shortGateTimeout, sonarCloud } from './sonar.js';
 
@@ -70,6 +71,15 @@ it('gives an analysis without a gate one minute and gathers paginated issues', a
   expect(await sonar.gate(1, sha, gateTimeout)).toEqual({ verdict: 'no-verdict', noAnalysis: false });
   expect(time).toBe(60_000);
   expect(await sonar.issues(1)).toEqual([{ ...issue, line: null }, { ...issue, key: 'two', line: 4 }]);
+});
+
+it.each([401, 403])('surfaces a SonarQube gate access refusal (HTTP %s) without polling again', async (status) => {
+  const wait = vi.fn(() => Promise.resolve());
+  const fetcher = vi.fn<Fetch>(() => Promise.resolve(new Response(null, { status })));
+  const sonar = sonarCloud(settings, fetcher, { now: () => 0, wait });
+  await expect(sonar.gate(1, sha, gateTimeout)).rejects.toThrow(`SonarQube returned HTTP ${String(status)}. Check the token`);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(wait).not.toHaveBeenCalled();
 });
 
 it('only reports an outage after two minutes of failed polls', async () => {

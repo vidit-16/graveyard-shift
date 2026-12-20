@@ -150,7 +150,7 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               checked = true;
               const start = clock.now();
               try {
-                const remoteAction = /^(?:delivery-head|pushed|pr-opened|repair-pushed|labelled|(?:repair-)?gate-result|gate-issues)$/.test(id);
+                const remoteAction = /^(?:delivery-head|pushed|pr-opened|repair-pushed|labelled|gate-issues)$/.test(id);
                 return await (github && remoteAction ? access('GitHub', stepId, action) : action());
               } catch (error) {
                 // The journal keeps the sanitized message, not the original error type.
@@ -170,7 +170,10 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
               return undefined;
             }
             if (!(error instanceof ShipStepFailure)) throw error;
-            if (refusal) throw new Error(`${stepId}: ${refusal.message}`, { cause: error });
+            if (refusal) {
+              log.write('shipper', `${label} -> ${id}: ${refusal.message}; left unfinished`);
+              throw new Error(`${stepId}: ${refusal.message}`, { cause: error });
+            }
             consecutive++;
             const summary = `${label} -> ${id}: ${error.message.slice(stepId.length + 2)}; left unfinished`;
             failures.push(summary);
@@ -282,10 +285,12 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
             const deadline = await step(at(`${prefix}gate-deadline`), () => clock.now() + wait);
             const id = `${prefix}gate-result`;
             return check(id, async () => {
-              if (await remote.branch(head) !== commit) return { verdict: 'no-verdict' as const, noAnalysis: false, changed: true };
+              if (await access('GitHub', at(id), () => remote.branch(head)) !== commit) {
+                return { verdict: 'no-verdict' as const, noAnalysis: false, changed: true };
+              }
               // Downtime between attempts must not turn an outage into a completed no-verdict.
               const until = failedSteps.has(at(id)) ? clock.now() + wait : deadline;
-              return { ...await sonar.gate(number, commit, until), changed: false };
+              return { ...await access('SonarQube', at(id), () => sonar.gate(number, commit, until)), changed: false };
             });
           };
           const initial = await poll('', sha);
