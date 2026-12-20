@@ -797,6 +797,22 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(prompts()[2]).toContain('failed the writer check');
   });
 
+  it('preserves and retries a verified decision after an interrupted outcome replacement', async () => {
+    const output = join(settings.stateDir, 'outcomes.jsonl');
+    const previous = '{"key":"prior"}\n';
+    writeFileSync(output, previous);
+    mkdirSync(`${output}.tmp`);
+    expect(await hunt()).toEqual([]);
+    expect(readFileSync(output, 'utf8')).toBe(previous);
+    rmSync(`${output}.tmp`, { recursive: true });
+    writeFileSync(`${output}.tmp`, '{"torn":');
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(outcomeLines()).toHaveLength(2);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(1);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
+  });
+
   const cancelled = { outcome: { status: 'cancelled' }, incomplete: { reason: 'cancelled' }, exit_classification: 'cancelled' };
 
   it.each([true, false])('defers a timed-out Writer (partial edits: %s) without recording an attempt', async (partial) => {

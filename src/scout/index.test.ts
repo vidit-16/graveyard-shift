@@ -78,6 +78,23 @@ describe('Scout', () => {
   const run = () => runScout(root, { stateDir, target: 'date-fns' }, runner);
   const commands = () => calls.map(({ command, args }) => [command, ...args]);
 
+  it.each(['clone', 'checkout'])('logs and retries a failed Git %s before publishing any scan', async (verb) => {
+    const normal = runner.run;
+    let failed = false;
+    runner.run = (request) => {
+      if (!failed && request.command === 'git' && request.args[0] === verb) {
+        failed = true;
+        return Promise.reject(new Error(`Injected Git ${verb} failure`));
+      }
+      return normal(request);
+    };
+    await expect(run()).rejects.toThrow(`Injected Git ${verb} failure`);
+    expect(calls.filter(isMutation)).toHaveLength(0);
+    const log = readdirSync(join(root, 'runs'))[0] ?? '';
+    expect(readFileSync(join(root, 'runs', log), 'utf8')).toContain(`Injected Git ${verb} failure`);
+    expect(await run()).toBe(6);
+  });
+
   it('resets the package before any other command on restart and replays all finished activities', async () => {
     const abandonedClone = join(stateDir, 'work', 'date-fns', 'scout-cloning');
     mkdirSync(abandonedClone, { recursive: true });

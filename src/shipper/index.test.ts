@@ -434,6 +434,16 @@ it.each([401, 403, 404])('stops immediately and keeps credentials out of HTTP %s
   expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
 }, 60_000);
 
+it('retries a failed PR creation without pushing again', async () => {
+  fetchOutage = (url, method) => url.pathname.endsWith('/pulls') && method === 'POST' ? new Response(null, { status: 503 }) : undefined;
+  await expect(ship()).rejects.toThrow('pr-opened:');
+  expect(prs).toBe(0);
+  expect(pushed).toHaveLength(1);
+  fetchOutage = () => undefined;
+  expect(await ship()).toMatchObject([{ pr: { number: 1 }, gate: 'passed' }]);
+  expect(pushed).toHaveLength(1);
+}, 60_000);
+
 it('treats a GitHub 403 rate limit as temporary', async () => {
   fetchOutage = (url) => url.pathname.endsWith('/pulls') ? new Response(secret, { status: 403, headers: { 'retry-after': '60' } }) : undefined;
   await expect(ship()).rejects.toMatchObject({ exitCode: 75, results: [] });
@@ -527,9 +537,9 @@ it('skips shipped survivors even without the logs but retries a dropped patch th
   } finally { time.mockRestore(); }
 }, 60_000);
 
-it('retries a final check without journalizing its outage as a rejection', async () => {
+it.each(['stryker', 'commit-tree'])('retries a final check after a %s outage without journaling a rejection', async (command) => {
   await expect(ship((id) => { if (id.startsWith('combined:')) throw new Error('Stopped after combine.'); })).rejects.toThrow('Stopped after combine.');
-  commandOutage = ({ args }) => args.includes('stryker');
+  commandOutage = ({ args }) => args.includes(command);
   const retry = ship();
   await expect(retry).rejects.toMatchObject({ exitCode: 75, results: [] });
   await expect(retry).rejects.toThrow('verified:');

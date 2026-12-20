@@ -106,6 +106,16 @@ it.each([
   expect(isRemoteRefusal(await pushed.catch((error: unknown) => error))).toBe(permanent);
 });
 
+it('surfaces fetch failures and confirms the fetched SHA on retry', async () => {
+  const fetcher = vi.fn<Fetch>((url) => Promise.resolve(Response.json(url instanceof URL && url.pathname === '/user' ? { login: 'alice' } : info)));
+  const run = vi.fn<(request: Command) => Promise<string>>()
+    .mockRejectedValueOnce(new Error(token)).mockResolvedValueOnce('').mockResolvedValueOnce(`${sha}\n`);
+  const remote = (await githubAccess(settings, target, fetcher))('.', { run });
+  await expect(remote.fetchHead(head, sha)).rejects.toThrow(/^Remote Git fetch failed\.$/);
+  await expect(remote.fetchHead(head, sha)).resolves.toBeUndefined();
+  expect(run.mock.calls.map(([request]) => request.args[0])).toEqual(['fetch', 'fetch', 'rev-parse']);
+});
+
 it('publishes a branch and one Markdown PR through the local transport', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gs-local-remote-'));
   try {
