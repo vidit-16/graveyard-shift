@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { collectEvidence } from '../reporter/facts.js';
+import { runReporter } from '../reporter/index.js';
+import { verifyLedger } from '../ledger.js';
 import { createNightLog } from '../scout/log.js';
 import { openScoutJournal } from '../journal.js';
 import { parseNightSettings } from './settings.js';
+import { diskSpaceProblem } from './services.js';
 import { prepareNightFacts } from './time.js';
 
 it('requires the trusted PATH Tirion and refuses rehearsal targets for GitHub delivery', () => {
@@ -28,6 +31,62 @@ it('requires the trusted PATH Tirion and refuses rehearsal targets for GitHub de
     expect(() => parseNightSettings({ ...env, GS_TARGET: 'rehearsal' }, cwd)).toThrow('Rehearsal targets cannot ship');
     expect(parseNightSettings({ ...env, GS_SHIP: 'local', GS_TIRION_BIN: impostor }, cwd).rehearsal).toBe(true);
   } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it.each(['state', 'temp', 'project', null])('checks available disk blocks against the threshold (low: %s)', (low) => {
+  const stat = vi.fn((dir: string) => ({ bsize: 4096, bavail: 524_288 - (dir === low ? 1 : 0) }));
+  expect(diskSpaceProblem('project', 'state', 'temp', stat)).toBe(low ? `Night needs at least 2 GiB free at ${low}.` : null);
+  const directories = ['state', 'temp', 'project'];
+  expect(stat.mock.calls.flat()).toEqual(low ? directories.slice(0, directories.indexOf(low) + 1) : directories);
+});
+
+it.each(['before', 'after'])('resumes %s report sealing without redoing wording or adding a second seal', async (cut) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'gs-report-restart-'));
+  const shift = { date: '2026-07-11', start: Date.now(), deadline: Date.now() + 60_000, roundSize: 1, max: null };
+  mkdirSync(join(cwd, 'targets'));
+  writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+  const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+    GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_REPORT_MODEL: 'p/report' }, cwd);
+  const runner = {
+    capture: vi.fn(() => Promise.resolve({ stdout: JSON.stringify({ outcome: { status: 'completed' }, final_text: '{}' }), stderr: '', code: 0, signal: null })),
+    run: vi.fn(() => Promise.reject(new Error('unexpected measurement'))),
+  };
+  const report = join(cwd, 'runs', `report-${shift.date}-demo`);
+  const files = ['json', 'md', 'html'].map((ext) => `${report}.${ext}`);
+  const open = () => openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+  try {
+    const first = await open();
+    try {
+      const run = first.run.bind(first);
+      first.run = async (steps) => {
+        const sealing = steps.some(({ stepId }) => stepId === 'report-sealed');
+        if (sealing && cut === 'before') throw new Error('report interrupted');
+        const result = await run(steps);
+        if (sealing) throw new Error('report interrupted');
+        return result;
+      };
+      await expect(runReporter(cwd, settings, first, shift, runner)).rejects.toThrow('report interrupted');
+      expect(await first.completedResult('report-publication')).toBeDefined();
+    } finally { first.close(); }
+    const anchor = verifyLedger(settings.stateDir);
+    expect(anchor.count).toBe(cut === 'before' ? 1 : 2);
+    expect(files.map((file) => existsSync(file))).toEqual(Array<boolean>(3).fill(cut === 'after'));
+    const existing = cut === 'after' ? files.map((file) => {
+      utimesSync(file, 1_600_000_000, 1_600_000_000);
+      return { text: readFileSync(file, 'utf8'), modified: statSync(file).mtimeMs };
+    }) : null;
+    const resumed = await open();
+    try { await runReporter(cwd, settings, resumed, shift, runner); }
+    finally { resumed.close(); }
+    expect(runner.capture).toHaveBeenCalledOnce();
+    expect(runner.run).not.toHaveBeenCalled();
+    expect(files.every((file) => readFileSync(file, 'utf8').length > 0)).toBe(true);
+    expect(verifyLedger(settings.stateDir).count).toBe(2);
+    if (existing) {
+      expect(files.map((file) => ({ text: readFileSync(file, 'utf8'), modified: statSync(file).mtimeMs }))).toEqual(existing);
+      expect(verifyLedger(settings.stateDir)).toEqual(anchor);
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
 it('labels the rehearsal log and passes the label to the existing report evidence', async () => {

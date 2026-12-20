@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,8 @@ import type { CaptureRunner } from '../scout/runner.js';
 import { callTirion, ModelInterruption, parseTirionResult, safeModelError, type TirionRun } from '../tirion.js';
 import { claimDeadlineReview, nightStep } from './index.js';
 import { humanFix } from './attention.js';
+import { runReporter } from '../reporter/index.js';
+import { parseNightSettings } from './settings.js';
 import { parseModel, pauseHistory, planCalls, type Pause, type PlanModels, type PlanServices, type ProviderError, type ModelCall } from './limits.js';
 
 const model = (name: string) => ({ profile: 'plan', model: name });
@@ -19,8 +21,8 @@ let cwd: string;
 beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-provider-')); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); });
 
-function setup(fallback?: string) {
-  let now = 1000;
+function setup(fallback?: string, start = 1000) {
+  let now = start;
   const waits: number[] = [];
   const logs: string[] = [];
   const pauses: Pause[] = [];
@@ -86,6 +88,39 @@ describe('provider pauses', () => {
     expect(raw[0]).toMatchObject({ code: failure.code, stderr: failure.stderr, stdout: failure.stdout });
   });
 
+  it.each(['The ChatGPT session needs a new sign-in', 'The cached ChatGPT login is past its expiry'])('pauses for unrecognized ChatGPT login errors and retains the reason in the report: %s', async (reason) => {
+    const start = Date.now();
+    const date = '2026-07-11';
+    const shift = { date, start, deadline: start + 30 * min, roundSize: 1, max: null };
+    const { capture, invoke, health, services, waits, raw } = setup(undefined, start);
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'chatgpt', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'other', GS_REVIEWER_MODEL: 'r' }, cwd);
+    mkdirSync(settings.stateDir);
+    const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', date);
+    let sequence = 0;
+    services.deadline = shift.deadline;
+    services.pause = async (state) => { await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state); };
+    services.record = async (id, data) => { await nightStep(journal, id, () => data); };
+    const failure = envelope('failed', reason);
+    capture.mockResolvedValueOnce(result(failure, 1));
+    try {
+      expect(humanFix(reason)).toBeUndefined();
+      await planCalls(settings.plans, undefined, services).call('writer', settings.hunt.writer, invoke);
+      expect(waits).toEqual([5 * min]);
+      expect(health).toHaveBeenCalledExactlyOnceWith(settings.hunt.writer);
+      expect(health.mock.invocationCallOrder[0]).toBeLessThan(capture.mock.invocationCallOrder[1] ?? 0);
+      expect(capture).toHaveBeenCalledTimes(2);
+      expect(raw).toMatchObject([{ profile: 'chatgpt', stdout: failure }]);
+      await runReporter(cwd, settings, journal, shift, {
+        capture: () => Promise.reject(new Error('unexpected wording request')),
+        run: () => Promise.reject(new Error('unexpected measurement request')),
+      });
+      expect(readFileSync(join(cwd, 'runs', `report-${date}-demo.md`), 'utf8')).toContain(reason);
+    } finally { journal.close(); }
+  });
+
   it('redacts only whole named secrets and recognizable token formats', () => {
     vi.stubEnv('GS_TIRION_ENV', 'DISPLAY_MODE');
     vi.stubEnv('DISPLAY_MODE', 'production');
@@ -134,15 +169,20 @@ describe('provider pauses', () => {
   });
 
   it('reopens the durable journal after a kill during a wait and uses only the remaining wait', async () => {
-    const { capture, invoke, services, models, waits } = setup();
+    const { capture, invoke, services, models, waits, health } = setup();
     const dir = join(cwd, 'state');
     mkdirSync(dir);
     let journal = await openScoutJournal(dir, 'night', 'episode');
     let sequence = 0;
     services.pause = async (state) => { await nightStep(journal, `provider-pause:${String(++sequence)}`, () => state); };
     capture.mockResolvedValueOnce(result('', 75));
+    health.mockRejectedValueOnce(new ModelInterruption('provider', 'still down'));
     const sleep = services.sleep;
-    services.sleep = async () => { await sleep(2 * min); throw new Error('killed'); };
+    services.sleep = async (ms) => {
+      if (ms === 5 * min) return sleep(ms);
+      await sleep(2 * min);
+      throw new Error('killed');
+    };
     try {
       await expect(planCalls(models, undefined, services).call('writer', models.writer.primary, invoke)).rejects.toThrow('killed');
     } finally { journal.close(); }
@@ -150,9 +190,12 @@ describe('provider pauses', () => {
     journal = await openScoutJournal(dir, 'night', 'episode');
     try {
       const saved = pauseHistory(await journalRecords(dir, 'night', 'episode')).at(-1);
-      expect(saved).toMatchObject({ start: 1000, step: 0, until: 1000 + 5 * min, end: null });
+      expect(saved).toMatchObject({ start: 1000, step: 1, until: 1000 + 15 * min, end: null });
+      health.mockRejectedValueOnce(new ModelInterruption('provider', 'still down after restart'));
       await planCalls(models, saved, services).call('writer', models.writer.primary, invoke);
-      expect(waits).toEqual([2 * min, 3 * min]);
+      expect(waits).toEqual([5 * min, 2 * min, 8 * min, 20 * min]);
+      expect(health).toHaveBeenCalledTimes(3);
+      expect(capture).toHaveBeenCalledTimes(2);
     } finally { journal.close(); }
   });
 
@@ -194,6 +237,20 @@ describe('provider pauses', () => {
     await planCalls(models, undefined, services).call('writer', models.writer.primary, invoke);
     expect(waits).toEqual([45 * min]);
     expect(health).toHaveBeenCalledOnce();
+  });
+
+  it('health-checks once before reusing a model when a pause expires during sleep', async () => {
+    const { capture, invoke, health, services, models, waits, pauses } = setup();
+    const sleep = services.sleep;
+    services.sleep = (ms) => sleep(ms + 30 * min);
+    services.deadline = 1000 + 40 * min;
+    capture.mockResolvedValueOnce(result(envelope('failed', 'HTTP 503'), 1));
+    await planCalls(models, undefined, services).call('writer', models.writer.primary, invoke);
+    expect(waits).toEqual([35 * min]);
+    expect(health).toHaveBeenCalledOnce();
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(health.mock.invocationCallOrder[0]).toBeLessThan(capture.mock.invocationCallOrder[1] ?? 0);
+    expect(pauses.map(({ end }) => end)).toEqual([null, 1000 + 35 * min]);
   });
 
   it('does not classify permission wording without a structured stop as permission', async () => {

@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statfsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
 import { waitForLock } from '../scout/lock.js';
-import { counted, createNightLog, nightLogLock, oneLine } from '../scout/log.js';
+import { assertNightLogMode, counted, createNightLog, nightLogLock, oneLine } from '../scout/log.js';
 import { createRunner } from '../scout/runner.js';
 import { checkModelHealth } from '../tirion.js';
 import type { ShipResult } from '../shipper/index.js';
@@ -38,12 +38,16 @@ async function command(file: string, args: string[], cwd: string, timeout?: numb
   });
 }
 
-async function preflight(cwd: string, settings: NightSettings) {
+export function diskSpaceProblem(cwd: string, stateDir: string, tempDir = tmpdir(), stat: (dir: string) => { bavail: number; bsize: number } = statfsSync) {
   const minimum = 2 * 1024 ** 3;
-  for (const dir of new Set([cwd, settings.stateDir])) {
-    const disk = statfsSync(dir);
-    if (disk.bavail * disk.bsize < minimum) throw new Error(`Night needs at least 2 GiB free at ${dir}.`);
+  for (const dir of new Set([stateDir, tempDir, cwd])) {
+    const disk = stat(dir);
+    if (disk.bavail * disk.bsize < minimum) return `Night needs at least 2 GiB free at ${dir}.`;
   }
+  return null;
+}
+
+async function preflight(cwd: string, settings: NightSettings) {
   const programs = new Set(['git', settings.hunt.tirionBin, ...[settings.target.install, settings.target.addStryker, settings.target.testCommand]
     .map((line) => line.trim().split(/\s+/, 1)[0] ?? '')]);
   for (const program of programs) {
@@ -66,6 +70,8 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
   return {
     now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log, connected,
     preflight: () => preflight(cwd, settings),
+    checkDisk: () => diskSpaceProblem(cwd, stateDir),
+    checkLogMode: (date) => { assertNightLogMode(cwd, date, name, settings.rehearsal); },
     checkLogins: (launch, write) => checkLogins(models, claudeCredentialsPath(homedir(), process.env.CLAUDE_CONFIG_DIR), launch, {
       now: Date.now, readFile: (path) => readFileSync(path, 'utf8'),
       health: (model) => checkModelHealth(runner, settings.hunt.tirionBin, model),

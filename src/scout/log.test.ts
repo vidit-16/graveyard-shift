@@ -45,6 +45,14 @@ describe('Scout logs', () => {
     ]);
   });
 
+  it.each([true, false])('keeps events out of an existing opposite-mode night log (%s)', (rehearsal) => {
+    const first = createNightLog(dir, '2026-01-15', 'demo', rehearsal);
+    first.write('system', rehearsal ? 'Rehearsal fixture event' : 'Official event');
+    const before = readFileSync(first.file, 'utf8');
+    expect(() => { createNightLog(dir, first.date, 'demo', !rehearsal).write('system', 'wrong mode'); }).toThrow(/rehearsal/i);
+    expect(readFileSync(first.file, 'utf8')).toBe(before);
+  });
+
   it('reports a blocked log directory', () => {
     writeFileSync(join(dir, 'runs'), 'not a directory');
     expect(() => createLog(dir)).toThrow();

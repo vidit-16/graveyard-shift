@@ -235,7 +235,32 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(claimGrace).toHaveBeenCalledTimes(grace ? 1 : 0);
   });
 
-  it('retries a verified survivor in the next round without writing or verifying again', async () => {
+  it('does not review or publish a test whose Writer finishes after the deadline', async () => {
+    let now = Date.now();
+    const deadline = now + 60_000;
+    const wallClock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      captureOverride = () => {
+        now = deadline + 1;
+        return response({ outcome: { status: 'completed' }, final_text: 'Wrote a test.' });
+      };
+      const claimGrace = vi.fn(() => Promise.resolve(true));
+      settings.plan = planCalls({ writer: { primary: settings.writer }, reviewer: { primary: settings.reviewer } }, undefined, {
+        deadline, now: Date.now, sleep: () => Promise.reject(new Error('unexpected wait')),
+        connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true), pause: () => Promise.resolve(),
+        record: () => Promise.resolve(), raw: () => {}, claimGrace, health: () => Promise.reject(new Error('unexpected health check')),
+      }).call;
+      expect(await hunt()).toEqual([]);
+      expect(prompts()).toHaveLength(1);
+      expect(reviews()).toEqual([]);
+      expect(claimGrace).not.toHaveBeenCalled();
+      expect(existsSync(join(settings.stateDir, 'approved'))).toBe(false);
+      expect(existsSync(join(settings.stateDir, 'outcomes.jsonl'))).toBe(false);
+      expect(existsSync(join(settings.stateDir, 'proof-ledger.sqlite'))).toBe(false);
+    } finally { wallClock.mockRestore(); }
+  });
+
+  it.each(['timeout', 'permission'])('retries a verified survivor in the next round after %s without writing or verifying again', async (failure) => {
     const date = '2026-07-11';
     const shift = { date, start: 0, deadline: Infinity, max: null, roundSize: 1 };
     const journal = await openScoutJournal(settings.stateDir, 'night-phase:date-fns', date);
@@ -243,10 +268,15 @@ describe('Hunt', { timeout: 15_000 }, () => {
       const controller = { history: [], pause: () => Promise.resolve() };
       const first = await roundQueue(journal, { phase: 'hunt', id: 'hunt:1', shift, limit: 1 }, Date.now, controller);
       writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
-      reviewOverride = () => response({ outcome: { status: 'cancelled' } }, 143);
+      reviewOverride = () => failure === 'timeout' ? response({ outcome: { status: 'cancelled' } }, 143)
+        : { ...response({ exit_classification: 'permission_fail' }, 1), stderr: 'permission: shell, denied\n' };
       const onResult = vi.fn(first.onResult);
       expect(await runHunt(root, settings, 1, runner, undefined, { ...first, onResult })).toEqual([]);
-      expect(onResult).toHaveBeenCalledWith(survivor.key, 'timeout', 'timed out', 'reviewer', expect.any(String), settings.reviewer);
+      const reason = failure === 'timeout' ? 'timed out' : 'Permission denied for shell';
+      const firstRoundCalls = failure === 'timeout' ? 1 : 2;
+      const selected = failure === 'timeout' ? [settings.reviewer] : [];
+      expect(onResult).toHaveBeenCalledExactlyOnceWith(survivor.key, failure, reason, 'reviewer', expect.any(String), ...selected);
+      expect(reviews()).toHaveLength(firstRoundCalls);
       const testRuns = () => calls.filter(({ args }) => args.some((arg) => arg.startsWith('--outputFile='))).length;
       const beforeRetry = testRuns();
       const next = await roundQueue(journal, { phase: 'hunt', id: 'hunt:2', shift, limit: 1 }, Date.now, controller);
@@ -257,7 +287,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
       ]);
       expect(prioritized).toHaveBeenCalledWith(survivor.key, true);
       expect(prompts()).toHaveLength(1);
-      expect(reviews()).toHaveLength(2);
+      expect(reviews()).toHaveLength(firstRoundCalls + 1);
       expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
       expect(testRuns()).toBe(beforeRetry);
     } finally { journal.close(); }
@@ -383,6 +413,25 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('replays only unfinished verification after an interruption inside Stryker', async () => {
+    const run = runner.run.bind(runner);
+    let verifyCalls = 0;
+    runner.run = (request) => {
+      if (request.args.includes('stryker') && ++verifyCalls === 1) return Promise.reject(new Error('interrupted inside verification'));
+      return run(request);
+    };
+    expect(await hunt()).toEqual([]);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(0);
+    expect(existsSync(join(settings.stateDir, 'proof-ledger.sqlite'))).toBe(false);
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(prompts()).toHaveLength(1);
+    expect(reviews()).toHaveLength(1);
+    expect(verifyCalls).toBe(2);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
+    expect(outcomeLines()).toHaveLength(1);
+  });
+
   it('resumes at review after verification finishes, without writing or verifying again', async () => {
     crashAfterAttempt = true;
     expect(await hunt()).toEqual([]);
@@ -415,6 +464,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(2);
     expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
+    expect(outcomeLines()).toHaveLength(1);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
   });
 
   it('stops after three consecutive Reviewer outages and resumes at review', async () => {
@@ -643,6 +694,8 @@ describe('Hunt', { timeout: 15_000 }, () => {
       expect(await hunt()).toMatchObject([{ verdict: 'approved', attempts: [{ number: 1 }] }]);
       expect(prompts()).toHaveLength(2);
       expect(prompts()[1]).toBe(prompts()[0]);
+      expect(outcomeLines()).toHaveLength(1);
+      expect(verifyLedger(settings.stateDir).count).toBe(1);
     } finally {
       vi.useRealTimers();
     }

@@ -1,5 +1,4 @@
-import { oneLine } from '../scout/log.js';
-import { runNight } from './index.js';
+import { nightStartError, runNight } from './index.js';
 import { createServices } from './services.js';
 import { loadNightSettings } from './settings.js';
 
@@ -13,9 +12,6 @@ try {
     process.exitCode = 1;
   }
 } catch (error) {
-  const message = error instanceof Error && 'errcode' in error && error.errcode === 5
-    ? 'A night shift is already running in this state directory.'
-    : oneLine(error instanceof Error ? error.message : String(error));
-  console.error(message);
+  console.error(nightStartError(error));
   process.exitCode = 1;
 }

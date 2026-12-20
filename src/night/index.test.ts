@@ -1,11 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import { ModelInterruption } from '../tirion.js';
+import { collectEvidence } from '../reporter/facts.js';
 import { planCalls } from './limits.js';
-import { nightStep, runNight, type Job, type NightOptions, type NightServices } from './index.js';
+import { nightStartError, nightStep, runNight, type Job, type NightOptions, type NightServices } from './index.js';
 
 const start = new Date(2026, 6, 11, 20).getTime();
 
@@ -108,6 +109,89 @@ describe('night shift', () => {
     expect(services.checkLogins).toHaveBeenNthCalledWith(2, { deadline: start + options.duration }, expect.any(Function));
   });
 
+  it('refuses a second start before it can check logins, write a journal step, or launch a worker', async () => {
+    const normal = services.execute;
+    services.execute = async (job) => {
+      if (job.phase === 'scout') {
+        const database = join(options.stateDir, 'journal.sqlite');
+        const before = readFileSync(database);
+        const messagesBefore = [...messages];
+        const second = runNight(options, services);
+        await expect(second).rejects.toMatchObject({ errcode: 5 });
+        await expect(second).rejects.toThrow(/locked/i);
+        expect(await second.catch(nightStartError)).toBe('A night shift is already running in this state directory.');
+        expect(readFileSync(database)).toEqual(before);
+        expect(messages).toEqual(messagesBefore);
+        expect(services.checkLogins).toHaveBeenCalledOnce();
+        expect(jobs).toEqual([]);
+        expect(pauses).toEqual([]);
+      }
+      return normal(job);
+    };
+    expect(await runNight(options, services)).toBe('finished');
+  });
+
+  it('stops before scanning on low disk and still writes the report', async () => {
+    services.checkDisk = vi.fn(() => 'Night needs at least 2 GiB free at state.');
+    expect(await runNight(options, services)).toBe('finished');
+    expect(services.checkDisk).toHaveBeenCalledOnce();
+    expect(services.checkLogins).not.toHaveBeenCalled();
+    expect(jobs.map(({ id }) => id)).toEqual(['reporter']);
+    expect(messages).toContain('Night needs at least 2 GiB free at state.');
+  });
+
+  it('checks free space before each new round and stops starting work when temp is low', async () => {
+    const checked: string[][] = [];
+    services.checkDisk = () => {
+      checked.push(jobs.map(({ id }) => id));
+      return checked.length === 3 ? 'Night needs at least 2 GiB free at temp.' : null;
+    };
+    const normal = services.execute;
+    services.execute = (job) => {
+      if (job.phase !== 'hunt') return normal(job);
+      jobs.push(job);
+      return Promise.resolve({ started: 1, remaining: 3 });
+    };
+    expect(await runNight(options, services)).toBe('finished');
+    expect(checked).toEqual([[], ['scout', 'analyst'], ['scout', 'analyst', 'hunt:1', 'ship:1']]);
+    expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1', 'reporter']);
+    expect(messages).toContain('Night needs at least 2 GiB free at temp.');
+  });
+
+  it('does not adopt a rehearsal journal on an official restart', async () => {
+    services.afterStep = (id) => { if (id === 'announced') throw new Error('interrupted rehearsal'); };
+    await expect(runNight({ ...options, rehearsal: true }, services)).rejects.toThrow('interrupted rehearsal');
+    delete services.afterStep;
+    const before = await journalRecords(options.stateDir, 'night:demo');
+    const messagesBefore = [...messages];
+    await expect(runNight({ ...options, rehearsal: false }, services)).rejects.toThrow(/rehearsal/i);
+    expect(await journalRecords(options.stateDir, 'night:demo')).toEqual(before);
+    expect(messages).toEqual(messagesBefore);
+    expect(jobs).toEqual([]);
+  });
+
+  it('does not reuse completed rehearsal state for a later official night', async () => {
+    expect(await runNight({ ...options, rehearsal: true }, services)).toBe('finished');
+    now += 24 * 60 * 60_000;
+    const before = [...jobs];
+    await expect(runNight({ ...options, rehearsal: false }, services)).rejects.toThrow(/rehearsal/i);
+    expect(jobs).toEqual(before);
+  });
+
+  it('uses the wall clock after waking during a round delay without starting another round', async () => {
+    const normal = services.execute;
+    services.execute = (job) => job.phase === 'hunt' ? Promise.resolve({ note: 'incomplete' }) : normal(job);
+    services.sleep = (ms) => {
+      pauses.push(ms);
+      now = start + options.duration + 60_000;
+      return Promise.resolve();
+    };
+    const execute = vi.spyOn(services, 'execute');
+    expect(await runNight(options, services)).toBe('finished');
+    expect(pauses).toEqual([300_000]);
+    expect(execute.mock.calls.map(([job]) => job.id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1', 'reporter']);
+  });
+
   it('ships the last planned round after a restart at the deadline', async () => {
     const normal = services.execute;
     services.execute = (job) => {
@@ -121,6 +205,27 @@ describe('night shift', () => {
     now = start + options.duration;
     await runNight(options, services);
     expect(jobs.map(({ id }) => id)).toEqual(['scout', 'analyst', 'hunt:1', 'ship:1', 'hunt:2', 'ship:2', 'reporter']);
+  });
+
+  it('backs off repeated GitHub push failures and leaves a needs-you reason for the report', async () => {
+    const normal = services.execute;
+    services.execute = (job) => {
+      if (job.phase !== 'ship') return normal(job);
+      jobs.push(job);
+      return Promise.reject(new Error('pushed: Remote Git push failed.'));
+    };
+    expect(await runNight(options, services)).toBe('finished');
+    expect(pauses).toEqual([10_000, 20_000, 40_000, 80_000]);
+    expect(jobs.filter(({ phase }) => phase === 'ship')).toHaveLength(5);
+    expect(messages).toContain('ship:1 stopped: pushed: Remote Git push failed.; giving up this phase');
+    const report = jobs.at(-1);
+    expect(report?.phase).toBe('reporter');
+    if (!report) throw new Error('Missing report job');
+    const evidence = await collectEvidence(options.stateDir, options.target, report.shift);
+    const issue = evidence.accountIssues.find(({ service }) => service === 'GitHub');
+    expect(issue?.end).toBeNull();
+    expect(issue?.action).toContain('push');
+    expect(issue?.state).toContain('Remote Git push failed');
   });
 
   it('ships after a failed Hunt phase, then resumes hunting with growing round delays', async () => {

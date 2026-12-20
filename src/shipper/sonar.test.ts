@@ -20,6 +20,21 @@ it('tolerates one failed gate request and confirms the exact SHA', async () => {
   expect(time).toBe(15_000);
 });
 
+it.each([true, false])('polls for a slow gate up to its deadline (arrives in time: %s)', async (inTime) => {
+  const arrival = inTime ? gateTimeout - 15_000 : gateTimeout;
+  let time = 0;
+  const waits: number[] = [];
+  const gateStatus = (url: Parameters<typeof fetch>[0]) => (typeof url === 'string' ? url : 'url' in url ? url.url : url.href).includes('project_status');
+  const fetcher = vi.fn((url: Parameters<typeof fetch>[0]) => Promise.resolve(gateStatus(url)
+    ? Response.json({ projectStatus: { status: 'OK' } })
+    : Response.json({ pullRequests: time < arrival ? [] : [{ key: '1', commit: { sha }, analysisDate: 'now', status: { qualityGateStatus: 'OK' } }] })));
+  const sonar = sonarCloud(settings, fetcher, { now: () => time, wait: (ms) => { waits.push(ms); time += ms; return Promise.resolve(); } });
+  expect(await sonar.gate(1, sha, gateTimeout)).toEqual({ verdict: inTime ? 'passed' : 'no-verdict', noAnalysis: !inTime });
+  expect(time).toBe(arrival);
+  expect(waits).toEqual(Array<number>(arrival / 15_000).fill(15_000));
+  expect(fetcher.mock.calls.filter(([url]) => gateStatus(url))).toHaveLength(inTime ? 1 : 0);
+});
+
 it('only reports an outage after two minutes of failed polls', async () => {
   let time = 0;
   const sonar = sonarCloud(settings, () => Promise.resolve(new Response(null, { status: 503 })),
