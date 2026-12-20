@@ -14,7 +14,7 @@ import { collectEvidence, suggestedFix, type Facts } from './facts.js';
 import { runReporter } from './index.js';
 import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
-import { publicationLog, scoutPackage, withLineAges, withReceipts } from './publication.js';
+import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 import { clockFor, renderReport, validatedWording, wordingInput } from './render.js';
 
 let cwd: string;
@@ -45,6 +45,9 @@ describe('morning report', () => {
         if (job.phase === 'reporter') {
           const journal = await openScoutJournal(settings.stateDir, 'night-phase:demo', job.shift.date);
           try {
+            await nightStep(journal, 'time:one', () => ({ role: 'writer', keys: ['one'], elapsedMs: 60_000 }));
+            await nightStep(journal, 'time:two', () => ({ role: 'writer', keys: ['one'], elapsedMs: 120_000 }));
+            await nightStep(journal, 'time:three', () => ({ role: 'writer', keys: ['two'], elapsedMs: 60_000 }));
             await runReporter(cwd, settings, journal, job.shift, runner);
           } finally { journal.close(); }
           const resumed = await openScoutJournal(settings.stateDir, 'night-phase:demo', job.shift.date);
@@ -64,12 +67,14 @@ describe('morning report', () => {
     const facts = JSON.parse(readFileSync(join(cwd, 'runs', `report-${name}.json`), 'utf8')) as Facts;
     expect(facts.models).toMatchObject([{ name: 'p/report', calls: 1, tokens: { input_tokens: 28, output_tokens: 9 } }]);
     expect(facts.measurement.after).toBeNull();
+    expect(facts.averageRoleMinutes).toEqual({ writer: 2 });
     const path = join(cwd, 'runs', `report-${name}`);
     const html = readFileSync(`${path}.html`, 'utf8');
     const log = `night-${name}.log`;
     expect(html).toBe(renderPage(facts));
+    expect(html).toContain('Per survivor: writer 2.0 min.');
     expect(facts.nightLogName).toBe(log);
-    expect(html).toContain(`<a href="./${log}">${log}</a>`);
+    expect(html).toContain(`<a href="./${log}">Night log</a>`);
     const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
     const ledger = openProofLedger(settings.stateDir);
     try {
@@ -185,7 +190,10 @@ describe('morning report', () => {
         endLine: 1, endColumn: 2, mutatorName: 'ArithmeticOperator', replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived' }));
       const [tested, claimed] = items.map(survivorKey);
       if (!tested || !claimed) throw new Error('Missing review fixtures');
+      const ranked = items.at(-1);
+      if (!ranked) throw new Error('Missing ranked fixture');
       await nightStep(scout, 'batch:one', () => items);
+      writeFileSync(join(state, 'analysis.json'), JSON.stringify({ target: 'demo', sha: 'base', source: 'sonar-and-churn', survivors: { [survivorKey(ranked)]: 10 } }));
       await nightStep(child, 'scout', () => ({ sha: 'base', batchIds: ['batch:one'] }));
       for (const key of [tested, claimed]) await nightStep(child, `hunt:1:admitted:${key}`, () => true);
       await nightStep(child, 'call:health', () => ({ role: 'health', profile: 'claude-plan', model: 'r', started: start, elapsed: 0,
@@ -194,6 +202,7 @@ describe('morning report', () => {
       await nightStep(hunt, `attempt:1:${claimed}:prompt`, () => ({ readyAt: start, attempt: { number: 1, verification: null }, diff: null }));
       const evidence = await collectEvidence(state, 'demo', shift, ['claude-plan']);
       expect(evidence.counts).toMatchObject({ started: 2, unfinished: 2, neverReached: 2 });
+      expect(evidence.next).toEqual({ file: ranked.file, rankedBy: 'SonarQube and Git churn' });
       expect(evidence.accountIssues[0]?.reviews).toEqual(expect.arrayContaining([{ key: tested, kind: 'test' }, { key: claimed, kind: 'claim' }]));
       const facts: Facts = { ...evidence, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
       expect(renderPage(facts)).toContain('1 tested survivor is waiting for review; 1 checked claim is waiting for review');
@@ -229,7 +238,7 @@ describe('morning report', () => {
         'Skipped example 17:3 after a permission stop in reviewer.', 'Retried example 17:3 after the permission stop.',
       ]);
       expect(evidence.holes).toEqual([{ key, base, file, line: 17, column: 3, endLine: 17, endColumn: 4,
-        label: 'example 17:3', original: 'a + b', mutation: 'a - b' }]);
+        label: 'example 17:3', original: 'a + b', mutation: 'a - b', replacement: '-', mutator: 'ArithmeticOperator' }]);
       const run = vi.fn<CaptureRunner['run']>().mockResolvedValueOnce('committer-time 1577835000\ncommitter-tz +0530\n')
         .mockRejectedValueOnce(new Error('No blame for this line'));
       const checkout = scoutPackage(state, 'demo', 'packages/example');
@@ -252,9 +261,9 @@ describe('morning report', () => {
     } finally { child.close(); scout.close(); ship.close(); }
   });
 
-  it('selects exact logged milestones across midnight and uses the replay count from the same restart', () => {
+  it('uses the replay count from the same restart across midnight', () => {
     const facts = JSON.parse(readFileSync(new URL('./test/rough.json', import.meta.url), 'utf8')) as Facts;
-    const { logFrames, restarts } = publicationLog(facts, [
+    const restarts = publicationRestarts(facts.shift.start, [
       'Graveyard Shift — night of 2026-01-02 (UTC+05:30)',
       '00:45:00  scout     Scout scan finished.',
       '00:50:00  system    network unavailable; waiting',
@@ -267,10 +276,6 @@ describe('morning report', () => {
       '09:00:00  shipper   sub -> PR #2 opened, SonarQube failed',
       '09:10:00  shipper   isBefore -> PR #3 opened, SonarQube passed',
     ].join('\n'));
-    expect(logFrames.map(({ text }) => text)).toEqual([
-      'Scout scan finished.', 'add 32:8 -> accepted (41s)', 'paused: reviewer provider failed (unavailable); next try in 30 min',
-      'isBefore -> PR #3 opened, SonarQube passed',
-    ]);
     expect(restarts).toEqual([{ time: 1767305880000, text: 'Restarted after the process was stopped; 21 finished steps kept, nothing redone among those steps.' }]);
     expect(suggestedFix('Example:\n```js\nSuggested fix: example code\n```\nSuggested fix: Use the original date class.')).toBe('Use the original date class.');
     expect(suggestedFix('A difference without a proposed fix.')).toBeNull();
@@ -281,6 +286,7 @@ describe('morning report', () => {
     const shift = { date: 'demo', start: Date.now() - 1000, deadline: Date.now() + 60_000, roundSize: 2, max: null };
     const journal = await openScoutJournal(state, 'ship:demo', 'demo');
     try {
+      await nightStep(journal, 'delivery-head:src/a/index.ts', () => 'graveyard-shift/demo/a');
       const failures = [
         ['pushed:src/a/index.ts', 'Remote Git push was refused (HTTP 403). Check repository access and token permissions.'],
         ['gate-issues:src/b/index.ts', 'SonarQube returned HTTP 401. Check the token and its permissions.'],
@@ -291,6 +297,7 @@ describe('morning report', () => {
       }
       const facts = await collectEvidence(state, 'demo', shift);
       expect(facts.accountIssues).toMatchObject([{ account: 'GitHub', end: null }, { account: 'SonarQube', end: null }]);
+      expect(facts.pushFailures).toEqual([{ file: 'src/a/index.ts', head: 'graveyard-shift/demo/a', reason: failures[0][1] }]);
     } finally { journal.close(); }
   });
 

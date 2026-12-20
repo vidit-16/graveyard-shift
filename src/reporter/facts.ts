@@ -1,4 +1,9 @@
 import type { OmegaDurableTaskJournalRecord as Row } from '@future-agi/omega-core';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Analysis } from '../analyst/index.js';
+import { orderCandidates } from '../hunt/order.js';
+import { timedRoles, type TimedRole, type Timing } from '../night/time.js';
 import type { JournaledAttempt } from '../hunt/attempt.js';
 import type { Outcome } from '../hunt/results.js';
 import { journalRecords } from '../journal.js';
@@ -16,7 +21,11 @@ import type { Measurement } from './measure.js';
 import type { Wording } from './render.js';
 import { phaseSpans, type Span } from './timeline.js';
 
-export type Shipment = Omit<ShipResult, 'pr'> & { base: string | null; pr: NonNullable<ShipResult['pr']>; pending: boolean };
+export type Shipment = Omit<ShipResult, 'pr'> & { base: string | null; pr: NonNullable<ShipResult['pr']>; pending: boolean;
+  gateReason?: string; repairAttempted?: boolean; sonarUrl?: string; pushError?: string };
+type PushFailure = { file: string; head: string; reason: string };
+type NextSurvivor = { file: string; rankedBy: string };
+type RoleMinutes = Partial<Record<TimedRole, number>>;
 const successful = (rows: Row[]) => rows.filter(({ status }) => status === 'succeeded');
 const inShift = (rows: Row[], shift: Shift) => rows.filter(({ updatedAt }) => Date.parse(updatedAt) >= shift.start);
 
@@ -52,6 +61,12 @@ function shipmentFacts(batch: Row[], shipment: Shipment): PRFacts {
     addedLines: stats?.addedLines ?? (repaired || !combined?.patch ? null : addedLines(combined.patch)) };
 }
 
+function gateEvidence(batch: Row[], { file }: Shipment) {
+  const repairAttempted = batch.some(({ stepId }) => stepId === `repair-written:${file}`);
+  const gate = (find(batch, `repair-gate-result:${file}`) ?? find(batch, `gate-result:${file}`)) as { reason?: string } | undefined;
+  return { repairAttempted, ...(gate?.reason ? { gateReason: gate.reason } : {}) };
+}
+
 function shipments(rows: Row[], shift: Shift) {
   const all = successful(rows);
   const result = new Map<string, Shipment & { detail: PRFacts }>();
@@ -64,7 +79,7 @@ function shipments(rows: Row[], shift: Shift) {
     const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
     const final = find(batch, `shipment:${file}`) as ShipResult | undefined;
     const shipment = final ? { ...final, base, pr, pending: false } : pendingShipment(batch, file, base, pr);
-    result.set(pr.url, { ...shipment, detail: shipmentFacts(batch, shipment) });
+    result.set(pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment) });
   }
   // A PR opened before this shift may have finished a recovered shipment during it.
   for (const row of inShift(all, shift)) {
@@ -74,9 +89,65 @@ function shipments(rows: Row[], shift: Shift) {
     const batch = all.filter(({ epochId }) => epochId === row.epochId);
     const base = (find(batch, 'plan') as { sha: string } | undefined)?.sha ?? null;
     const shipment = { ...final, base, pr: final.pr, pending: false };
-    result.set(final.pr.url, { ...shipment, detail: shipmentFacts(batch, shipment) });
+    result.set(final.pr.url, { ...shipment, ...gateEvidence(rows.filter(({ epochId }) => epochId === row.epochId), shipment), detail: shipmentFacts(batch, shipment) });
   }
   return [...result.values()];
+}
+
+function pushFailures(rows: Row[], shift: Shift): PushFailure[] {
+  const failures = new Map<string, PushFailure>();
+  for (const row of inShift(rows, shift).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+    if (!row.stepId.startsWith('pushed:')) continue;
+    const file = row.stepId.slice('pushed:'.length);
+    const head = find(successful(rows).filter(({ epochId }) => epochId === row.epochId), `delivery-head:${file}`);
+    const reason = row.status === 'failed' ? row.error : row.status === 'succeeded' && typeof row.result === 'string' ? row.result : null;
+    const id = JSON.stringify([row.epochId, file]);
+    if (reason) failures.set(id, { file, head: typeof head === 'string' ? head : '', reason });
+    else if (row.status === 'succeeded' && row.result === null) failures.delete(id);
+  }
+  return [...failures.values()];
+}
+
+function nextSurvivor(stateDir: string, target: string, sha: string | null, items: Survivor[], outstanding: string[]): NextSurvivor | undefined {
+  if (!outstanding.length) return;
+  let analysis: Pick<Analysis, 'source' | 'survivors'> | undefined;
+  try {
+    const saved = JSON.parse(readFileSync(join(stateDir, 'analysis.json'), 'utf8')) as (Partial<Omit<Analysis, 'source'>> & { source?: string }) | null;
+    if (saved?.target === target && saved.sha === sha && saved.survivors &&
+      (saved.source === 'sonar-and-churn' || saved.source === 'churn-and-mutation')) analysis = { source: saved.source, survivors: saved.survivors };
+  } catch { /* Hunt can run without an analysis. */ }
+  const remaining = new Set(outstanding);
+  const first = orderCandidates(items.flatMap((item) => {
+    const key = survivorKey(item);
+    return remaining.has(key) ? [{ item, failures: 0, score: analysis?.survivors[key] ?? 0 }] : [];
+  }))[0];
+  if (!first) return;
+  return { file: first.item.file, rankedBy: !analysis ? 'mutation kind within each file' : analysis.source === 'sonar-and-churn'
+    ? 'SonarQube and Git churn' : 'Git churn and mutation kind' };
+}
+
+function averageRoleMinutes(child: Row[], ship: Row[], shipping: Shipment[]): RoleMinutes {
+  const result: RoleMinutes = {};
+  const samples = child.filter(({ stepId }) => stepId.startsWith('time:')).map(({ result }) => result as Timing);
+  const prByDelivery = new Map<string, string>(successful(ship).flatMap(({ stepId, epochId, result }) => {
+    if (!stepId.startsWith('pr-opened:')) return [];
+    const { pr } = result as { pr: Shipment['pr'] | null };
+    return pr ? [[`${epochId}:${stepId.slice('pr-opened:'.length)}`, pr.url] as const] : [];
+  }));
+  const urls = new Set(shipping.filter(({ pending }) => !pending).map(({ pr }) => pr.url));
+  for (const role of timedRoles) {
+    let ms = 0;
+    const units = new Set<string>();
+    for (const sample of samples.filter((sample) => sample.role === role)) {
+      const pr = sample.delivery ? prByDelivery.get(sample.delivery) : undefined;
+      const keys = role === 'shipping' ? pr && urls.has(pr) ? [pr] : [] : sample.keys;
+      if (!keys.length) continue;
+      keys.forEach((key) => units.add(key));
+      ms += sample.elapsedMs;
+    }
+    if (units.size) result[role] = Number((ms / 60_000 / units.size).toFixed(1));
+  }
+  return result;
 }
 
 export function summarizeCalls(calls: ModelCall[]) {
@@ -156,11 +227,11 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
-export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'waitingReviews'> & {
+export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes'> & {
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
-  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | keyof MutationPosition> &
-    Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number })[];
-  logFrames?: Incident[]; waitingReviews?: ReviewWork[];
+  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
+    Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string })[];
+  waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
   timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; wording?: Wording | null;
 };
@@ -281,8 +352,8 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     return [...keys].flatMap((key) => {
       const item = unique.get(key);
       if (!item) return [];
-      const { file, line, column, endLine, endColumn, originalLine, mutatedLine } = item;
-      return [{ key, base, file, line, column, endLine, endColumn, label: labels(key), original: originalLine, mutation: mutatedLine }];
+      const { file, line, column, endLine, endColumn, originalLine, mutatedLine, replacement, mutatorName } = item;
+      return [{ key, base, file, line, column, endLine, endColumn, label: labels(key), original: originalLine, mutation: mutatedLine, replacement, mutator: mutatorName }];
     });
   });
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
@@ -299,6 +370,8 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const lineCounts = shipping.flatMap(({ detail }) => detail.addedLines === null ? [] : [detail.addedLines]);
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
     pauses: pauseGroups, waits, leftUnfinished, accountIssues, phaseSpans: phaseSpans(night),
+    next: nextSurvivor(stateDir, target, sha, survivors, outstanding) ?? null,
+    pushFailures: pushFailures(ship, shift), averageRoleMinutes: averageRoleMinutes(childSteps, ship, shipping),
     waitingReviews: pendingReviews(hunt, shift, admitted, resolved),
     counts: { started: admitted.size, finished: admitted.size - leftUnfinished.length, unfinished: leftUnfinished.length,
       neverReached: outstanding.filter((key) => !admitted.has(key)).length, killed: shippedMutants.size,

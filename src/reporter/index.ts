@@ -18,7 +18,7 @@ import { measure } from './measure.js';
 import { renderReport, validatedWording, wordingInput } from './render.js';
 import { renderPage } from './page.js';
 import { buildTimeline } from './timeline.js';
-import { publicationLog, scoutPackage, withLineAges, withReceipts } from './publication.js';
+import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 const json = (data: Facts) => JSON.stringify(data, null, 2) + '\n';
@@ -112,7 +112,7 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
   } finally { release(); }
 }
 
-async function writeReport(cwd: string, { stateDir, name, target }: NightSettings, journal: ScoutJournal, facts: Facts, wording: ReturnType<typeof validatedWording>) {
+async function writeReport(cwd: string, { stateDir, name, target, ship }: NightSettings, journal: ScoutJournal, facts: Facts, wording: ReturnType<typeof validatedWording>) {
   const { shift } = facts;
   const reports = join(cwd, 'runs', `report-${nightLabel(shift.date, name)}`);
   const night = createNightLog(cwd, shift.date, name);
@@ -124,10 +124,15 @@ async function writeReport(cwd: string, { stateDir, name, target }: NightSetting
       if (stepId.startsWith('restart:') && typeof result === 'string') return [{ time, text: result }];
       return stepId.startsWith('reporter:attempt:') && stepId.endsWith(':failure') ? [{ time, text: `Reporter stopped: ${(result as { reason: string }).reason}` }] : [];
     });
-    const { logFrames, restarts } = publicationLog(facts, readFileSync(night.file, 'utf8'));
+    const restarts = publicationRestarts(facts.shift.start, readFileSync(night.file, 'utf8'));
     const raw = [...facts.incidents, ...retries].filter(({ text }) => !restarts.length || !/^night restarted at \d{4}-/.test(text));
     const incidents = [...new Map([...raw, ...restarts].map((item) => [`${String(item.time)}:${item.text}`, item])).values()];
-    return { ...facts, incidents, logFrames, shipping: withReceipts(facts, stateDir), wording, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
+    const shipping = withReceipts(facts, stateDir).map((item) => {
+      if (ship.mode !== 'github' || item.pr.number === null || item.gate !== 'failed') return item;
+      const query = new URLSearchParams({ id: ship.sonarProject, pullRequest: String(item.pr.number) });
+      return { ...item, sonarUrl: `https://sonarcloud.io/dashboard?${query.toString()}` };
+    });
+    return { ...facts, incidents, shipping, wording, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
   });
   await nightStep(journal, 'report-sealed', () => {
     const reportJson = publish(`${reports}.json`, json(final));

@@ -71,26 +71,14 @@ function readLog(text: string, start: number) {
   });
 }
 
-export function publicationLog(facts: Facts, text: string) {
-  const rows = readLog(text, facts.shift.start);
-  const where = (pattern: RegExp) => rows.find(({ text }) => pattern.test(text));
-  const scan = where(/\b(?:scan|scout)\b.*\b(?:finished|complete[d]?)\b/i) ?? rows.find(({ role }) => role === 'analyst');
-  const kill = rows.find(({ role, text }) => role === 'verifier' && / -> accepted(?: |$)/.test(text));
-  const stops = [...facts.pauses.map(({ start, end }) => ({ start, end: end ?? facts.finished, pattern: /^paused:/i })),
-    ...facts.waits.filter(({ phase }) => phase === 'network').map(({ start, end }) => ({ start, end, pattern: /^network unavailable/i }))]
-    .sort((a, b) => (b.end - b.start) - (a.end - a.start));
-  const worst = where(/signed out|isn.t signed in|sign.in expired/i) ?? stops.map(({ start, pattern }) =>
-    rows.find(({ time, text }) => Math.abs(time - start) < 5000 && pattern.test(text))).find(Boolean)
-    ?? where(/night restarted|permission|paused|stopped|failed/i);
-  const pr = rows.findLast(({ role, text }) => role === 'shipper' && / -> (?:PR #\d+|local PR) opened\b/.test(text));
-  const logFrames = [...new Set([scan, kill, worst, pr])].flatMap((row) => row ? [{ time: row.time, text: row.text }] : []);
+export function publicationRestarts(start: number, text: string): Incident[] {
+  const rows = readLog(text, start);
   // A replay count belongs to the restart that precedes it, not to an earlier one in the same night.
   const restartRows = rows.filter(({ text }) => /^night restarted at /i.test(text));
-  const restarts: Incident[] = restartRows.map(({ time }, index) => {
+  return restartRows.map(({ time }, index) => {
     const next = restartRows[index + 1]?.time ?? Infinity;
     const kept = rows.filter((row) => row.time >= time && row.time < next)
       .map(({ text }) => /picked up again, ([1-9]\d*) finished steps kept/.exec(text)?.[1]).find(Boolean);
     return { time, text: `Restarted after the process was stopped${kept ? `; ${kept} finished steps kept, nothing redone among those steps` : ''}.` };
   });
-  return { logFrames, restarts };
 }

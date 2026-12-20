@@ -1,24 +1,22 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { Facts } from './facts.js';
-import { renderPage, type Variant } from './page.js';
+import { renderPage } from './page.js';
 
-const usage = 'Usage: npm run report-page -- <report.json> [--variant a|b]';
+const usage = 'Usage: npm run report-page -- <report.json>';
 
-export function renderSavedReport(input: string, variant: Variant = 'b'): string {
+export function renderSavedReport(input: string): string {
   if (!input.endsWith('.json')) throw new Error(usage);
   const output = `${input.slice(0, -'.json'.length)}.html`;
   const facts = JSON.parse(readFileSync(input, 'utf8')) as Facts;
-  writeFileSync(output, renderPage(facts, variant));
+  writeFileSync(output, renderPage(facts));
   return output;
 }
 
 export function runReportPage(args: readonly string[]) {
-  const [input, flag, variant] = args;
-  if (!input) throw new Error(usage);
-  if (args.length === 1) return renderSavedReport(input);
-  if (args.length !== 3 || flag !== '--variant' || (variant !== 'a' && variant !== 'b')) throw new Error(usage);
-  return renderSavedReport(input, variant);
+  const [input] = args;
+  if (!input || args.length !== 1) throw new Error(usage);
+  return renderSavedReport(input);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

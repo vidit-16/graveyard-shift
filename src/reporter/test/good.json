@@ -18,10 +18,10 @@
     { "file": "src/parse/index.ts", "base": null, "head": "parse", "sha": null, "pr": { "number": 9, "url": "https://example.test/pull/9" }, "pending": false, "gate": "passed", "survivors": ["parse-a", "parse-b"], "dropped": [], "detail": { "function": "parse", "openedAt": 1767297240000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
     { "file": "src/set/index.ts", "base": null, "head": "set", "sha": null, "pr": { "number": 10, "url": "https://example.test/pull/10" }, "pending": false, "gate": "passed", "survivors": ["set-a", "set-b"], "dropped": [], "detail": { "function": "set", "openedAt": 1767297300000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
     { "file": "src/startOfDay/index.ts", "base": null, "head": "startOfDay", "sha": null, "pr": { "number": 11, "url": "https://example.test/pull/11" }, "pending": false, "gate": "passed", "survivors": ["startOfDay-a", "startOfDay-b"], "dropped": [], "detail": { "function": "startOfDay", "openedAt": 1767297360000, "addedTests": 1, "addedLines": 6, "mutants": 2 } },
-    { "file": "src/subDays/index.ts", "base": null, "head": "subDays", "sha": null, "pr": { "number": null, "url": "file:///fixture/subDays.md" }, "pending": false, "gate": "not-run", "survivors": ["subDays-a", "subDays-b"], "dropped": [], "detail": { "function": "subDays", "openedAt": 1767297420000, "addedTests": 1, "addedLines": 6, "mutants": 2 } }
+    { "file": "src/subDays/index.ts", "base": null, "head": "subDays", "sha": null, "pr": { "number": 12, "url": "https://example.test/pull/12" }, "pending": false, "gate": "not-run", "survivors": ["subDays-a", "subDays-b"], "dropped": [], "detail": { "function": "subDays", "openedAt": 1767297420000, "addedTests": 1, "addedLines": 6, "mutants": 2 } }
   ],
   "holes": [
-    { "key": "add-a", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "year": 2019 },
+    { "key": "add-a", "label": "add: date arithmetic", "line": 32, "column": 8, "endLine": 32, "endColumn": 20, "original": "  if ((years + year) !== 0) {", "mutation": "  if ((years - year) !== 0) {", "mutator": "ArithmeticOperator", "replacement": "years - year", "year": 2019 },
     { "key": "compareAsc-a", "label": "compareAsc: equal dates", "line": 51, "original": "  if (diff === 0) return 0;", "mutation": "  if (diff === 0) return -1;" },
     { "key": "eachDayOfInterval-a", "label": "eachDayOfInterval: interval end", "line": 75, "column": 14, "endLine": 75, "endColumn": 16, "original": "  while (day <= end) {", "mutation": "  while (day < end) {" },
     { "key": "endOfWeek-a", "label": "endOfWeek: configuration", "line": 49, "original": "  const start = weekStartsOn ?? 0;", "mutation": "  const start = 0;" },
@@ -52,11 +52,7 @@
   ],
   "ledger": { "count": 49, "latestHash": "3f5c6a13ad1a92023438d341a2c47f305882a9fdbf608aa1984afd4edceead43" },
   "nightLogName": "night-2026-01-01.log",
-  "logFrames": [
-    { "time": 1767294840000, "text": "Scout scan finished." },
-    { "time": 1767295200000, "text": "add 32:8 -> accepted (41s)" },
-    { "time": 1767297420000, "text": "subDays -> local PR opened, SonarQube not run" }
-  ],
+  "averageRoleMinutes": { "writer": 1.4, "verifier": 2, "reviewer": 0.7, "shipping": 5.1 },
   "phaseSpans": [], "calls": [], "models": [], "incidents": [], "failedShipments": [], "prior": null,
   "outstanding": [], "pauses": [], "waits": [], "leftUnfinished": [], "accountIssues": []
 }
