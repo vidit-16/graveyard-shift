@@ -230,7 +230,7 @@ describe('Scout', () => {
     expect(await run()).toBe(6);
     expect(commands()).toContainEqual(['git', 'checkout', '--detach', newSha]);
     expect(calls.filter(isMutation)).toHaveLength(2);
-    expect(readdirSync(join(stateDir, 'reports', 'date-fns'))).toEqual([oldSha, newSha]);
+    expect(new Set(readdirSync(join(stateDir, 'reports', 'date-fns')))).toEqual(new Set([oldSha, newSha]));
   });
 
   it('does not begin a scan when the upstream HEAD response is malformed', async () => {

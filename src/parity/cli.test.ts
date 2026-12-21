@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -50,7 +50,8 @@ const writeLog = (text = lines) => { writeFileSync(join(dir, 'runs', `night-${da
 const offline = () => main(['--offline'], dir);
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'gs-parity-test-'));
+  // Parity checks resolved paths, which may differ from tmpdir() on macOS.
+  dir = mkdtempSync(join(realpathSync(tmpdir()), 'gs-parity-test-'));
   state = join(dir, 'state');
   mkdirSync(join(dir, 'runs'));
   vi.stubEnv('GS_STATE_DIR', 'state');
@@ -224,7 +225,7 @@ it('rejects escaping links for explicit paths and the default runs and state dir
 });
 
 it('accepts in-folder links and external copies named in .env, not a shell-only override', async () => {
-  const outside = mkdtempSync(join(tmpdir(), 'gs-parity-copy-'));
+  const outside = mkdtempSync(join(realpathSync(tmpdir()), 'gs-parity-copy-'));
   const reportName = `report-${date}.json`;
   const logName = `night-${date}.log`;
   const ledger = join(outside, 'proof-ledger.sqlite');

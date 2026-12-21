@@ -604,10 +604,10 @@ describe('Hunt', { timeout: 15_000 }, () => {
     }
     const checkCopy = (cwd: string) => {
       const directory = join(cwd, '.graveyard-reference');
-      expect(readdirSync(directory)).toEqual(['@date-fns', 'README.md']);
+      expect(new Set(readdirSync(directory))).toEqual(new Set(['@date-fns', 'README.md']));
       expect(readFileSync(join(directory, 'README.md'), 'utf8')).toContain('Read-only');
       const tz = join(directory, '@date-fns', 'tz');
-      expect(readdirSync(tz)).toEqual(['index.ts', 'package.json']);
+      expect(new Set(readdirSync(tz))).toEqual(new Set(['index.ts', 'package.json']));
       expect(readFileSync(join(tz, 'index.ts'), 'utf8')).toBe('tracked timezone code');
       expect(statSync(join(tz, 'index.ts')).mode & 0o222).toBe(0);
       expect(existsSync(join(directory, '@date-fns', 'utc', 'package.json'))).toBe(true);

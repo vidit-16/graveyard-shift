@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { shortHash } from '../scout/batches.js';
 import type { Command, Runner } from '../scout/runner.js';
@@ -213,7 +213,7 @@ export async function localRemote(stateDir: string, name: string, cwd: string, r
   const file = (head: string) => join(dir, `${name}-${shortHash(head)}.md`);
   const pr = (head: string) => ({ number: null, url: pathToFileURL(file(head)).href, openedAt: statSync(file(head)).mtimeMs });
   return {
-    ...gitActions(runner, cwd, url.replaceAll('\\', '/')),
+    ...gitActions(runner, cwd, url.split(sep).join('/')),
     find: (head) => Promise.resolve(existsSync(file(head)) ? pr(head) : null),
     open(head, title, body) {
       const path = file(head);

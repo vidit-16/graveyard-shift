@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import type { Command } from '../scout/runner.js';
@@ -121,18 +121,21 @@ it('publishes a branch and one Markdown PR through the local transport', async (
   try {
     const repo = join(dir, 'repo');
     const commit = await fixtureRepo(repo);
+    // A backslash is a literal filename character on POSIX, not a separator.
+    const state = join(dir, sep === '/' ? 'local\\state' : 'local state');
+    const remotePath = join(state, 'remote', 'fixture.git').split(sep).join('/');
     let ref = '';
-    const remote = await localRemote(dir, 'fixture', repo, { async run({ args, cwd }) {
+    const remote = await localRemote(state, 'fixture', repo, { async run({ args, cwd }) {
       await Promise.resolve();
       if (args[0] === 'init') return git(args, cwd);
       if (args[0] === 'push') {
         expect(args[1]).toBe('--');
-        expect(args[2]?.replaceAll('\\', '/')).toBe(join(dir, 'remote', 'fixture.git').replaceAll('\\', '/'));
+        expect(args[2]).toBe(remotePath);
         ref = `${commit}\trefs/heads/${head}\n`;
         return '';
       }
       expect(args[2]).toBe('--');
-      expect(args[3]?.replaceAll('\\', '/')).toBe(join(dir, 'remote', 'fixture.git').replaceAll('\\', '/'));
+      expect(args[3]).toBe(remotePath);
       return ref;
     } });
     expect(await remote.branch(head)).toBeNull();

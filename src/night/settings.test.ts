@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -12,7 +12,8 @@ import { diskSpaceProblem } from './services.js';
 import { prepareNightFacts } from './time.js';
 
 it('requires the trusted PATH Tirion and refuses rehearsal targets for GitHub delivery', () => {
-  const cwd = mkdtempSync(join(tmpdir(), 'gs-night-settings-'));
+  // Executable discovery returns real paths; macOS temp paths can pass through /var.
+  const cwd = mkdtempSync(join(realpathSync(tmpdir()), 'gs-night-settings-'));
   try {
     const repo = 'https://github.com/alice/example.git';
     const env = { GS_TARGET: 'demo', GS_SHIP: 'github', GS_SHIP_REPO: 'alice/example', GS_SONAR_PROJECT: 'demo', GS_GITHUB_TOKEN: 'fixture-token',
