@@ -27,6 +27,19 @@ export interface Config extends ScoutSettings {
 }
 
 export type Env = Record<string, string | undefined>;
+export const discordWebhookSetting = 'GS_DISCORD_WEBHOOK';
+
+export function parseDiscordWebhook(value: string | undefined): string | undefined {
+  if (value === undefined) return;
+  const webhook = value.trim();
+  for (const host of ['discord.com', 'discordapp.com']) {
+    const prefix = `https://${host}/api/webhooks/`;
+    if (!webhook.startsWith(prefix)) continue;
+    const [id, token, extra] = webhook.slice(prefix.length).split('/');
+    if (id && token && extra === undefined && !/[^0-9]/.test(id) && !/[^A-Za-z0-9_-]/.test(token)) return webhook;
+  }
+  throw new ConfigError(`${discordWebhookSetting} must be a Discord HTTPS webhook URL.`);
+}
 
 export class ConfigError extends Error {
   constructor(message: string) {

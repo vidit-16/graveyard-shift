@@ -132,7 +132,7 @@ describe('loadConfig', () => {
     expect(() => loadHuntSettings('settings.fixture', dir)).toThrow('GS_BUG_EFFORT');
   });
 
-  it.each(['GITHUB_TOKEN', 'gh_token', 'Sonar_Token', 'gs_writer_model', 'NpM_config_cache'])('refuses to start with blocked Tirion env name %s', (name) => {
+  it.each(['GITHUB_TOKEN', 'gh_token', 'Sonar_Token', 'gs_writer_model', 'GS_DISCORD_WEBHOOK', 'gs_discord_webhook', 'NpM_config_cache'])('refuses to start with blocked Tirion env name %s', (name) => {
     for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
     vi.stubEnv('GS_TIRION_ENV', ` ANTHROPIC_API_KEY, ${name} `);
     vi.stubEnv(name, 'do not print this');

@@ -90,8 +90,12 @@ export function retryPushCommand(remote?: string, sha?: string | null, head = ''
     ? `git push -- ${remote} ${sha}:refs/heads/${head}` : null;
 }
 
+export function reviewablePRs({ shipping }: Pick<Facts, 'shipping'>) {
+  return shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
+}
+
 function attention(facts: Facts) {
-  const prs = facts.shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
+  const prs = reviewablePRs(facts);
   const lines = prs.reduce((total, { detail }) => total + (detail?.addedLines ?? 0), 0);
   const unknown = prs.filter(({ detail }) => detail?.addedLines == null).length;
   const estimate = (unknown === prs.length ? 0 : Math.max(1, Math.round(lines / 10))) + unknown;
@@ -161,19 +165,23 @@ const legacyBugSummaries = new Map([
   ['src/eachMinuteOfInterval/index.ts:77:18:77:31:EqualityOperator:33691606361a', ['A backwards interval spans both occurrences of the same clock time.', 'List every minute from the start back to the end.']],
 ]);
 
+export function bugsNeedingAttention({ outcomes }: Pick<Facts, 'outcomes'>) {
+  return outcomes.flatMap((outcome, index) =>
+    outcome.verdict === 'bug' || outcome.verdict === 'needs-maintainer' || outcome.verdict === 'possible-bug' ? [{ outcome, index }] : []);
+}
+
 export function bugAttention(facts: Facts) {
-  const rows = facts.outcomes.flatMap((outcome, index) => {
+  const rows = bugsNeedingAttention(facts).map(({ outcome, index }) => {
     const { key, verdict, label, reason, promise, when } = outcome;
-    if (verdict !== 'bug' && verdict !== 'needs-maintainer' && verdict !== 'possible-bug') return [];
     const older = verdict === 'possible-bug';
     const confirmed = verdict === 'bug' && hasBugProof(outcome);
     const status = older ? 'not settled (older run)' : confirmed ? 'Bug' : 'Needs a maintainer';
     const [legacyWhen, legacyPromise] = older ? legacyBugSummaries.get(key) ?? [] : [];
     const name = escapeHtml(key.startsWith('src/') ? fileLabel(key.split(':')[0] ?? '') : label);
     const receipt = receiptLink(outcome) || (older ? ` <a href="#older-claim-${String(index)}">Archived claim</a> (no run receipt).` : ' No run receipt recorded.');
-    return [`<strong>${name}</strong> — ${status}. When: ${sentence(oneLine(when ?? legacyWhen ?? 'Not recorded separately'))} ` +
+    return `<strong>${name}</strong> — ${status}. When: ${sentence(oneLine(when ?? legacyWhen ?? 'Not recorded separately'))} ` +
       `Promise: ${sentence(oneLine(promise ?? legacyPromise ?? 'Not established'))}${receipt}` +
-      (verdict === 'needs-maintainer' ? ` ${sentence(oneLine(reason))}` : '')];
+      (verdict === 'needs-maintainer' ? ` ${sentence(oneLine(reason))}` : '');
   });
   const visible = 2;
   const more = rows.length - visible;

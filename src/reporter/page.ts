@@ -6,7 +6,7 @@ import { bugVerdicts } from '../reviewer/bug.js';
 import { isNightShift } from './edition.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, retryPushCommand, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
+import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -143,7 +143,7 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
   for (const item of facts.shipping.filter(({ pr, gate, pending, error }) => pr.number !== null && gate !== 'failed' && (pending || error || gate === 'no-verdict'))) {
     actions.push(`Check ${prLink(item)} — ${minutes(1)}.<small>${item.pending ? 'Shipment record is incomplete' : `SonarQube ${e(gateLabel(item.gate))}`}${item.error ? `; ${display(period(oneLine(item.error)))}` : '.'}</small>`);
   }
-  const prs = facts.shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
+  const prs = reviewablePRs(facts);
   if (prs.length) actions.push(review(prs));
   const unfinished = new Set(facts.leftUnfinished.map(({ key }) => key));
   const proposals = new Map<string, string>();

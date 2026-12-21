@@ -79,6 +79,7 @@ describe('runner', () => {
     vi.stubEnv('GS_TIRION_ENV', undefined);
     vi.stubEnv('GS_GITHUB_TOKEN', 'not for any worker');
     vi.stubEnv('GS_SONAR_TOKEN', 'also not for any worker');
+    vi.stubEnv('GS_DISCORD_WEBHOOK', 'not for any worker either');
     vi.stubEnv('USERPROFILE', 'profile root');
     try {
       const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: role,
@@ -94,12 +95,15 @@ describe('runner', () => {
       expect(options?.env).not.toHaveProperty('REQUEST_SECRET');
       expect(options?.env).not.toHaveProperty('GS_GITHUB_TOKEN');
       expect(options?.env).not.toHaveProperty('GS_SONAR_TOKEN');
-      const command = createRunner(stateDir).run(request);
+      expect(options?.env).not.toHaveProperty('GS_DISCORD_WEBHOOK');
+      const command = createRunner(stateDir).run({ ...request, env: { gs_discord_webhook: 'not via overrides either' } });
       child.emit('close', 0, null);
       await command;
       const workerEnv = spawn.mock.calls[1]?.[2].env;
       expect(workerEnv).not.toHaveProperty('GS_GITHUB_TOKEN');
       expect(workerEnv).not.toHaveProperty('GS_SONAR_TOKEN');
+      expect(workerEnv).not.toHaveProperty('GS_DISCORD_WEBHOOK');
+      expect(workerEnv).not.toHaveProperty('gs_discord_webhook');
       expect(options?.env).not.toHaveProperty('npm_config_cache');
     } finally {
       vi.unstubAllEnvs();

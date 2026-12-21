@@ -22,8 +22,9 @@ const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-dig
 
 async function command(file: string, args: string[], cwd: string, timeout?: number, verbatim = false): Promise<void> {
   // Only the trusted phase worker needs delivery settings, not preflight executables.
-  const inherited = timeout === undefined ? process.env : Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => !/^(?:GS_(?:GITHUB|SONAR)_TOKEN|GITHUB_TOKEN|GH_TOKEN|SONAR_TOKEN)$/i.test(key)));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^GS_DISCORD_WEBHOOK$/i.test(key) &&
+    (timeout === undefined || !/^(?:GS_(?:GITHUB|SONAR)_TOKEN|GITHUB_TOKEN|GH_TOKEN|SONAR_TOKEN)$/i.test(key))));
   const env = { ...inherited, ...unattendedEnv };
   const child = spawn(file, args, { cwd, env, timeout,
     detached: timeout === undefined && process.platform !== 'win32', windowsVerbatimArguments: verbatim,

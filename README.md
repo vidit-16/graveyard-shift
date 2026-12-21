@@ -28,6 +28,10 @@ Analyst writes `analysis.json` in the state directory. It ranks by `2 × commits
 
 Read `runs/night-YYYY-MM-DD.log` during the shift. The morning reports are `runs/report-YYYY-MM-DD.json`, `.md`, and `.html`; a non-default target adds its name to the filename. Open the HTML for a one-page offline summary, or regenerate it from saved facts with `npm run report-page -- <report.json>`. The report only gives an after score if it can rerun a comparable set of mutants with all shipped tests applied together. Prior open and merged PRs are excluded; if GitHub cannot confirm a previous PR’s status, its survivors are conservatively left alone and the report says why. The report counts started, finished and unfinished survivors. It lists unresolved account problems first under **Needs you**, and recovered account problems, pauses, restarts and unfinished reasons under **What went wrong**. The last proof receipt seals all three reports and the night log; use `npm run verify-ledger` in the same state directory configuration to verify the chain.
 
+### Discord wake-up message (optional)
+
+To get a short summary after the morning report is written, go to Discord channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL. Add it to the crew’s `.env` as `GS_DISCORD_WEBHOOK=...`. The URL is a secret: keep it private and never commit it. Leave the setting unset to turn off messages.
+
 ### Check report parity
 
 Run `npm run parity -- [YYYY-MM-DD]` from the crew folder. By default it checks the latest dated JSON report in `runs/`, the matching night log beside it, and the ledger in `GS_STATE_DIR` (default `.graveyard/`). It compares the closing totals and shift time with the report and ledger. Use `--offline` to skip GitHub and SonarQube checks, or `--help` for the options.

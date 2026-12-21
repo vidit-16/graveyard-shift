@@ -1,6 +1,7 @@
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
-import { ConfigError, loadEnv, parseEffort, parseHuntSettings, type Env } from '../config.js';
+import { parseEnv } from 'node:util';
+import { ConfigError, discordWebhookSetting, loadEnv, parseDiscordWebhook, parseEffort, parseHuntSettings, type Env } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { repoFromTarget } from '../shipper/remote.js';
 import { parseShipSettings } from '../shipper/settings.js';
@@ -41,6 +42,7 @@ function executable(command: string, cwd: string, path = process.env.PATH) {
 }
 
 export function parseNightSettings(env: Env, cwd: string, args: readonly string[] = []) {
+  const discordWebhook = parseDiscordWebhook(env[discordWebhookSetting]);
   const hunt = parseHuntSettings(env, cwd);
   const rehearsalTarget = hunt.target.toLowerCase() === 'rehearsal';
   if (env.GS_SHIP?.trim() === 'github' && rehearsalTarget) throw new ConfigError('Rehearsal targets cannot ship to GitHub.');
@@ -64,14 +66,17 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
     reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
   const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
   const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
-  return { hunt, ship, target, rehearsal, plans, reportModel, reportEffort, sonarProject, stateDir: hunt.stateDir, name: hunt.target,
+  return { hunt, ship, target, rehearsal, plans, reportModel, reportEffort, sonarProject, discordWebhook, stateDir: hunt.stateDir, name: hunt.target,
     duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }
 
 export function loadNightSettings(cwd: string, args?: readonly string[]) {
   loadEnv('.env', cwd);
-  return parseNightSettings(process.env, cwd, args);
+  const file = join(cwd, '.env');
+  // This opt-in is specific to the crew folder, not the launching shell.
+  const discordWebhook = existsSync(file) ? parseEnv(readFileSync(file, 'utf8'))[discordWebhookSetting] : undefined;
+  return parseNightSettings({ ...process.env, [discordWebhookSetting]: discordWebhook }, cwd, args);
 }
 
 export type NightSettings = ReturnType<typeof parseNightSettings>;

@@ -7,7 +7,7 @@ import { runReporter } from '../reporter/index.js';
 import { verifyLedger } from '../ledger.js';
 import { createNightLog } from '../scout/log.js';
 import { openScoutJournal } from '../journal.js';
-import { parseNightSettings } from './settings.js';
+import { loadNightSettings, parseNightSettings } from './settings.js';
 import { diskSpaceProblem } from './services.js';
 import { prepareNightFacts } from './time.js';
 
@@ -31,6 +31,37 @@ it('requires the trusted PATH Tirion and refuses rehearsal targets for GitHub de
     expect(() => parseNightSettings({ ...env, GS_TIRION_BIN: impostor }, cwd)).toThrow('requires the real Tirion');
     expect(() => parseNightSettings({ ...env, GS_TARGET: 'rehearsal' }, cwd)).toThrow('Rehearsal targets cannot ship');
     expect(parseNightSettings({ ...env, GS_SHIP: 'local', GS_TIRION_BIN: impostor }, cwd).rehearsal).toBe(true);
+  } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it.each([
+  '', 'not a URL', 'http://discord.com/api/webhooks/123/fixture', 'https://discord.net/api/webhooks/123/fixture',
+  'https://discord.com.example.org/api/webhooks/123/fixture', 'https://discord.com@other.example/api/webhooks/123/fixture',
+  'https://discord.com/api/webhooks/123', 'https://discord.com/api/webhooks/123/fixture/extra',
+  'https://discord.com/api/webhooks/123/fixture?redirect=other', 'https://discord.com/api/webhooks/123/fixture#other',
+])('rejects a malformed Discord setting before loading other settings (%#)', (value) => {
+  let failure: unknown;
+  try { parseNightSettings({ GS_DISCORD_WEBHOOK: value }, '.'); }
+  catch (error) { failure = error; }
+  expect(failure).toMatchObject({ name: 'ConfigError', message: 'GS_DISCORD_WEBHOOK must be a Discord HTTPS webhook URL.' });
+});
+
+it('opts in to Discord only through the crew .env', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'gs-discord-settings-'));
+  const file = join(cwd, '.env');
+  const webhook = 'https://discord.com/api/webhooks/123/fixture';
+  const settings = { GS_TARGET: 'demo', GS_SHIP: 'local', GS_TIRION_BIN: 'tirion', GS_WRITER_PROFILE: 'p',
+    GS_WRITER_MODEL: 'w', GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' };
+  try {
+    for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+    vi.stubEnv('GS_DISCORD_WEBHOOK', 'not the crew setting');
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    expect(loadNightSettings(cwd).discordWebhook).toBeUndefined();
+    writeFileSync(file, `GS_DISCORD_WEBHOOK='${webhook}'\n`);
+    expect(loadNightSettings(cwd).discordWebhook === webhook).toBe(true);
+    writeFileSync(file, 'GS_DISCORD_WEBHOOK=not-a-webhook\n');
+    expect(() => loadNightSettings(cwd)).toThrow(/^GS_DISCORD_WEBHOOK must be a Discord HTTPS webhook URL\.$/);
   } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -60,10 +91,9 @@ it.each(['before', 'after'])('resumes %s report sealing without a model call or 
     try {
       const run = first.run.bind(first);
       first.run = async (steps) => {
-        const sealing = steps.some(({ stepId }) => stepId === 'report-sealed');
-        if (sealing && cut === 'before') throw new Error('report interrupted');
+        if (cut === 'before' && steps.some(({ stepId }) => stepId === 'report-written')) throw new Error('report interrupted');
         const result = await run(steps);
-        if (sealing) throw new Error('report interrupted');
+        if (cut === 'after' && steps.some(({ stepId }) => stepId === 'report-sealed')) throw new Error('report interrupted');
         return result;
       };
       await expect(runReporter(cwd, settings, first, shift, runner)).rejects.toThrow('report interrupted');

@@ -87,6 +87,16 @@ export function finishNightLog(file: string, result: { reportName: string; repub
   renameSync(`${file}.tmp`, file);
 }
 
+// The footer must already be on disk; keep it last so report parity still reads the sealed log.
+// The caller holds the night-log lock and has not yet recorded the report receipt.
+export function noteBeforeNightFooter(file: string, message: string) {
+  const text = readFileSync(file, 'utf8');
+  const closing = text.lastIndexOf('\n', text.length - 2) + 1;
+  const note = `${text.slice(closing, closing + 8)}  system    ${oneLine(message)}\n`;
+  writeFileSync(`${file}.tmp`, text.slice(0, closing) + note + text.slice(closing));
+  renameSync(`${file}.tmp`, file);
+}
+
 export function createLog(projectDir: string, kind: 'scout' | 'hunt' | 'ship' = 'scout'): Log {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });

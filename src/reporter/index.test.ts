@@ -1,18 +1,19 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openScoutJournal } from '../journal.js';
+import { journalRecords, openScoutJournal } from '../journal.js';
 import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { chatgptSignOut } from '../night/login.test-support.js';
 import { parseNightSettings } from '../night/settings.js';
-import { nightLabel } from '../scout/log.js';
+import { nightDate, nightLabel } from '../scout/log.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { collectEvidence, suggestedFix, type Facts } from './facts.js';
 import { runReporter } from './index.js';
+import { discordMessage } from './discord.js';
 import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
@@ -78,6 +79,112 @@ describe('morning report', () => {
       });
     } finally { ledger.close?.(); }
     expect(verifyLedger(settings.stateDir).count).toBe(1);
+  });
+
+  it.each(['off', 'success', 'HTTP 404', 'timed out', 'request failed'] as const)('handles an optional Discord wake-up (%s)', async (scenario) => {
+    const start = Date.now();
+    const date = nightLabel(nightDate(start), 'demo');
+    const webhook = `https://${scenario === 'success' ? 'discordapp.com' : 'discord.com'}/api/webhooks/123/fixture-token`;
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', ...(scenario === 'off' ? {} : { GS_DISCORD_WEBHOOK: webhook }) }, cwd);
+    const report = join(cwd, 'runs', `report-${date}`);
+    const log = join(cwd, 'runs', `night-${date}.log`);
+    const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
+    let onStarted = () => {};
+    const started = new Promise<void>((resolve) => { onStarted = resolve; });
+    let publishedAtSend = false;
+    const fetcher = vi.fn((_url: Parameters<typeof fetch>[0], request?: RequestInit): Promise<Response> => {
+      publishedAtSend = ['json', 'md', 'html'].every((ext) => existsSync(`${report}.${ext}`)) &&
+        readFileSync(log, 'utf8').trimEnd().split('\n').at(-1)?.includes('Night over:') === true;
+      onStarted();
+      if (scenario === 'timed out') return new Promise((_resolve, reject) => {
+        request?.signal?.addEventListener('abort', () => { reject(new Error(webhook)); }, { once: true });
+      });
+      if (scenario === 'request failed') return Promise.reject(new Error(`Network error at ${webhook}`));
+      return Promise.resolve(new Response(null, { status: scenario === 'HTTP 404' ? 404 : 204 }));
+    });
+    const services: NightServices = { now: () => start, sleep: () => Promise.resolve(), preflight: () => Promise.resolve(),
+      checkLogins: () => Promise.resolve(), connected: () => Promise.resolve(true), progress: () => Promise.resolve(0),
+      log: () => {}, heartbeat: () => Promise.resolve(() => Promise.resolve()),
+      async execute({ phase, shift }) {
+        if (phase === 'reporter') {
+          const open = () => openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+          const first = await open();
+          try {
+            if (scenario === 'success') {
+              const run = first.run.bind(first);
+              first.run = (steps) => steps.some(({ stepId }) => stepId === 'report-sealed')
+                ? Promise.reject(new Error('interrupted before report receipt')) : run(steps);
+              await expect(runReporter(cwd, settings, first, shift, runner, fetcher)).rejects.toThrow('interrupted before report receipt');
+              expect(await first.completedResult('discord-sent')).toBe(true);
+            } else await runReporter(cwd, settings, first, shift, runner, fetcher);
+          } finally { first.close(); }
+          const resumed = await open();
+          try { await runReporter(cwd, settings, resumed, shift, runner, fetcher); }
+          finally { resumed.close(); }
+        }
+        return phase === 'hunt' ? { remaining: 0 } : {};
+      },
+    };
+    if (scenario === 'timed out') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const night = runNight({ ...settings, target: settings.name }, services);
+      if (scenario === 'timed out') {
+        await started;
+        const signal = fetcher.mock.calls[0]?.[1]?.signal;
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(signal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signal?.aborted).toBe(true);
+      }
+      await expect(night).resolves.toBe('finished');
+    } finally { vi.useRealTimers(); }
+    expect(fetcher).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
+    if (scenario !== 'off') expect(publishedAtSend).toBe(true);
+    const logText = readFileSync(log, 'utf8');
+    expect(logText.trimEnd().split('\n').at(-1)).toContain('exit status 0');
+    if (scenario === 'success' || scenario === 'off') expect(logText).not.toContain('Discord message not sent:');
+    else {
+      expect(logText.match(/Discord message not sent:/g)).toHaveLength(1);
+      expect(logText).toContain(`Discord message not sent: ${scenario}`);
+    }
+    const reportTexts = ['json', 'md', 'html'].map((ext) => readFileSync(`${report}.${ext}`, 'utf8'));
+    const state = JSON.stringify(await journalRecords(settings.stateDir, 'night-phase:demo', nightDate(start)));
+    expect(state.includes(webhook)).toBe(false);
+    const ledger = openProofLedger(settings.stateDir);
+    try {
+      const receipt = ledger.list().at(-1)?.decision.metadata;
+      expect(receipt).toMatchObject({ nightLog: createHash('sha256').update(logText).digest('hex') });
+      expect([...reportTexts, logText, JSON.stringify(receipt)].some((text) => text.includes(webhook))).toBe(false);
+    } finally { ledger.close?.(); }
+    if (scenario === 'success') {
+      const [url, request] = fetcher.mock.calls[0] ?? [];
+      expect(url === `${webhook}?wait=true`).toBe(true);
+      expect(request).toMatchObject({ method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' } });
+      const payload: unknown = JSON.parse(typeof request?.body === 'string' ? request.body : 'null');
+      const facts = JSON.parse(reportTexts[0] ?? '') as Facts;
+      expect(payload).toEqual({ content: discordMessage('demo', facts, `${report}.html`), allowed_mentions: { parse: [] } });
+    }
+  });
+
+  it('builds four Discord lines from the same totals and actions as the report', () => {
+    const facts = JSON.parse(readFileSync(new URL('./test/good.json', import.meta.url), 'utf8')) as Facts;
+    const start = Date.UTC(2026, 11, 20, 23, 1);
+    const item = facts.shipping[0];
+    if (!item) throw new Error('Expected a shipped PR in the report fixture');
+    const content = discordMessage('date-fns', { ...facts, timeZone: 'UTC', shift: { ...facts.shift, start }, finished: Date.UTC(2026, 11, 21, 7, 12),
+      counts: { ...facts.counts, killed: 53, approvedTests: 23, prs: 23 },
+      outcomes: facts.outcomes.slice(0, 2).map((outcome) => ({ ...outcome, verdict: 'needs-maintainer' })),
+      shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] },
+    '/crew/runs/report-2026-12-20.html');
+    expect(content.split('\n')).toEqual([
+      'Graveyard Shift — date-fns, 23:01–07:12 (8h 11m)',
+      '53 mutants killed, 23 tests approved, 23 PRs opened',
+      'Needs you: check 2 bugs, review 1 PR',
+      'Report: report-2026-12-20.html',
+    ]);
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {
