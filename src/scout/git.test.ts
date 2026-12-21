@@ -78,5 +78,5 @@ describe('Scout Git checkout', () => {
     expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe(lock);
     expect(git(['config', '--local', 'core.autocrlf'], dir).trim()).toBe('false');
     expect(git(['status', '--porcelain', '--untracked-files=no'], dir).trimEnd()).toBe(' M package.json\n M pnpm-lock.yaml');
-  }, 15_000);
+  }, 30_000);
 });

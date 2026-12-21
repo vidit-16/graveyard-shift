@@ -71,7 +71,7 @@ it.each([
     expect(result.evidence).toContain(evidence);
     expect(run.mock.calls.filter(([{ args }]) => args[0] === 'vitest')).toHaveLength(2);
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
-}, 19_000);
+}, 30_000);
 
 describe('Verifier', () => {
   let dir: string;

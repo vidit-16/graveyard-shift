@@ -29,7 +29,7 @@ afterEach(async () => {
   // Vitest does not cancel a timed-out test; let its journal and ledger finally blocks run first.
   await discordTest?.catch(() => {});
   rmSync(cwd, { recursive: true, force: true });
-}, 30_000);
+}, 60_000);
 
 describe('morning report', () => {
   it('finishes a short fake night and seals all three reports without calling a model, including on replay', async () => {

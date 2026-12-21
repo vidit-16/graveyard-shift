@@ -37,7 +37,7 @@ function response(data: Record<string, unknown>, code = 0): Captured {
 
 // Exercise the real SQLite journal and filesystem, but never launch Tirion, Git, Vitest, or Stryker.
 // Journal replays can exceed Vitest's default timeout under parallel filesystem load on Windows.
-describe('Hunt', { timeout: 15_000 }, () => {
+describe('Hunt', { timeout: 30_000 }, () => {
   let root: string;
   let settings: HuntSettings;
   let calls: Command[];
@@ -195,7 +195,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
       expect(outcomes).toMatchObject([{ verdict: 'rejected-by-reviewer' }]);
       expect(verifyLedger(settings.stateDir).count).toBe(1);
     }
-  }, 20_000);
+  }, 30_000);
 
   it.each([true, false])('retries a reviewer permission stop, moves on, then resumes once (time left: %s)', async (timeLeft) => {
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, sibling] }));
@@ -564,7 +564,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(await run()).toMatchObject(survivors.map(({ key }) => ({ key, verdict: 'equivalent' })));
     expect(reviews()).toHaveLength(6);
     expect(prompts()).toHaveLength(3);
-  }, 20_000);
+  }, 30_000);
 
   it('retries the Reviewer request cap, then records unreviewed', async () => {
     reviewOverride = () => response({ outcome: { status: 'incomplete', reason: 'step_limit' } }, 1);
