@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { journalRecords, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordModelCall, recordReport, verifyLedger } from '../ledger.js';
+import { redactLocalPaths } from '../local-paths.js';
 import { huntMailbox } from '../mailbox.js';
 import { nightStep, type Shift } from '../night/index.js';
 import { pauseEnd, pauseHistory } from '../night/limits.js';
@@ -21,7 +22,7 @@ import { buildTimeline } from './timeline.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 
 const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
-const json = (data: Facts) => JSON.stringify(data, (_key, value: unknown) => typeof value === 'string' ? redactSignInFile(value) : value, 2) + '\n';
+const json = (data: Facts) => JSON.stringify(data, (_key, value: unknown) => typeof value === 'string' ? redactLocalPaths(redactSignInFile(value)) : value, 2) + '\n';
 
 function publish(file: string, text: string) {
   // A replay after the files were published must preserve their publication time and seal.

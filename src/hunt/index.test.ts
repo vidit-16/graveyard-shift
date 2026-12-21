@@ -48,6 +48,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
   let survivedMutant: boolean;
   let headEntries: string;
   let reproduction: 'fails' | 'passes' | 'load-error';
+  let reproductionPaths: boolean;
   let runner: CaptureRunner;
   let captureOverride: ((call: number) => Captured) | undefined;
   let reviewOverride: ((call: number, request: Command) => Captured) | undefined;
@@ -73,6 +74,7 @@ describe('Hunt', { timeout: 15_000 }, () => {
     survivedMutant = false;
     headEntries = '';
     reproduction = 'fails';
+    reproductionPaths = false;
     captureOverride = undefined;
     reviewOverride = undefined;
     mkdirSync(settings.stateDir);
@@ -129,10 +131,12 @@ describe('Hunt', { timeout: 15_000 }, () => {
           expect(request.cwd).toContain('gs-repro-');
           expect(request.args).toContain('src/add/test.ts');
           expect(readFileSync(join(request.cwd, 'src', 'add', 'test.ts'), 'utf8')).toContain('expect(add(1, 2)).toBe(3)');
+          const stack = reproductionPaths ? `\n    at ${request.cwd.replaceAll('\\', '/')}/src/add/test.ts:2:3` : '';
           const test = { fullName: 'adds', status: reproduction === 'passes' ? 'passed' : 'failed',
-            failureMessages: reproduction === 'fails' ? ['AssertionError: expected -1 to be 3'] : ['TypeError: invalid call'] };
+            failureMessages: reproduction === 'fails' ? [`AssertionError: expected -1 to be 3${stack}`] : ['TypeError: invalid call'] };
           writeFileSync(join(request.cwd, output), JSON.stringify({ testResults: [{ assertionResults: [test] }] }));
-          return { code: reproduction === 'passes' ? 0 : 1, signal: null, stdout: '', stderr: '' };
+          return { code: reproduction === 'passes' ? 0 : 1, signal: null,
+            stdout: reproductionPaths ? ` RUN  v5.0.1 ${request.cwd}` : '', stderr: '' };
         }
         const call = prompts().length;
         edited = call > failUntil;
@@ -942,6 +946,25 @@ describe('Hunt', { timeout: 15_000 }, () => {
     expect(reviews()[0]?.args).toContain('high');
     expect(prompts()).toHaveLength(1);
     expect(reviews()).toHaveLength(1);
+  });
+
+  it('stores only the relative Vitest paths in the bug reproduction and proof ledger', async () => {
+    failUntil = 2;
+    reproductionPaths = true;
+    captureOverride = () => response({ outcome: { status: 'completed' }, final_text: `POSSIBLE BUG: ${bugExplanation}` });
+    reviewOverride = () => bugDecision;
+    const [outcome] = await hunt();
+    const run = calls.find(({ cwd, args }) => cwd.includes('gs-repro-') && args.includes('--reporter=default'));
+    expect(run).toBeDefined();
+    const packageSuffix = join('pkgs', 'core');
+    const separator = packageSuffix.charAt(4);
+    const output = 'adds: AssertionError: expected -1 to be 3\n    at <temp copy>/pkgs/core/src/add/test.ts:2:3\n' +
+      ` RUN  v5.0.1 <temp copy>${separator}${packageSuffix}`;
+    expect(outcome?.attempts[0]?.reproduction?.output).toBe(output);
+    expect(outcomeLines().join('\n')).not.toContain('gs-repro-');
+    const entry = verifyLedger(settings.stateDir, {}).entries[0];
+    expect(parseOmegaProofReceipt(entry?.decision.metadata?.evidenceProofReceipt).metadata)
+      .toMatchObject({ reproductions: [{ output }] });
   });
 
   it.each(['process.env.TZ', 'readFileSync(".env")', 'readFileSync("../outside.txt")'])('never runs a reproduction that reads %s', async (source) => {

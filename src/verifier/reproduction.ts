@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathRedactor, redactLocalPaths } from '../local-paths.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { installTarget, testConfigs } from '../scout/setup.js';
@@ -48,7 +49,9 @@ export async function reproduce(runner: CaptureRunner, git: Git, projectDir: str
       if (exitCode === 0 && passed.length && !failed) result = 'not-reproduced';
       else if (exitCode === 1 && failed && failed === assertionErrors.length) result = 'reproduced';
     }
-    const output = trimmed([reportData?.failure.split('\n', 2).join('\n'), stderr, stdout].filter(Boolean).join('\n')) || 'No test output.';
+    const redactCopy = pathRedactor(copy.path, '<temp copy>');
+    const captured = [reportData?.failure.split('\n', 2).join('\n'), stderr, stdout].filter(Boolean).join('\n');
+    const output = trimmed(redactLocalPaths(redactCopy(captured))) || 'No test output.';
     const receipt = { command, exitCode, output, result };
     return result === 'invalid'
       ? { receipt, problem: 'The reproduction must run a Vitest assertion; it did not complete with a passing test or a failing assertion.' }

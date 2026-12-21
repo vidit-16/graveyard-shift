@@ -1,3 +1,4 @@
+import { redactLocalPaths } from '../local-paths.js';
 import { redactSignInFile } from '../tirion.js';
 import { humanFix } from '../night/attention.js';
 import { counted, oneLine } from '../scout/log.js';
@@ -13,7 +14,7 @@ export function shipmentHole(facts: Facts, shipment: Facts['shipping'][number]) 
 }
 
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const escapeHtml = (text: string) => redactSignInFile(text).replace(/[&<>"']/g, (char) => entities[char] ?? char);
+export const escapeHtml = (text: string) => redactLocalPaths(redactSignInFile(text)).replace(/[&<>"']/g, (char) => entities[char] ?? char);
 export const displayHash = (value: string) => `<code title="${escapeHtml(value)}">${escapeHtml(value.slice(0, 12))}</code>`;
 
 const list = (values: string[]) => values.length ? values.map((item) => `- ${oneLine(item)}`).join('\n') : 'None recorded.';
@@ -343,7 +344,7 @@ export function renderReport(facts: Facts): string {
   const decisions = reviewDecisions(facts);
   const reviewDetails = collapsed(escapeHtml(reviewRejectionSummary(decisions.length)),
     decisions.map(({ label, reason }) => `${escapeHtml(label)}: ${sentence(reason)}`));
-  return redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
+  return redactLocalPaths(redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
@@ -363,5 +364,5 @@ export function renderReport(facts: Facts): string {
     list(timeline.map(({ name, ms }) => `${name}: ${minutes(ms)}`)),
     list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
     `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ? displayHash(ledger.latestHash) : 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, HTML, and night log${facts.nightLogName ? ` (${facts.nightLogName})` : ''}.`,
-  ].filter(Boolean).join('\n\n') + '\n');
+  ].filter(Boolean).join('\n\n') + '\n'));
 }

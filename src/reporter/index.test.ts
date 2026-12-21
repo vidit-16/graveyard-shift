@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
@@ -35,6 +35,7 @@ describe('morning report', () => {
     const capture = vi.fn(() => Promise.reject(new Error('No model call expected')));
     const runner: CaptureRunner = { run, capture };
     const jobs: string[] = [];
+    const privatePaths = [join(tmpdir(), 'scan-cache.txt'), join(homedir(), 'scan-settings.txt')];
     const services: NightServices = { now: () => now, sleep: (ms) => { now += ms; return Promise.resolve(); }, preflight: () => Promise.resolve(), checkLogins: () => Promise.resolve(),
       connected: () => Promise.resolve(true), progress: () => Promise.resolve(0), log: () => {}, heartbeat: () => Promise.resolve(() => Promise.resolve()),
       async execute(job) {
@@ -45,6 +46,9 @@ describe('morning report', () => {
             await nightStep(journal, 'time:one', () => ({ role: 'writer', keys: ['one'], elapsedMs: 60_000 }));
             await nightStep(journal, 'time:two', () => ({ role: 'writer', keys: ['one'], elapsedMs: 120_000 }));
             await nightStep(journal, 'time:three', () => ({ role: 'writer', keys: ['two'], elapsedMs: 60_000 }));
+            const night = await openScoutJournal(settings.stateDir, 'night:demo', job.shift.date);
+            try { await nightStep(night, 'restart:private-paths', () => `Restarted after reading ${privatePaths.join(' and ')}`); }
+            finally { night.close(); }
             await runReporter(cwd, settings, journal, job.shift, runner);
           } finally { journal.close(); }
           const resumed = await openScoutJournal(settings.stateDir, 'night-phase:demo', job.shift.date);
@@ -68,6 +72,14 @@ describe('morning report', () => {
     const html = readFileSync(`${path}.html`, 'utf8');
     const log = `night-${name}.log`;
     expect(html).toBe(renderPage(facts));
+    for (const report of [text, html, JSON.stringify(facts)]) {
+      expect(report).toContain('[OS temp]');
+      expect(report).toContain('[home]');
+      for (const privatePath of privatePaths) {
+        expect(report).not.toContain(privatePath);
+        expect(report).not.toContain(JSON.stringify(privatePath).slice(1, -1));
+      }
+    }
     expect(html).toContain('Per survivor: writer 2.0 min.');
     expect(facts.nightLogName).toBe(log);
     expect(html).toContain(`<a href="./${log}">`);
