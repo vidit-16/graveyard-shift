@@ -522,6 +522,33 @@ describe('the night edition', () => {
     expect(region(markdown, '## What went wrong', '## Time and proof')).not.toContain('Claim reason');
   });
 
+  it('keeps a normal deadline in Needs you and out of What went wrong', () => {
+    const facts = fixture('good');
+    facts.leftUnfinished = [{ key: 'deadline', label: 'Late survivor', time: null, reason: 'night deadline reached' }];
+    facts.counts = { ...facts.counts, unfinished: 1 };
+    const markdown = renderReport(facts);
+    const html = renderPage(facts);
+    const nextShift = '1 survivor was unfinished when the shift ended; the next shift picks them up.';
+    expect(region(markdown, '## Needs you', '## Holes closed')).toContain(nextShift);
+    expect(region(html, '<aside class="needs">', '</aside>')).toContain(nextShift);
+    expect(region(markdown, '## What went wrong', '## Time and proof').trim()).toBe('Nothing went wrong.');
+    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+  });
+
+  it('still reports real failures, including a reviewer outage at the deadline', () => {
+    const facts = fixture('good');
+    const failures = ['Scout stopped: checkout failed', 'writer: call stopped on permissions', 'Restarted after a crash'];
+    facts.incidents = failures.map((text) => ({ time: facts.shift.start, text }));
+    facts.pushFailures = [{ file: 'src/add/index.ts', head: 'tests-add', reason: 'Remote push refused' }];
+    facts.leftUnfinished = [{ key: 'outage', label: 'Blocked survivor', time: null, reason: 'Reviewer still unavailable at the deadline: HTTP 503' }];
+    const markdown = region(renderReport(facts), '## What went wrong', '## Time and proof');
+    const html = region(renderPage(facts), '<h2>What went wrong</h2>', '</section>');
+    for (const message of [...failures.slice(0, 2), 'after a crash', 'Remote push refused', 'Reviewer still unavailable at the deadline: HTTP 503']) {
+      expect(markdown).toContain(message);
+      expect(html).toContain(message);
+    }
+  });
+
   it('reports no incidents when reviewer rejections were the only setbacks', () => {
     const facts = fixture('good');
     const outcome = facts.outcomes[0];

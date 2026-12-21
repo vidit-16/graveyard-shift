@@ -320,8 +320,10 @@ export function problems(facts: Facts) {
     ...facts.accountIssues.map((issue) => ({ time: issue.start, text: `${accountStatus(issue, clock)}.` })),
     ...facts.pauses.map((pause) => ({ time: pause.start, text: pauseSummary(pause, clock) })),
     ...facts.waits.map(({ start, end, lengthMs, reason }) => ({ time: start, text: `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}` })),
-    ...facts.leftUnfinished.map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
-      text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
+    // A plain deadline is normal; deadline reasons that also report an outage or permission stop are not.
+    ...facts.leftUnfinished.filter(({ reason }) => reason !== 'night deadline reached')
+      .map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
+        text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
     ...incidents.map(({ time, text }) => ({ time, text: `${time ? at(time) : ''}${text}` })),
     ...shippingFailures.flatMap(([file, reason]) => reason && !incidents.some(({ text }) => text.includes(reason))
       ? [{ time: 0, text: `${fileLabel(file)}: ${reason}` }] : []),
