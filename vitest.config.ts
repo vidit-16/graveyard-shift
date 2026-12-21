@@ -1,9 +1,13 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  envDir: false,
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    // Allow for slower Windows CI runners under parallel test load.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],

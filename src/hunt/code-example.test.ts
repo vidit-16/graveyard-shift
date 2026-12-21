@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { hasCodeExample } from './code-example.js';
+import { codeExample } from './code-example.js';
 
 it.each([
   ['LF with an info string and no final newline', 'reason\n```ts\nexample()\n```'],
@@ -10,7 +10,7 @@ it.each([
   ['a valid pair after an unmatched wider opener', '`````ts\n````ts\nx\n````'],
   ['a bare CR after the closing fence', '```ts\nx\r```\rmore'],
 ])('finds a fenced example: %s', (_name, text) => {
-  expect(hasCodeExample(text)).toBe(true);
+  expect(codeExample(text)).toBeTruthy();
 });
 
 it.each([
@@ -26,11 +26,11 @@ it.each([
   ['bare CR instead of LF after an opener', '```ts\rx\r```'],
   ['an inline opener', 'reason ```ts\nx\n```'],
 ])('rejects a malformed or empty example: %s', (_name, text) => {
-  expect(hasCodeExample(text)).toBe(false);
+  expect(codeExample(text)).toBeUndefined();
 });
 
 it('scans a long reply full of openers without a matching closer', () => {
   const text = `${'```ts\nexample()\n'.repeat(30_000)}\n${'`'.repeat(100_000)}not a closer`;
-  expect(hasCodeExample(text)).toBe(false);
-  expect(hasCodeExample(`${text}\n\`\`\``)).toBe(true);
+  expect(codeExample(text)).toBeUndefined();
+  expect(codeExample(`${text}\n\`\`\``)).toBeTruthy();
 });

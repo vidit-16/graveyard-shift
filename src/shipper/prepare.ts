@@ -4,17 +4,17 @@ import { join } from 'node:path';
 import { loadCandidates } from '../hunt/index.js';
 import { huntIdentity, type Outcome } from '../hunt/results.js';
 import { activity, type ScoutJournal } from '../journal.js';
-import { shippedSurvivors } from '../ledger.js';
+import { shipmentReferences } from '../ledger.js';
 import type { Runner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
-import { survivorKey } from '../scout/survivors.js';
+import { survivorKey, survivorLabels } from '../scout/survivors.js';
 import type { Target } from '../scout/target.js';
 import type { Proposal } from './combine.js';
 import { fileLabel, prTitle } from './delivery.js';
 
 export const approvalId = (sha: string, identity: string) => `${sha}:${identity}`;
 
-export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>) {
+export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>, prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> }) {
   const { sha, survivors } = loadCandidates(stateDir, target);
   if (!sha || !commitPattern.test(sha)) throw new Error('Run Scout with commit metadata before shipping.');
   const file = join(stateDir, 'outcomes.jsonl');
@@ -23,7 +23,9 @@ export function shipInputs(stateDir: string, target: string, destination: string
   const candidates = new Map(survivors.map((item) => [survivorKey(item), item]));
   // Outcomes are atomically appended in publication order. Select before opening any patch artifact.
   const approved = new Map(outcomes.filter(({ verdict }) => verdict === 'approved').map((outcome) => [outcome.key, outcome]));
-  const shipped = shippedSurvivors(stateDir, target, destination);
+  const shipped = new Set(shipmentReferences(stateDir, target, destination)
+    .filter(({ url }) => !prior?.closed.has(url)).flatMap(({ survivors: keys }) => keys));
+  if (prior) for (const key of prior.excluded) shipped.add(key);
   const groups = new Map<string, Proposal[]>();
   for (const outcome of approved.values()) {
     const identity = huntIdentity(outcome.key, outcome.promptHash);
@@ -51,7 +53,10 @@ export function shipInputs(stateDir: string, target: string, destination: string
   const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({
     file, proposals, title: prTitle(file), repairTitle: `Address quality findings in the tests for ${fileLabel(file)}`,
   }));
-  return { sha, files };
+  const labelFor = survivorLabels(survivors);
+  const keys = new Set(files.flatMap(({ proposals }) => proposals.flatMap(({ claims }) => claims.map(survivorKey))));
+  const labels = Object.fromEntries([...keys].map((key) => [key, labelFor(key)]));
+  return { sha, files, labels };
 }
 
 export async function prepareShipper(projectDir: string, stateDir: string, name: string, target: Target,

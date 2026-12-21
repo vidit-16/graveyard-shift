@@ -1,11 +1,23 @@
-import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { shortHash } from '../scout/batches.js';
 import type { Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
+import { survivorKey, survivorLabels } from '../scout/survivors.js';
+import { makeTempDir } from '../temp-dir.js';
 import type { Combined } from './combine.js';
 import type { Remote } from './remote.js';
+
+export function addedLines(patch: string): number {
+  let inHunk = false;
+  let count = 0;
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    else if (line.startsWith('@@ ')) inHunk = true;
+    else if (inHunk && line.startsWith('+')) count++;
+  }
+  return count;
+}
 
 export function fileLabel(file: string) {
   const directory = posix.dirname(file);
@@ -25,9 +37,9 @@ export const shipAuthor = { name: 'Graveyard Shift', email: 'regression-tests@ex
 export type CommitMetadata = { author: typeof shipAuthor; date: string; message: string };
 
 export async function reproducibleCommit(runner: Runner, worktree: string, path: string, parent: string, metadata: CommitMetadata) {
-  const dir = mkdtempSync(join(tmpdir(), 'gs-index-'));
+  const dir = makeTempDir(join(tmpdir(), 'gs-index-'));
   const { author, date, message } = metadata;
-  const env = { GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: author.name, GIT_COMMITTER_NAME: author.name,
+  const env = { GIT_INDEX_FILE: join(dir.path, 'index'), GIT_AUTHOR_NAME: author.name, GIT_COMMITTER_NAME: author.name,
     GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_EMAIL: author.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   const git = (args: string[]) => runner.run({ command: 'git', args, cwd: worktree, env });
   try {
@@ -38,7 +50,7 @@ export async function reproducibleCommit(runner: Runner, worktree: string, path:
     const sha = (await git(['-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', parent, '-m', message])).trim();
     if (!commitPattern.test(sha)) throw new Error('Git did not return a commit ID.');
     return sha;
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { await dir.cleanup(); }
 }
 
 export async function publishBranch(remote: Remote, head: string, sha: string, previous: string | null = null) {
@@ -49,18 +61,22 @@ export async function publishBranch(remote: Remote, head: string, sha: string, p
   return null;
 }
 
-export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github') {
+export function prBody(combined: Combined, ledgerHash: string, mode: 'local' | 'github', labels?: Record<string, string>) {
   const fenceFor = (text: string, min: number) => {
     let length = min;
     for (const [ticks] of text.matchAll(/`+/g)) length = Math.max(length, ticks.length + 1);
     return '`'.repeat(length);
   };
-  const survivors = combined.claims.map(({ file, line, endLine, originalLine, mutatedLine }) => {
-    const label = line === endLine ? `line ${String(line)}` : `lines ${String(line)}–${String(endLine)}`;
+  const labelFor = survivorLabels(combined.claims);
+  const survivors = combined.claims.map((claim) => {
+    const { file, originalLine, mutatedLine } = claim;
+    const key = survivorKey(claim);
+    const label = labels?.[key] ?? labelFor(key);
+    const labelFence = fenceFor(label, 1);
     const inline = fenceFor(file, 1);
     const diff = [...originalLine.split('\n').map((text) => `- ${text}`), ...mutatedLine.split('\n').map((text) => `+ ${text}`)].join('\n');
     const fence = fenceFor(diff, 3);
-    return `${inline} ${file} ${inline}, ${label}\n\n${fence}diff\n${diff}\n${fence}\n`;
+    return `${inline} ${file} ${inline}, ${labelFence} ${label} ${labelFence}\n\n${fence}diff\n${diff}\n${fence}\n`;
   });
   const checks = ['The verifier recorded which tests passed before the changes.', 'Only the sibling test file changed.',
     'The test file passed on the original code.', 'All previously passing tests still passed, and the new tests passed too.',

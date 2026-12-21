@@ -74,22 +74,28 @@ describe('Omega proof ledger', () => {
     } finally { ledger.close?.(); }
   });
 
-  it('prints the head and exits nonzero after a stored decision is altered', () => {
+  it.each([
+    ['changed result', "UPDATE omega_promotion_ledger_entries SET payload_json = json_set(payload_json, '$.decision.reason', 'altered') WHERE row_seq = 2", 'content_hash_mismatch'],
+    ['removed middle entry', 'DELETE FROM omega_promotion_ledger_entries WHERE row_seq = 2', 'Invalid proof ledger at entry'],
+    ['reordered entries', 'UPDATE omega_promotion_ledger_entries SET row_seq = -row_seq WHERE row_seq IN (1, 2); UPDATE omega_promotion_ledger_entries SET row_seq = 3 + row_seq WHERE row_seq < 0', 'Invalid proof ledger at entry'],
+  ])('verify-ledger accepts a sealed ledger and rejects a %s', (_case, tamper, diagnostic) => {
     const ledger = openProofLedger(dir);
-    const anchor = recordVerdict(ledger, outcome, diff, writer, reviewer);
+    recordVerdict(ledger, outcome, diff, writer, reviewer);
+    recordVerdict(ledger, { ...outcome, key: 'src/add/index.ts:11' }, diff, writer, reviewer);
+    const anchor = recordVerdict(ledger, { ...outcome, key: 'src/add/index.ts:12' }, diff, writer, reviewer);
     ledger.close?.();
     const print = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubEnv('GS_STATE_DIR', dir);
     try {
       expect(main(dir)).toBe(0);
-      expect(print).toHaveBeenCalledWith(`Proof ledger: 1 entries; latest hash: ${anchor.latestHash ?? ''}.`);
+      expect(print).toHaveBeenCalledWith(`Proof ledger: 3 entries; latest hash: ${anchor.latestHash ?? ''}.`);
       const sqlite = new DatabaseSync(join(dir, 'proof-ledger.sqlite'));
-      try {
-        sqlite.exec("UPDATE omega_promotion_ledger_entries SET payload_json = json_set(payload_json, '$.decision.reason', 'altered')");
-      } finally { sqlite.close(); }
+      try { sqlite.exec(tamper); }
+      finally { sqlite.close(); }
       expect(main(dir)).toBe(1);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('content_hash_mismatch'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining(diagnostic));
+      expect(print).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllEnvs();
       print.mockRestore();

@@ -1,6 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Command } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
@@ -30,6 +32,47 @@ const report = (status: string) => JSON.stringify({ files: { 'src\\add\\index.ts
   { ...mutation, status },
 ] } } });
 
+const exec = promisify(execFile);
+const vitest = resolve('node_modules/vitest/vitest.mjs');
+
+it.each([
+  ['passes a real assertion', 'expect(add(50, 1)).toBe(51);', 'mutant', 'was Survived'],
+  ['rejects an assertion-free test', 'add(50, 1);', 'test', 'expected any number of assertion'],
+] as const)('%s in a nested Vitest suite with special characters', async (_name, body, failedCheck, evidence) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gs-verifier-vitest-'));
+  try {
+    const config = 'vitest.stryker.config.mjs';
+    const reportFile = join(dir, 'mutation.json');
+    const before = ["import { add } from './index';", "describe('outer suite [50%]', () => {",
+      "  describe('inner > suite (é)', () => {", "    it('existing smoke test', () => { add(1, 1); });"];
+    const addedLine = `    it('adds "one" to $50 [a-z].*? and \\'two\\'', () => { ${body} });`;
+    const after = ['  });', '});'];
+    mkdirSync(dirname(join(dir, testFile)), { recursive: true });
+    writeFileSync(join(dir, survivor.file), 'export const add = (a: number, b: number) => a + b;\n');
+    writeFileSync(join(dir, testFile), [...before, addedLine, ...after, ''].join('\n'));
+    writeFileSync(join(dir, config), "export default { envDir: false, test: { globals: true, include: ['**/test.ts'] } };\n");
+    const run = vi.fn(async ({ command, args, cwd }: Command) => {
+      if (command === 'git') {
+        if (args.includes('--name-only')) return `${testFile}\0`;
+        if (args[0] === 'diff') return ['@@ -1,6 +1,7 @@', ...before.map((line) => ` ${line}`),
+          `+${addedLine}`, ...after.map((line) => ` ${line}`), ''].join('\n');
+        return '';
+      }
+      if (args.includes('stryker')) {
+        // Stop at the mutation check: both Vitest runs above it are real.
+        writeFileSync(reportFile, report('Survived'));
+        return '';
+      }
+      return (await exec(process.execPath, [vitest, ...args.slice(1)], { cwd })).stdout;
+    });
+    const result = await verify({ run }, dir, `npx vitest run -c ${config}`, survivor, reportFile,
+      ['outer suite [50%] inner > suite (é) existing smoke test']);
+    expect(result).toMatchObject({ verdict: 'rejected', failedCheck });
+    expect(result.evidence).toContain(evidence);
+    expect(run.mock.calls.filter(([{ args }]) => args[0] === 'vitest')).toHaveLength(2);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+}, 30_000);
+
 describe('Verifier', () => {
   let dir: string;
   let reportFile: string;
@@ -41,7 +84,9 @@ describe('Verifier', () => {
 
   function runWith(failure?: FailedCheck, { mutationError = false, patch = added,
     survivorUnderTest = survivor, reportJson = report(failure === 'mutant' ? 'Survived' : 'Killed'),
-    results = vitestReport([...baseline, 'add new case']) } = {}) {
+    results = vitestReport([...baseline, 'add new case']), repeatResults = results, testError = 'JSON report written to disk',
+    onPassingTests }: { mutationError?: boolean; patch?: string; survivorUnderTest?: Survivor; reportJson?: string;
+      results?: string; repeatResults?: string; testError?: string; onPassingTests?: (names: string[]) => void } = {}) {
     let vitestRuns = 0;
     const run = vi.fn(async ({ command, args, env }: Command) => {
       await Promise.resolve();
@@ -55,20 +100,20 @@ describe('Verifier', () => {
         if (!env?.GS_STRYKER_REPORT) throw new Error('Missing report path');
         writeFileSync(env.GS_STRYKER_REPORT, reportJson);
       } else {
-        const isSuite = args.at(-1) !== testFile;
+        const isSuite = !args.includes(testFile);
         vitestRuns++;
-        if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 3) || (failure === 'test' && vitestRuns === 1)) {
+        if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 4) || (failure === 'test' && vitestRuns === 1)) {
           writeFileSync(join(dir, 'node_modules/.graveyard-vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [
             { fullName: 'add new case', status: 'failed', failureMessages: ['Expected 1, received 2'] },
           ] }] }));
-          throw new Error('JSON report written to disk');
+          throw new Error(testError);
         }
         const output = args.find((arg) => arg.startsWith('--outputFile='));
-        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), results);
+        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), vitestRuns === 1 ? results : repeatResults);
       }
       return '';
     });
-    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivorUnderTest, reportFile, baseline) };
+    return { run, result: verify({ run }, dir, 'npx vitest run -c config.ts', survivorUnderTest, reportFile, baseline, [], false, onPassingTests) };
   }
 
   it('matches the exact mutant and not another kill on that line', () => {
@@ -83,21 +128,41 @@ describe('Verifier', () => {
     expect(verification).toMatchObject({ verdict: 'accepted', failedCheck: null });
     expect(verification.evidence).toContain('Killed');
     const calls = run.mock.calls.map(([request]) => request);
-    expect(calls[4]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
-    expect(calls[5]?.args.slice(-2)).toEqual(['--', survivor.file]);
+    expect(calls[5]).toMatchObject({ command: 'npx', args: ['--no-install', 'stryker', 'run', 'stryker.gs.mjs', '--mutate', 'src/add/index.ts:9-9'], env: { GS_STRYKER_REPORT: reportFile } });
+    expect(calls[6]?.args.slice(-2)).toEqual(['--', survivor.file]);
+    expect(calls[4]?.args).toContain('--expect.requireAssertions');
     expect(calls.filter(({ args }) => args[0] === 'vitest' && args.at(-1) === testFile)).toHaveLength(21);
     expect(calls.at(-1)?.args).toEqual(['vitest', 'run', '-c', 'config.ts', '--reporter=json', '--outputFile=node_modules/.graveyard-vitest.json']);
   });
 
+  it('recognizes the same passing names in a different discovery order without locale collation', async () => {
+    const collate = vi.spyOn(String.prototype, 'localeCompare').mockReturnValue(0);
+    const names = [...baseline, 'Zebra', 'äpfel', 'Apple'];
+    const reversed = [...names].reverse();
+    const onPassingTests = vi.fn<(names: string[]) => void>();
+    try {
+      await runWith(undefined, { results: vitestReport(names), repeatResults: vitestReport(reversed), onPassingTests }).result;
+      const usedLocale = collate.mock.calls.length;
+      expect(usedLocale).toBe(0);
+      expect(onPassingTests).toHaveBeenCalledExactlyOnceWith(reversed);
+    } finally { collate.mockRestore(); }
+  });
+
   it.each([
-    ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 6],
-    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 8], ['suite', 'add new case: Expected 1, received 2', 27],
+    ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 7],
+    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 9], ['suite', 'add new case: Expected 1, received 2', 28],
   ] as const)('stops on a failed %s check with short evidence', async (failedCheck, evidence, calls) => {
     const { result, run } = runWith(failedCheck);
     const verification = await result;
     expect(verification).toMatchObject({ verdict: 'rejected', failedCheck });
     expect(verification.evidence).toContain(evidence);
     expect(run).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each(['ETIMEDOUT', 'SIGTERM', 'ENOSPC', 'EBUSY', 'EPERM'])('treats %s as infrastructure even with a failed assertion in the report', async (code) => {
+    const { result, run } = runWith('test', { testError: `${'diagnostic '.repeat(200)}${code}` });
+    await expect(result).rejects.toThrow(code);
+    expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
   });
 
   it('does not mistake a different end position for the target', () => {
@@ -139,6 +204,12 @@ describe('Verifier', () => {
     const { result, run } = runWith(undefined, { results });
     await expect(result).resolves.toMatchObject({ failedCheck: 'diff' });
     expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
+  });
+
+  it.each(['Timeout', 'RuntimeError'])('leaves the survivor retryable when Stryker reports %s for it', async (status) => {
+    const { result, run } = runWith(undefined, { reportJson: report(status) });
+    await expect(result).rejects.toThrow(`Stryker could not finish a claimed mutation: ${status}`);
+    expect(run.mock.lastCall?.[0].args.slice(-2)).toEqual(['--', survivor.file]);
   });
 
   it('restores the source even if the mutation command fails', async () => {

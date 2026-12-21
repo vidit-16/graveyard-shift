@@ -65,44 +65,60 @@ describe('runner', () => {
     await expect(pending).resolves.toEqual({ stdout, stderr, code: 143, signal: null });
   });
 
-  it('launches the Omega worker with the same lock and no inherited secrets or npm settings', async () => {
+  it('preserves Omega cancellation separately from the reported exit code and streams', async () => {
+    const pending = createRunner(stateDir).capture({ ...request, tirionRole: 'writer' });
+    child.emit('message', 'tirion-cut-off');
+    child.emit('close', 1, null);
+    await expect(pending).resolves.toEqual({ stdout: '', stderr: '', code: 1, signal: null, cutOff: true });
+  });
+
+  it.each(['writer', 'reviewer', 'health', 'reporter'] as const)('launches the %s worker with the same lock and no inherited secrets or npm settings', async (role) => {
     vi.stubEnv('npm_config_cache', 'outside the workspace');
     vi.stubEnv('GH_TOKEN', 'not for Tirion');
+    vi.stubEnv('FIXTURE_API_KEY', 'not allowlisted');
+    vi.stubEnv('GS_TIRION_ENV', undefined);
     vi.stubEnv('GS_GITHUB_TOKEN', 'not for any worker');
     vi.stubEnv('GS_SONAR_TOKEN', 'also not for any worker');
+    vi.stubEnv('GS_DISCORD_WEBHOOK', 'not for any worker either');
     vi.stubEnv('USERPROFILE', 'profile root');
     try {
-      const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: 'writer' });
+      const filtered = createRunner(stateDir).capture({ ...request, command: 'tirion', tirionRole: role,
+        env: { REQUEST_SECRET: 'not allowlisted either' } });
       child.emit('close', 0, null);
       await filtered;
       const [, args, options] = spawn.mock.calls[0] ?? [];
       expect(args?.[0]).toMatch(/tirion-worker\.js$/);
-      expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), 'writer', 'tirion']);
+      expect(args?.slice(1, 5)).toEqual([join(stateDir, 'scout-command.sqlite'), String(process.pid), role, 'tirion']);
       expect(options?.env).toMatchObject({ USERPROFILE: 'profile root' });
       expect(options?.env).not.toHaveProperty('GH_TOKEN');
+      expect(options?.env).not.toHaveProperty('FIXTURE_API_KEY');
+      expect(options?.env).not.toHaveProperty('REQUEST_SECRET');
       expect(options?.env).not.toHaveProperty('GS_GITHUB_TOKEN');
       expect(options?.env).not.toHaveProperty('GS_SONAR_TOKEN');
-      const command = createRunner(stateDir).run(request);
+      expect(options?.env).not.toHaveProperty('GS_DISCORD_WEBHOOK');
+      const command = createRunner(stateDir).run({ ...request, env: { gs_discord_webhook: 'not via overrides either' } });
       child.emit('close', 0, null);
       await command;
       const workerEnv = spawn.mock.calls[1]?.[2].env;
       expect(workerEnv).not.toHaveProperty('GS_GITHUB_TOKEN');
       expect(workerEnv).not.toHaveProperty('GS_SONAR_TOKEN');
+      expect(workerEnv).not.toHaveProperty('GS_DISCORD_WEBHOOK');
+      expect(workerEnv).not.toHaveProperty('gs_discord_webhook');
       expect(options?.env).not.toHaveProperty('npm_config_cache');
     } finally {
       vi.unstubAllEnvs();
     }
   });
 
-  it('loads shipping tokens from a temporary .env without leaking them to workers', async () => {
+  it('loads shipping tokens from a temporary settings file without leaking them to workers', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'gs-ship-settings-'));
     const vars = { GS_SHIP: 'github', GS_SHIP_REPO: 'alice/project', GS_SONAR_PROJECT: 'test',
       GS_GITHUB_TOKEN: 'file-github-secret', GS_SONAR_TOKEN: 'file-sonar-secret' };
     for (const key of [...Object.keys(vars), 'GS_TIRION_ENV']) vi.stubEnv(key, undefined);
     try {
-      writeFileSync(join(tmp, '.env'), Object.entries(vars).map(([name, value]) => `${name}=${value}`).join('\n'));
-      const settings = loadShipSettings('.env', tmp);
-      if (settings.mode !== 'github') throw new Error('Expected settings from .env.');
+      writeFileSync(join(tmp, 'settings.fixture'), Object.entries(vars).map(([name, value]) => `${name}=${value}`).join('\n'));
+      const settings = loadShipSettings('settings.fixture', tmp);
+      if (settings.mode !== 'github') throw new Error('Expected file-based settings.');
       expect(settings).toMatchObject({ token: vars.GS_GITHUB_TOKEN, sonarToken: vars.GS_SONAR_TOKEN });
       const fetcher: Fetch = (url) => Promise.resolve(Response.json(url instanceof URL && url.pathname === '/user' ? { login: 'alice' }
         : { full_name: 'alice/project', fork: true, parent: { full_name: 'upstream/project' }, default_branch: 'main', owner: { login: 'alice' } }));
@@ -133,6 +149,7 @@ describe('runner', () => {
       'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
     const session = Object.fromEntries(sessionKeys.map((key) => [key, `test-${key}`]));
     for (const [key, value] of Object.entries(session)) vi.stubEnv(key, value);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', 'custom-claude');
     vi.stubEnv('GS_TIRION_ENV', ' ANTHROPIC_API_KEY, , UNSET_TEST_KEY, ANTHROPIC_API_KEY ');
     vi.stubEnv('ANTHROPIC_API_KEY', 'provider test key');
     vi.stubEnv('UNSET_TEST_KEY', undefined);
@@ -143,7 +160,7 @@ describe('runner', () => {
       await pending;
       const [, args, options] = spawn.mock.calls[0] ?? [];
       expect(args?.slice(5)).toEqual(['ANTHROPIC_API_KEY,UNSET_TEST_KEY', ...request.args]);
-      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key' });
+      expect(options?.env).toMatchObject({ ...session, ANTHROPIC_API_KEY: 'provider test key', CLAUDE_CONFIG_DIR: join(process.cwd(), 'custom-claude') });
       expect(options?.env).not.toHaveProperty('GS_TIRION_ENV');
       expect(options?.env).not.toHaveProperty('OTHER_API_KEY');
       expect(options?.env).not.toHaveProperty('UNSET_TEST_KEY');

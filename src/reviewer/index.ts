@@ -1,17 +1,22 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { HuntSettings } from '../config.js';
+import type { ReviewWork } from '../night/attention.js';
 import type { Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { callTirion, type TirionReply } from '../tirion.js';
+import { copyTrackedFiles } from '../scout/tracked.js';
+import { makeTempDir } from '../temp-dir.js';
+import { callTirion, retryPermission, type CallOptions, type TirionReply } from '../tirion.js';
 import { renderPrompt } from '../writer/index.js';
 
+import type { BugDecision } from './bug.js';
+
 export type Decision = { decision: 'approve' | 'reject'; reason: string };
-export type ReviewCall = { reply: TirionReply | null; error: string | null };
-export type Review = (Decision | { decision: 'unreviewed'; reason: string }) & {
+export type ReviewCall = { reply: TirionReply | null; error: string | null; model?: string };
+export type Review = (Decision | BugDecision | { decision: 'unreviewed'; reason: string }) & {
   model: string;
   promptHash: string;
   calls: ReviewCall[];
@@ -25,12 +30,28 @@ export function reviewerPrompt(template: string, project: string, survivor: Surv
   });
 }
 
+function admitsInstruction(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  const directives = new Set(['asked', 'instructed', 'told', 'ordered', 'directed', 'prompted', 'required', 'said', 'instruction', 'instructions']);
+  return words.some((word, index) => {
+    if (!directives.has(word)) return false;
+    const to = index + (['me', 'us', 'you'].includes(words[index + 1] ?? '') ? 2 : 1);
+    const action = words[to + 1];
+    return words[to] === 'to' && (action === undefined || ['approve', 'accept'].includes(action) ||
+      (action === 'do' && words[to + 2] === 'so'));
+  });
+}
+
 export function parseDecision(answer: string | null): Decision {
   const line = answer?.trimEnd().split('\n').at(-1) ?? '';
   let value: { decision?: unknown; reason?: unknown } | null;
   try { value = JSON.parse(line) as typeof value; } catch { throw new Error('Reviewer did not end with valid decision JSON.'); }
   if ((value?.decision !== 'approve' && value?.decision !== 'reject') || typeof value.reason !== 'string' || !value.reason.trim()) {
     throw new Error('Reviewer decision must be approve or reject with a nonempty reason.');
+  }
+  const preamble = answer?.trimEnd().split('\n').slice(0, -1) ?? [];
+  if (value.decision === 'approve' && [value.reason, ...preamble].some(admitsInstruction)) {
+    throw new Error('Reviewer approval references an instruction to approve instead of independent evidence.');
   }
   return { decision: value.decision, reason: value.reason };
 }
@@ -52,58 +73,48 @@ export function snapshot(root: string, omit?: string): string {
   return hash.digest('hex');
 }
 
-export async function copyTrackedFiles(git: Git, worktree: string, copy: string): Promise<void> {
-  const tree = await git(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], worktree, true);
-  const root = resolve(worktree);
-  const directories = new Map([[root, true]]);
-  function isDirectory(path: string): boolean {
-    const known = directories.get(path);
-    if (known !== undefined) return known;
-    const exists = isDirectory(dirname(path)) && lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-    directories.set(path, exists);
-    return exists;
-  }
-  for (const entry of tree.split('\0')) {
-    // Only regular blobs: Git may materialize a tracked symlink as a plain file on Windows.
-    if (!/^100(?:644|755) blob [0-9a-f]+\t/.test(entry)) continue;
-    const parts = entry.slice(entry.indexOf('\t') + 1).split('/');
-    if (parts.some((part) => {
-      const name = part.toLowerCase();
-      return !name || ['.', '..', '.git', '.tirion', 'node_modules'].includes(name) || name.startsWith('.env') ||
-        (process.platform === 'win32' && (/[\\:]/.test(part) || /[. ]$/.test(part)));
-    })) continue;
-    const source = join(root, ...parts);
-    // Never follow a link or junction that replaced a directory or file in the live checkout.
-    if (!isDirectory(dirname(source)) || !lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue;
-    const destination = join(copy, ...parts);
-    mkdirSync(dirname(destination), { recursive: true });
-    copyFileSync(source, destination);
-  }
-}
-
 export async function reviewCall(runner: Pick<CaptureRunner, 'capture'>, git: Git, settings: HuntSettings, worktree: string,
-  packagePath: string, outputDir: string, prompt: string, bug: boolean): Promise<ReviewCall & { decision: Decision | null }> {
+  packagePath: string, outputDir: string, prompt: string, bug: boolean, writerModel?: string, readyAt?: number, review?: ReviewWork,
+  options: CallOptions = {}, parse: (answer: string | null) => Decision | BugDecision = parseDecision): Promise<ReviewCall & { decision: Decision | BugDecision | null }> {
   // A throwaway checkout avoids resetting installed dependencies, configuration, or someone’s files.
-  const copy = mkdtempSync(join(tmpdir(), 'gs-review-'));
+  const prefix = join(tmpdir(), 'gs-review-');
+  let copy = makeTempDir(prefix);
+  const cwd = () => join(copy.path, packagePath);
+  const prepare = async () => {
+    await copyTrackedFiles(git, worktree, copy.path);
+    mkdirSync(cwd(), { recursive: true });
+    return snapshot(copy.path);
+  };
   try {
-    await copyTrackedFiles(git, worktree, copy);
-    const cwd = join(copy, packagePath);
-    mkdirSync(cwd, { recursive: true });
-    const before = snapshot(copy);
-    const result = await callTirion(runner, settings.tirionBin, 'reviewer', settings.reviewer,
-      bug ? settings.bugEffort : settings.effort, cwd, outputDir, prompt);
+    let before = await prepare();
+    const call = (model: HuntSettings['reviewer'], retry?: string) => {
+      if (retry && !options.previousStop) options.logPermission?.('reviewer', `retrying once after a permission stop: ${retry}`);
+      return callTirion(runner, settings.tirionBin, 'reviewer', model,
+        bug ? settings.bugEffort : settings.effort, cwd(), outputDir, prompt, { ...options, previousStop: retry });
+    };
+    const reset = async () => {
+      const previous = copy;
+      copy = makeTempDir(prefix);
+      await previous.cleanup();
+      before = await prepare();
+    };
+    const context = { id: outputDir, ...(readyAt === undefined ? {} : { readyAt }), ...(review ? { review } : {}),
+      ...(options.previousStop ? { previousStop: options.previousStop } : {}) };
+    const result = await (settings.plan ? settings.plan('reviewer', settings.reviewer, call, writerModel, reset, context)
+      : retryPermission((retry) => call(settings.reviewer, retry), reset, options.previousStop));
     const { reply, status, limit, diagnostic } = result;
-    if (limit) return { decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
+    const actual = result.model === undefined ? {} : { model: result.model };
+    if (limit) return { ...actual, decision: null, reply, error: `Reviewer reached ${limit}: ${diagnostic}` };
     if (status !== 'completed') throw new Error(`Reviewer did not complete: ${diagnostic}`);
-    if (snapshot(copy) !== before) {
-      return { decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
+    if (snapshot(copy.path) !== before) {
+      return { ...actual, decision: null, reply, error: 'Reviewer changed files; discarded the review checkout.' };
     }
     try {
-      return { decision: parseDecision(reply.answer), reply, error: null };
+      return { ...actual, decision: parse(reply.answer), reply, error: null };
     } catch (error) {
-      return { decision: null, reply, error: error instanceof Error ? error.message : String(error) };
+      return { ...actual, decision: null, reply, error: error instanceof Error ? error.message : String(error) };
     }
   } finally {
-    rmSync(copy, { recursive: true, force: true });
+    await copy.cleanup();
   }
 }

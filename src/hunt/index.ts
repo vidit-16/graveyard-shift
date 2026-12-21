@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
+import { analysisScores } from '../analyst/index.js';
+import type { PlanRole } from '../crew.js';
 import type { HuntSettings } from '../config.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordVerdict } from '../ledger.js';
@@ -8,18 +10,21 @@ import { huntMailbox } from '../mailbox.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage } from '../scout/git.js';
 import { acquireLock, waitForLock } from '../scout/lock.js';
+import { cleanInterruptedReferences, referenceCopies } from '../scout/references.js';
 import { createLog, createNightLog, oneLine, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
-import { mutationExcerpt, survivorKey, type Survivor } from '../scout/survivors.js';
+import { mutationExcerpt, survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
-import { requireStep, type ReadStep, type RoleLog, type Step } from './attempt.js';
+import { ModelInterruption } from '../tirion.js';
+import { requireStep, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
+import type { ReviewCall } from '../reviewer/index.js';
 import { decide } from './decision.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
 
 type Candidate = Survivor & { key: string };
-interface Summary { target?: string; sha?: string; survivors: Candidate[] }
+interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[] }
 
 function candidateIdentity(stepId: string): string {
   if (stepId.startsWith('src/')) return stepId;
@@ -82,16 +87,47 @@ export class HuntTempFailure extends Error {
   }
 }
 
-export type Unfinished = { key: string; error?: string };
+export type Unfinished = { key: string; error?: string; queued?: true };
+export type QueuedPermission = { reason: string; role?: PlanRole };
+export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
+  priority?: (key: string, waitingForReview: boolean) => number;
+  recordTime?: (sample: import('../night/time.js').Timing) => Promise<void>;
+  queuedPermission?: (key: string) => QueuedPermission | undefined;
+  onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'permission-requeued' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
+};
+
+async function waitingForReview(journal: ScoutJournal, completed: Set<string>) {
+  const attempts = new Map<string, { id: string; number: number }>();
+  const reviewed = new Set<string>();
+  for (const id of completed) {
+    const identity = candidateIdentity(id);
+    if (!identity || completed.has(identity) || completed.has(`decision:${identity}`)) continue;
+    if (id.startsWith('attempt:')) {
+      const number = Number(id.split(':')[1]);
+      if (number > (attempts.get(identity)?.number ?? 0)) attempts.set(identity, { id, number });
+    } else if (id.startsWith('review:')) {
+      const [, number, , , call] = id.split(':', 5);
+      const review = await journal.completedResult(id) as (ReviewCall & { decision: unknown }) | undefined;
+      if (call === '2' || review?.decision) reviewed.add(`${number ?? ''}:${identity}`);
+    }
+  }
+  const ready = new Set<string>();
+  for (const [identity, { id, number }] of attempts) {
+    if (reviewed.has(`${String(number)}:${identity}`)) continue;
+    const attempt = await journal.completedResult(id) as JournaledAttempt | undefined;
+    if (attempt?.readyAt !== undefined) ready.add(identity);
+  }
+  return ready;
+}
 
 export async function runHunt(projectDir: string, settings: HuntSettings, limit: number,
-  runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void): Promise<Outcome[]> {
+  runner: CaptureRunner = createRunner(settings.stateDir), report?: (items: Unfinished[]) => void, options: HuntOptions = {}): Promise<Outcome[]> {
   if (settings.writer.model.trim().toLowerCase() === settings.reviewer.model.trim().toLowerCase()) {
     throw new Error('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
   }
   const { stateDir, target: name } = settings;
   const log = createLog(projectDir, 'hunt');
-  const night = createNightLog(projectDir);
+  const night = createNightLog(projectDir, options.night, options.night ? name : undefined);
   const withReason = (message: string, reason?: string) => reason ? `${message}: ${reason}` : message;
   const start = Date.now();
   log('hunt', 'started', 0);
@@ -106,10 +142,15 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const git = gitRunner(runner);
       const worktree = join(stateDir, 'work', name, 'writer');
       const packageDir = join(worktree, target.packageDir);
+      const references = referenceCopies(git, worktree, target.referencePackages);
+      if (references) cleanInterruptedReferences(packageDir);
       await resetCheckout(git, worktree, packageDir, log, true);
       const summary = loadCandidates(stateDir, name);
+      const labelFor = survivorLabels(summary.survivors);
+      const logLabel = survivorLabels(summary.survivors, true);
+      if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
-        if (night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
+        if (!options.night && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
         return [];
       }
@@ -130,7 +171,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         const completedSteps = new Set(await journal.completedSteps());
         for (const step of [...await journal.failedSteps()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
           const identity = candidateIdentity(step.stepId);
-          if (!identity) continue;
+          if (!identity || step.error?.startsWith('Model call deferred:')) continue;
           const failures = (history.get(identity)?.failures ?? 0) + 1;
           history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
         }
@@ -144,14 +185,16 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (prior?.verdict === 'covered') priorCoverage.set(key, id);
         }
         let remaining = limit;
-        const candidates = orderCandidates(summary.survivors.map((item) => {
+        const scores = analysisScores(stateDir, name, sha);
+        const ready = options.priority && await waitingForReview(journal, completedSteps);
+        const candidates = orderCandidates(summary.survivors.filter((item) => !options.excluded?.has(survivorKey(item))).map((item) => {
           const key = survivorKey(item);
           const identity = priorCoverage.get(key) ?? huntIdentity(key, promptHash);
           const previous = history.get(identity);
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
-          return { item, key, identity, failures: previous?.failures ?? 0 };
-        }));
-        if (night.resumed) {
+          return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
+        })).sort((a, b) => ready && options.priority ? options.priority(a.key, ready.has(a.identity)) - options.priority(b.key, ready.has(b.identity)) : 0);
+        if (!options.night && night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
           const kept = [...completedSteps].filter((id) => setupIds.has(id) || identities.has(candidateIdentity(id))).length;
@@ -169,7 +212,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             const candidate = byKey.get(key);
             if (!candidate || completedSteps.has(candidate.identity)) continue;
             const outcome: Outcome = { key, target: name, sha, promptHash, verdict: 'covered', coveredBy: approved.key,
-              explanation: `Covered by the approved test for ${approved.key}.`, attempts: [], review: null };
+              explanation: `Covered by the test for ${labelFor(approved.key)}.`, attempts: [], review: null };
             await runSteps(journal, log, [logged(candidate.identity, () => {
               const ledger = openProofLedger(stateDir);
               try { recordVerdict(ledger, outcome, null, settings.writer, settings.reviewer); }
@@ -179,7 +222,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             })]);
             completedSteps.add(candidate.identity);
             unfinished.delete(key);
-            night.write('system', `${key} -> covered by ${approved.key}`);
+            night.write('system', `${logLabel(key)} -> covered by the test for ${logLabel(approved.key)}`);
           }
         }
         // Recover an approval that was finalized just before its covered outcomes.
@@ -188,37 +231,66 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           const approved = await journal.completedResult(identity) as Outcome | undefined;
           if (approved) await cover(approved);
         }
-        for (const { item, key, identity } of candidates) {
-          if (!completedSteps.has(identity) && remaining-- <= 0) continue;
+        const later = [...candidates];
+        const localPermission = new Map<string, QueuedPermission>();
+        for (const candidate of later) {
+          const { item, key, identity } = candidate;
+          const localRetry = localPermission.get(key);
+          const permission = localRetry ?? options.queuedPermission?.(key);
+          if (!completedSteps.has(identity) && !localRetry) {
+            const admitted = options.admit ? await options.admit(key) : remaining-- > 0;
+            if (!admitted) continue;
+          }
           const started = Date.now();
-          const folder = posix.basename(posix.dirname(item.file));
-          const location = item.line === item.endLine ? `line ${String(item.line)}` : `lines ${String(item.line)}–${String(item.endLine)}`;
-          const label = `${folder} ${location}`;
-          const readable = { roleFailed: false };
+          const label = logLabel(key);
+          const readable = { roleFailed: false, roleLeftUnfinished: false };
+          let retryPermission = permission;
+          if (permission && !completedSteps.has(identity)) night.write('system', `${label} -> trying again after the permission stop: ${permission.reason}`);
           try {
             const completed = await journal.completedResult(identity) as Outcome | undefined;
             if (completed) {
               log(identity, 'replayed', 0);
               outcomes.set(key, completed);
+              await options.onResult?.(key, 'finished');
               continue;
             }
             if (needsReset) await resetPackage(git, packageDir, true);
             // Old Scout summaries have correct positions but truncated excerpts and keys.
             const survivor = key === item.key ? item : { ...item, key,
               ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+            const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {
-              const [record] = await runSteps(journal, log, [logged(id, async () => ({ result: await action() }))]);
-              if (!record) throw new Error(`Missing journal result for ${id}.`);
-              return { result: record.result as T, replayed: record.replayed };
+              let interruption: ModelInterruption | undefined;
+              try {
+                const [record] = await runSteps(journal, log, [logged(id, async () => {
+                  timings.length = 0;
+                  try { return { result: await action() }; }
+                  catch (error) {
+                    if (error instanceof ModelInterruption) {
+                      interruption = error;
+                      if (error.kind !== 'provider') throw new Error(`Model call deferred: ${error.kind}`, { cause: error });
+                    }
+                    throw error;
+                  } finally {
+                    for (const timing of timings) await options.recordTime?.(timing);
+                  }
+                })]);
+                if (!record) throw new Error(`Missing journal result for ${id}.`);
+                return { result: record.result as T, replayed: record.replayed };
+              } catch (error) { throw interruption ?? error; }
             };
             const read: ReadStep = async <T extends JsonValue>(id: string) => await journal.completedResult(id) as T | undefined;
             const handoff = huntMailbox(stateDir, name, sha, identity, (id, event) => { log(id, event, 0); },
-              (from, to) => { night.write(from, `${label} -> handed to ${to}`); });
+              (from, to) => { if (to !== 'reporter') night.write(`${from} → ${to}`, label); });
             const roleLog: RoleLog = (role, event, duration, error) => {
               log(`${role}:${identity}`, event, duration, error);
+              if (event !== 'started' && (role === 'writer' || role === 'reviewer' || role === 'verifier')) {
+                timings.push({ role, keys: [key], elapsedMs: duration });
+              }
               if (event === 'started' && role !== 'writer' && role !== 'reviewer') return;
               const unfinished = event === 'infrastructure failure';
               if (unfinished) readable.roleFailed = true;
+              if (event === 'left unfinished') readable.roleLeftUnfinished = true;
               night.write(role, withReason(`${label} -> ${event}${unfinished ? '; left unfinished' : ''}`, error), duration);
             };
             const decisionId = `decision:${identity}`;
@@ -226,8 +298,14 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             let pending = await journal.completedResult(decisionId) as Pending | undefined;
             if (!pending) {
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
-                testCommand: target.testCommand, survivor, identity, others: candidates.filter((candidate) =>
-                  candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item), writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog });
+                projectDir, target, survivor, identity, others: candidates.filter((candidate) =>
+                  candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item),
+                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog,
+                callOptions(role) {
+                  const previousStop = retryPermission && (!retryPermission.role || retryPermission.role === role) ? retryPermission.reason : undefined;
+                  if (previousStop) retryPermission = undefined;
+                  return { references, previousStop, logPermission: (actor, message) => { night.write(actor, `${label} -> ${message}`); } };
+                } });
               const outcome: Outcome = { key, target: name, sha, promptHash, ...decision };
               pending = (await step(decisionId, () => ({ outcome, diff: diff ?? null,
                 writer: { ...settings.writer }, reviewer: { ...settings.reviewer } }))).result;
@@ -255,14 +333,44 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
             completedSteps.add(identity);
             await cover(outcome);
             unfinished.delete(key);
+            await options.onResult?.(key, 'finished');
             failures = 0;
             needsReset = false;
           } catch (error) {
+            if (completedSteps.has(identity)) throw error;
+            if (error instanceof ModelInterruption && error.kind !== 'provider') {
+              needsReset = false;
+              const role = error.role === 'writer' || error.role === 'reviewer' ? error.role : undefined;
+              const hasTime = settings.plan?.hasTime?.() ?? true;
+              if (error.kind === 'permission' && !permission && hasTime) {
+                const reason = error.message;
+                unfinished.set(key, { key, error: reason, queued: true });
+                await options.onResult?.(key, 'permission-requeued', reason, role, reason);
+                night.write('system', `${label} -> put back in the queue once after a permission stop: ${reason}`);
+                if (!options.queuedPermission) {
+                  localPermission.set(key, { reason, ...(role ? { role } : {}) });
+                  later.push(candidate);
+                }
+                continue;
+              }
+              const reason = error.kind === 'timeout' ? 'timed out' : error.kind === 'permission' && !hasTime
+                ? `${error.message}; no time left to try again` : error.kind === 'deadline' && permission
+                  ? `${permission.reason}; no time left to try again` : error.message;
+              unfinished.set(key, { key, error: reason });
+              if (error.kind !== 'deadline' || permission || !readable.roleLeftUnfinished) {
+                night.write('system', `${label} -> unfinished: ${reason}`);
+              }
+              if (error.selected) await options.onResult?.(key, error.kind, reason, role, error.message, error.selected);
+              else await options.onResult?.(key, error.kind, reason, role, error.message);
+              if (error.kind === 'deadline') break;
+              continue;
+            }
             failures++;
             needsReset = true;
             const message = error instanceof Error ? error.message : String(error);
             unfinished.set(key, { key, error: message });
-            if (!(error instanceof FailedStep)) {
+            await options.onResult?.(key, 'technical', message);
+            if (!(error instanceof FailedStep) && !(error instanceof ModelInterruption)) {
               await journal.run([activity(`infrastructure:${identity}`, () => { throw new Error(message); })]);
             }
             const event = 'infrastructure failure; left unfinished';
@@ -283,7 +391,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
         return [...outcomes.values()];
       } finally {
         journal.close();
-        for (const { key, error } of unfinished.values()) log(key, 'unfinished', 0, error);
+        for (const { key, error, queued } of unfinished.values()) log(key, queued ? 'queued for another try' : 'unfinished', 0, error);
         if (unfinished.size) report?.([...unfinished.values()]);
       }
     } finally {

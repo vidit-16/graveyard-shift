@@ -14,7 +14,8 @@ export function parseLimit(args: readonly string[]): number {
 
 function printSummary(outcomes: readonly Outcome[], stateDir: string): void {
   const summary = verdicts.map((verdict) => `${String(outcomes.filter((item) => item.verdict === verdict).length)} ${verdict}`).join(', ');
-  console.log(`Hunt: ${summary}. Results: ${join(stateDir, 'outcomes.jsonl')}`);
+  const older = outcomes.filter(({ verdict }) => verdict === 'possible-bug').length;
+  console.log(`Hunt: ${summary}${older ? `, ${String(older)} not settled (older run)` : ''}. Results: ${join(stateDir, 'outcomes.jsonl')}`);
 }
 
 export async function main(args: readonly string[], cwd = process.cwd()): Promise<number> {

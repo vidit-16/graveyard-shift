@@ -1,5 +1,6 @@
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { renameSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
+import { makeTempDir } from '../temp-dir.js';
 
 export type Git = (args: string[], cwd: string, fullStdout?: boolean) => Promise<string>;
 
@@ -36,17 +37,16 @@ export async function normalizeCheckout(git: Git, worktree: string): Promise<voi
   const modified = await git(['-c', 'core.autocrlf=input', 'diff', '--no-ext-diff', '--name-only', '-z', '--'], worktree, true);
   const edited = new Set(modified.split('\0'));
   const endings = await git(['ls-files', '--eol', '-z'], worktree, true);
-  const staging = join(worktree, '.git', 'scout-line-endings');
-  rmSync(staging, { recursive: true, force: true });
+  let staging: ReturnType<typeof makeTempDir> | undefined;
   try {
     let paths: string[] = [];
     let length = 0;
     const rewrite = async () => {
       // A checkout to the ordinary path can skip files with a matching cached stat.
       // Stage Git's LF checkout separately and replace each file atomically.
-      mkdirSync(staging, { recursive: true });
-      await git([...noConversion, 'checkout-index', `--prefix=${staging}${sep}`, '--', ...paths], worktree);
-      for (const path of paths) renameSync(join(staging, path), join(worktree, path));
+      staging ??= makeTempDir(join(worktree, '.git', 'scout-line-endings-'));
+      await git([...noConversion, 'checkout-index', `--prefix=${staging.path}${sep}`, '--', ...paths], worktree);
+      for (const path of paths) renameSync(join(staging.path, path), join(worktree, path));
       paths = [];
       length = 0;
     };
@@ -60,7 +60,7 @@ export async function normalizeCheckout(git: Git, worktree: string): Promise<voi
     }
     if (paths.length) await rewrite();
   } finally {
-    rmSync(staging, { recursive: true, force: true });
+    await staging?.cleanup();
   }
   // Record migration only after all rewrites finish so an interrupted reset can be retried.
   await git(['config', '--local', 'core.autocrlf', 'false'], worktree);

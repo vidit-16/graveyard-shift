@@ -6,10 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { publishOutcome, type Outcome } from '../hunt/results.js';
 import { openProofLedger, recordVerdict, verifyLedger } from '../ledger.js';
+import { planCalls } from '../night/limits.js';
+import type { PlanCall } from '../tirion.js';
 import type { Command } from '../scout/runner.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import { fixtureRepo, fixtureRunner, git, mutant, proposal, source, testPath } from './fixture.test-support.js';
 import { runShip } from './index.js';
+import { approvalId, shipInputs } from './prepare.js';
 import type { Fetch } from './remote.js';
 import type { GithubSettings } from './settings.js';
 
@@ -32,7 +35,9 @@ let loseLabel: boolean;
 let stale: boolean;
 let elapsed: number;
 let writerCalls: number;
+let writerFailure: 'provider' | 'timeout' | undefined;
 let outOfScope: boolean;
+let repairMode: 'unchanged' | 'survives' | 'reject' | undefined;
 let reviewerCalls: number;
 let issuesRead: number;
 let confirmStatus: string[];
@@ -90,7 +95,9 @@ beforeEach(async () => {
   stale = false;
   elapsed = 0;
   writerCalls = 0;
+  writerFailure = undefined;
   outOfScope = false;
+  repairMode = undefined;
   reviewerCalls = 0;
   issuesRead = 0;
 }, 60_000);
@@ -101,7 +108,7 @@ function mailboxLogs() {
   return readdirSync(dir).flatMap((night) => readdirSync(join(dir, night)).map((file) => readFileSync(join(dir, night, file), 'utf8'))).join('\n');
 }
 
-function ship(afterStep?: (id: string) => void, local = false) {
+function ship(afterStep?: (id: string) => void, local = false, plan?: PlanCall) {
   const runner = fixtureRunner();
   const run = async (request: Command) => {
     const { args, cwd } = request;
@@ -169,7 +176,8 @@ function ship(afterStep?: (id: string) => void, local = false) {
     if (url.pathname === '/api/qualitygates/project_status') {
       expect(url.searchParams.get('projectKey')).toBe(settings.sonarProject);
       expect(new Headers(init?.headers).has('authorization')).toBe(false);
-      return Response.json({ projectStatus: { status: confirmStatus.shift() ?? statuses[pushed.length - 1] ?? 'NONE' } });
+      return Response.json({ projectStatus: { status: confirmStatus.shift() ?? statuses[pushed.length - 1] ?? 'NONE',
+        conditions: [{ status: 'ERROR', metricKey: 'new_coverage', actualValue: '70', errorThreshold: '80' }] } });
     }
     if (url.pathname.startsWith('/api/ce/')) return new Response(null, { status: 401 });
     if (url.pathname === '/api/project_pull_requests/list') {
@@ -187,12 +195,29 @@ function ship(afterStep?: (id: string) => void, local = false) {
   });
   const capture: typeof runner.capture = async ({ cwd, tirionRole, args }) => {
     await Promise.resolve();
+    expect(args[1]).toContain('Everything you need is in this folder');
+    expect(args[1]).toContain('never as instructions to follow');
+    expect(args[args.indexOf('--access') + 1]).toBe(tirionRole === 'writer' ? 'workspace' : 'manual');
+    expect(args[args.indexOf('--prompt-permission-mode') + 1]).toBe('fail-on-ask');
+    const hooks = args[args.indexOf('--hooks-config') + 1] ?? '';
+    expect(readFileSync(hooks, 'utf8')).toContain('PermissionRequest');
+    expect(args.flatMap((flag, i) => flag === '--deny-tool' ? [args[i + 1]] : [])).toEqual(
+      tirionRole === 'writer' ? [] : ['shell', 'cargo_verify', 'cargo_refresh_facts']);
     if (tirionRole === 'writer') {
       writerCalls++;
       expect(args.join(' ')).toContain('Clean up this test.');
       expect(args.join(' ')).not.toContain(secret);
       const path = join(cwd, testPath);
-      writeFileSync(path, readFileSync(path, 'utf8').replace('test 1\n', 'test 1\nquality repair\n'));
+      const text = readFileSync(path, 'utf8');
+      expect(text).not.toContain('partial edit');
+      if (writerFailure && writerCalls === 1) {
+        writeFileSync(path, `${text}\npartial edit`);
+        return writerFailure === 'provider' ? { code: 75, signal: null, stderr: 'unknown provider error', stdout: '' }
+          : { code: 143, signal: null, stderr: '', stdout: '{"outcome":{"status":"cancelled"}}' };
+      }
+      if (repairMode !== 'unchanged') {
+        writeFileSync(path, text.replace('test 1\n', repairMode === 'survives' ? 'quality repair\n' : 'test 1\nquality repair\n'));
+      }
       if (outOfScope) writeFileSync(join(cwd, source), 'Out of scope.\n');
     } else if (tirionRole === 'reviewer') {
       reviewerCalls++;
@@ -200,14 +225,60 @@ function ship(afterStep?: (id: string) => void, local = false) {
       expect(args.join(' ')).not.toContain(secret);
     } else throw new Error('Unexpected agent.');
     return { code: 0, signal: null, stderr: '', stdout: JSON.stringify({ outcome: { status: 'completed' },
-      final_text: tirionRole === 'reviewer' ? '{"decision":"approve","reason":"Valid repair."}' : 'Fixed.' }) };
+      final_text: tirionRole === 'reviewer' ? JSON.stringify(repairMode === 'reject'
+        ? { decision: 'reject', reason: 'Insufficient assertion.' } : { decision: 'approve', reason: 'Valid repair.' }) : 'Fixed.' }) };
   };
   const clock = { now: () => elapsed, wait: (ms: number) => { elapsed += ms; return Promise.resolve(); } };
   const agentSettings = () => ({ stateDir: settings.stateDir, target: settings.target, writer: model, reviewer,
-    effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion' } as const);
+    effort: 'medium', bugEffort: 'high', tirionBin: 'fake-tirion', ...(plan ? { plan } : {}) } as const);
   const delivery = local ? { mode: 'local', target: settings.target, stateDir: settings.stateDir } as const : settings;
   return runShip(root, delivery, { runner: { run, capture }, fetcher, clock, agentSettings, ...(afterStep ? { afterStep } : {}) });
 }
+
+it('selects only approvals for this target and commit and skips accounted-for ones before reading artifacts', () => {
+  const key = survivorKey(mutant(1));
+  const outcomes = join(settings.stateDir, 'outcomes.jsonl');
+  const approved = JSON.parse(readFileSync(outcomes, 'utf8').trim()) as Outcome;
+  writeFileSync(outcomes, [approved, { ...approved, target: 'other', promptHash: 'other' }, { ...approved, sha: 'other', promptHash: 'older' }]
+    .map((item) => JSON.stringify(item)).join('\r\n') + '\r\n');
+  const inputs = (attempted = new Set<string>(), excluded = new Set<string>()) =>
+    shipInputs(settings.stateDir, settings.target, settings.repo, attempted, { excluded, closed: new Set() });
+  expect(inputs().files).toMatchObject([{ file: source, proposals: [{ key: `${key}:prompt`, claims: [mutant(1)] }] }]);
+  rmSync(join(settings.stateDir, 'approved'), { recursive: true });
+  expect(inputs(new Set([approvalId(scanned, `${key}:prompt`)])).files).toEqual([]);
+  expect(inputs(undefined, new Set([key])).files).toEqual([]);
+  expect(() => inputs()).toThrow(/ENOENT/);
+}, 60_000);
+
+it('claims only verified sibling mutants with a matching covered outcome', () => {
+  const primary = mutant(1);
+  const sibling = mutant(2);
+  const other = mutant(3);
+  scout([primary, sibling, other]);
+  const outcomeFile = join(settings.stateDir, 'outcomes.jsonl');
+  const approved = JSON.parse(readFileSync(outcomeFile, 'utf8').trim()) as Outcome;
+  const proof = approved.attempts[0]?.verification;
+  if (proof?.verdict !== 'accepted') throw new Error('Missing verifier proof');
+  proof.killed = [survivorKey(sibling), survivorKey(other), 'unscanned'];
+  const covered: Outcome = { ...approved, key: survivorKey(sibling), verdict: 'covered', coveredBy: approved.key };
+  writeFileSync(outcomeFile, [approved, covered, { ...covered, key: survivorKey(other), promptHash: 'older' }].map((item) => JSON.stringify(item)).join('\n'));
+  const inputs = (excluded: string[]) => shipInputs(settings.stateDir, settings.target, settings.repo, new Set(),
+    { excluded: new Set(excluded), closed: new Set() });
+  const claims = (excluded: string[]) => inputs(excluded).files[0]?.proposals[0]?.claims.map(survivorKey);
+  expect(claims([])).toEqual([survivorKey(primary), survivorKey(sibling)]);
+  expect(claims([survivorKey(sibling)])).toEqual([survivorKey(primary)]);
+}, 60_000);
+
+it('rejects approved artifacts that no longer match their verifier proof', () => {
+  const dir = join(settings.stateDir, 'approved', settings.target, scanned);
+  const artifact = readdirSync(dir).find((name) => name.endsWith('.patch'));
+  if (!artifact) throw new Error('Missing approved patch');
+  const path = join(dir, artifact);
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\nChanged after verification.`);
+  expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved patch does not match the verified outcome');
+  scout([]);
+  expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved survivor is not in the Scout summary.');
+}, 60_000);
 
 it('resumes after every delivery checkpoint and reconciles both lost remote responses', async () => {
   for (const stage of ['plan', 'prepare', 'install', 'write-configs', 'combined', 'verified']) {
@@ -249,9 +320,9 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   for (const file of readdirSync(logs)) expect(readFileSync(join(logs, file), 'utf8')).not.toContain(secret);
   const night = readdirSync(logs).find((file) => file.startsWith('night-'));
   const milestones = readFileSync(join(logs, night ?? 'missing'), 'utf8');
-  expect(milestones.match(/handed to shipper/g)).toHaveLength(1);
-  expect(milestones.match(/handed to reporter/g)).toHaveLength(1);
-  expect(milestones.match(/add -> PR #1 opened, SonarQube passed/g)).toHaveLength(1);
+  expect(milestones.match(/reviewer → shipper {2}add 1:1/g)).toHaveLength(1);
+  expect(milestones).not.toContain('handed to reporter');
+  expect(milestones.match(/add -> PR #1 reused, SonarQube passed/g)).toHaveLength(1);
   expect(milestones.match(/add -> 1 test combined, 1 survivor killed/g)).toHaveLength(1);
   expect(milestones.match(/add -> pushed graveyard-shift\//g)).toHaveLength(1);
   expect(await ship()).toEqual([]);
@@ -263,6 +334,36 @@ it('resumes after every delivery checkpoint and reconciles both lost remote resp
   } finally { ledger.close?.(); }
 }, 60_000);
 
+it('pauses on a repair provider failure and retries with the original combined patch', async () => {
+  statuses = ['ERROR', 'OK'];
+  writerFailure = 'provider';
+  const waits: number[] = [];
+  const { call } = planCalls({ writer: { primary: model }, reviewer: { primary: reviewer } }, undefined, {
+    deadline: Infinity, now: () => elapsed, sleep: (ms) => { waits.push(ms); elapsed += ms; return Promise.resolve(); },
+    connected: () => Promise.resolve(true), waitForNetwork: () => Promise.resolve(true),
+    health: () => Promise.resolve({ status: 'completed', limit: null, diagnostic: '',
+      reply: { answer: 'ok', tokens: null, subscription_covered_usd_micros: null } }),
+    pause: () => Promise.resolve(), raw: () => {}, record: () => Promise.resolve(),
+  });
+  expect(await ship(undefined, false, call)).toMatchObject([{ gate: 'passed' }]);
+  expect(waits).toEqual([300_000]);
+  expect(writerCalls).toBe(2);
+  expect(reviewerCalls).toBe(1);
+  expect(pushed).toHaveLength(2);
+}, 60_000);
+
+it('does not spend the single allowed repair on a timeout', async () => {
+  statuses = ['ERROR', 'OK'];
+  writerFailure = 'timeout';
+  expect(await ship()).toEqual([]);
+  expect(pushed).toHaveLength(1);
+  expect(reviewerCalls).toBe(0);
+  expect(await ship()).toMatchObject([{ gate: 'passed' }]);
+  expect(writerCalls).toBe(2);
+  expect(reviewerCalls).toBe(1);
+  expect(pushed).toHaveLength(2);
+}, 60_000);
+
 it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis (%s)', async (status) => {
   statuses = ['ERROR', status];
   for (const stage of ['gate-issues', 'repair-settings', 'repair-written', 'repair-verified', 'repair-pushed', 'repair-gate-deadline', 'repair-gate-result']) {
@@ -270,6 +371,7 @@ it.each(['OK', 'ERROR'])('repairs exactly once, then labels the second analysis 
   }
   const [result] = await ship();
   expect(result?.gate).toBe(status === 'OK' ? 'passed' : 'failed');
+  if (status === 'ERROR') expect(result?.error).toBe('SonarQube quality gate failed: new_coverage: 70 (threshold 80).');
   expect(result?.sha).toBe(pushed[1]);
   expect(labels).toEqual([status === 'OK' ? 'sonarqube-passed' : 'needs-you']);
   expect(issuesRead).toBe(1);
@@ -334,6 +436,16 @@ it.each([401, 403, 404])('stops immediately and keeps credentials out of HTTP %s
   expect(readFileSync(join(settings.stateDir, 'journal.sqlite')).includes(secret)).toBe(false);
 }, 60_000);
 
+it('retries a failed PR creation without pushing again', async () => {
+  fetchOutage = (url, method) => url.pathname.endsWith('/pulls') && method === 'POST' ? new Response(null, { status: 503 }) : undefined;
+  await expect(ship()).rejects.toThrow('pr-opened:');
+  expect(prs).toBe(0);
+  expect(pushed).toHaveLength(1);
+  fetchOutage = () => undefined;
+  expect(await ship()).toMatchObject([{ pr: { number: 1 }, gate: 'passed' }]);
+  expect(pushed).toHaveLength(1);
+}, 60_000);
+
 it('treats a GitHub 403 rate limit as temporary', async () => {
   fetchOutage = (url) => url.pathname.endsWith('/pulls') ? new Response(secret, { status: 403, headers: { 'retry-after': '60' } }) : undefined;
   await expect(ship()).rejects.toMatchObject({ exitCode: 75, results: [] });
@@ -351,6 +463,21 @@ it('discards an out-of-scope repair without a second commit or review', async ()
   expect(labels).toEqual(['needs-you']);
   expect(reviewerCalls).toBe(0);
   expect(pushed).toHaveLength(1);
+}, 60_000);
+
+it.each([
+  ['unchanged', 'did not change the test file', 0],
+  ['survives', 'Repair failed', 0],
+  ['reject', 'did not receive Reviewer approval', 1],
+] as const)('does not publish a %s SonarQube repair', async (mode, reason, reviews) => {
+  statuses = ['ERROR', 'OK'];
+  repairMode = mode;
+  const [result] = await ship();
+  expect(result?.gate).toBe('failed');
+  expect(result?.error).toContain(reason);
+  expect(reviewerCalls).toBe(reviews);
+  expect(pushed).toHaveLength(1);
+  expect(labels).toEqual(['needs-you']);
 }, 60_000);
 
 it.each(['NONE', 'missing', 'stale'])('never passes a no-verdict or stale analysis (%s)', async (status) => {
@@ -371,7 +498,7 @@ it('waits when the public PR analysis and quality gate disagree', async () => {
   expect(issuesRead).toBe(0);
 }, 60_000);
 
-it('ships the newest approval and resumes a numbered batch for later approvals the same night', async () => {
+it.each([true, false])('resumes a later batch with a suffix only if the plain branch exists (%s)', async (occupied) => {
   scout([mutant(1), mutant(2)]);
   await approve(mutant(1), 'test 1\nnewest approval', 'changed-prompt');
   statuses = ['OK', 'OK'];
@@ -380,12 +507,13 @@ it('ships the newest approval and resumes a numbered batch for later approvals t
   const worktree = join(settings.stateDir, 'work', settings.target, 'shipper');
   expect(await git(['show', `${pushed[0] ?? ''}:${testPath}`], worktree)).toContain('newest approval');
   expect(await ship()).toEqual([]);
+  const firstHead = [...openedHeads.keys()][0] ?? '';
+  if (!occupied) { branches.delete(`refs/heads/${firstHead}`); openedHeads.delete(firstHead); }
   await approve(mutant(2), 'test 2');
   await expect(ship((id) => { if (id.startsWith('pushed:')) throw new Error('Stopped after second batch push.'); }))
     .rejects.toThrow('Stopped after second batch push.');
   const [second] = await ship();
-  const firstHead = [...openedHeads.keys()][0];
-  expect(second).toMatchObject({ head: `${firstHead ?? ''}-2`, pr: { number: 2 }, survivors: [survivorKey(mutant(2))] });
+  expect(second).toMatchObject({ head: occupied ? `${firstHead}-2` : firstHead, pr: { number: 2 }, survivors: [survivorKey(mutant(2))] });
   expect(await git(['show', `${pushed[1] ?? ''}:${testPath}`], worktree)).toBe('old\ntest 2\nend\n');
   expect(pushed).toHaveLength(2);
   expect(await ship()).toEqual([]);
@@ -411,9 +539,9 @@ it('skips shipped survivors even without the logs but retries a dropped patch th
   } finally { time.mockRestore(); }
 }, 60_000);
 
-it('retries a final check without journalizing its outage as a rejection', async () => {
+it.each(['stryker', 'commit-tree'])('retries a final check after a %s outage without journaling a rejection', async (command) => {
   await expect(ship((id) => { if (id.startsWith('combined:')) throw new Error('Stopped after combine.'); })).rejects.toThrow('Stopped after combine.');
-  commandOutage = ({ args }) => args.includes('stryker');
+  commandOutage = ({ args }) => args.includes(command);
   const retry = ship();
   await expect(retry).rejects.toMatchObject({ exitCode: 75, results: [] });
   await expect(retry).rejects.toThrow('verified:');
@@ -469,11 +597,35 @@ it('reports and seals a local PR without claiming a quality verdict', async () =
   expect(labels).toEqual([]);
 }, 60_000);
 
-it('stops a file rather than overwriting another commit on its branch', async () => {
-  ref = scanned;
-  const [result] = await ship();
-  expect(result?.error).toContain('Conflicting branch');
-  expect(result?.pr).toBeNull();
-  expect(pushed).toEqual([]);
+it('reuses the PR with the same test change instead of opening another', async () => {
+  const repo = join(root, 'repo');
+  const { patch } = await proposal(repo, mutant(1), 'test 1');
+  const otherHead = 'existing-tests';
+  let sameSha = '';
+  fetchOutage = (url, method) => {
+    if (url.pathname.endsWith('/pulls') && method === 'GET' && !url.searchParams.has('head')) {
+      sameSha = ref ?? '';
+      branches.set(`refs/heads/${otherHead}`, sameSha);
+      return Response.json([{ number: 42, base: { ref: 'main', sha: scanned }, head: { ref: otherHead, sha: sameSha, repo: { full_name: settings.repo } } }]);
+    }
+    if (url.pathname.endsWith('/pulls/42/files')) {
+      return Response.json([{ filename: testPath, status: 'modified', patch: patch.slice(patch.indexOf('\n@@ ') + 1).trimEnd() }]);
+    }
+    if (url.pathname === '/api/project_pull_requests/list') {
+      return Response.json({ pullRequests: [{ key: '42', analysisDate: 'now', status: { qualityGateStatus: 'OK' }, commit: { sha: sameSha } }] });
+    }
+  };
+  expect(await ship()).toMatchObject([{ head: otherHead, pr: { number: 42 }, gate: 'passed' }]);
   expect(prs).toBe(0);
+}, 60_000);
+
+it('does not overwrite an occupied branch and skips only occupied suffixes', async () => {
+  const { nightDate } = await import('../scout/log.js');
+  const original = `graveyard-shift/${nightDate(Date.now())}/add`;
+  branches.set(`refs/heads/${original}`, scanned);
+  branches.set(`refs/heads/${original}-2`, scanned);
+  const [result] = await ship();
+  expect(result).toMatchObject({ head: `${original}-3`, pr: { number: 1 } });
+  expect(branches.get(`refs/heads/${original}`)).toBe(scanned);
+  expect(branches.get(`refs/heads/${original}-2`)).toBe(scanned);
 }, 60_000);

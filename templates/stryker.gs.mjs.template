@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cpus } from 'node:os';
 
 export default {
@@ -13,5 +14,5 @@ export default {
   timeoutMS: 10000,
   reporters: ['json'],
   jsonReporter: { fileName: process.env.GS_STRYKER_REPORT },
-  tempDirName: 'node_modules/.stryker-tmp',
+  tempDirName: process.env.GS_STRYKER_TEMP_DIR ?? `node_modules/.stryker-tmp-${randomUUID()}`,
 };

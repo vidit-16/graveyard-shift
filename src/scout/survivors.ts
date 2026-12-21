@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+import { oneLine } from './log.js';
 import { shortHash } from './batches.js';
 
 type Position = { line: number; column: number };
@@ -24,6 +26,38 @@ export type Survivor = {
 
 export function survivorKey({ file, line, column, endLine, endColumn, mutatorName, replacement }: Survivor): string {
   return `${file}:${String(line)}:${String(column)}:${String(endLine)}:${String(endColumn)}:${mutatorName}:${shortHash(replacement)}`;
+}
+
+const characters = new Intl.Segmenter();
+
+export function survivorLabels(survivors: readonly Survivor[], showShortReplacement = false) {
+  const items = new Map(survivors.map((item) => [survivorKey(item), item]));
+  const base = (key: string) => {
+    const [file = '?', line = '?', column = '?'] = key.split(':');
+    const dir = posix.dirname(file);
+    return `${dir === '.' ? posix.basename(file) : posix.basename(dir)} ${line}:${column}`;
+  };
+  const counts = new Map<string, number>();
+  for (const key of items.keys()) {
+    const label = base(key);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const labels = new Map<string, string>();
+  const used = new Set<string>();
+  // Order ties by key so the suffix is independent of scan order or which claims ship first.
+  for (const [key, item] of [...items].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const label = base(key);
+    const changed = Array.from(characters.segment(oneLine(item.replacement) || '(deleted)'), ({ segment }) => segment);
+    if (counts.get(label) === 1 && (!showShortReplacement || changed.length > 17)) continue;
+    // Leave three of the 20 characters for the arrow and its surrounding spaces.
+    const code = changed.length > 17 ? `${changed.slice(0, 16).join('')}…` : changed.join('');
+    const candidate = `${label} → ${code}`;
+    let distinct = candidate;
+    for (let n = 2; used.has(distinct); n++) distinct = `${candidate} #${String(n)}`;
+    used.add(distinct);
+    labels.set(key, distinct);
+  }
+  return (key: string) => labels.get(key) ?? base(key);
 }
 
 export function mutationExcerpt(lines: readonly string[], { file, line, column, endLine, endColumn, replacement }:

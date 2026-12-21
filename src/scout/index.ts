@@ -11,14 +11,15 @@ import { commandLockPath, createRunner, type Runner } from './runner.js';
 import { parseSurvivors, summarizeSurvivors, type Survivor } from './survivors.js';
 import { loadTarget } from './target.js';
 
-import { checkoutActivities, gitRunner, remoteCommit, resetCheckout, strykerConfig } from './setup.js';
+import { checkoutActivities, gitRunner, remoteCommit, resetCheckout, runStryker } from './setup.js';
 
 function assertSucceeded(receipt: OmegaDurableTaskEpochReceipt): void {
   const failed = receipt.steps.find(({ status }) => status === 'failed');
   if (failed) throw new Error(`${failed.stepId}: ${failed.error ?? 'activity failed'}`);
 }
 
-export async function runScout(projectDir: string, { stateDir, target: name }: ScoutSettings, runner: Runner = createRunner(stateDir)): Promise<number> {
+export async function runScout(projectDir: string, { stateDir, target: name }: ScoutSettings, runner: Runner = createRunner(stateDir),
+  pin: (head: () => Promise<string>) => Promise<string> = (head) => head()): Promise<number> {
   const log = createLog(projectDir);
   const start = Date.now();
   log('scout', 'started', 0);
@@ -34,7 +35,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
       const packageDir = join(worktree, target.packageDir);
       const git = gitRunner(runner);
       await resetCheckout(git, worktree, packageDir, log);
-      const sha = await remoteCommit(git, target.repo, projectDir);
+      const sha = await pin(() => remoteCommit(git, target.repo, projectDir));
       const journal = await openScoutJournal(stateDir, `scout:${name}`, sha);
       const logged = (id: string, handler: OmegaDurableTaskStepHandler) => activity(id, async (context) => {
         const started = Date.now();
@@ -58,6 +59,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
         const failedBatches: { id: string; files: string[]; error: string }[] = [];
         const collected: Survivor[] = [];
         const outcomes: string[] = [];
+        const batchIds: string[] = [];
         for (const { id, files } of batches) {
           // Omega stops at the first failed activity. Run each batch once per Scout invocation.
           const step = logged(id, async () => {
@@ -65,14 +67,8 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             const filename = id.replaceAll(':', '-');
             const partial = join(reportDir, `${filename}.partial.json`);
             rmSync(partial, { force: true });
-            rmSync(join(packageDir, 'node_modules', '.stryker-tmp'), { recursive: true, force: true });
             try {
-              await runner.run({
-                command: 'npx',
-                args: ['--no-install', 'stryker', 'run', strykerConfig, '--mutate', files.join(',')],
-                cwd: packageDir,
-                env: { GS_STRYKER_REPORT: partial },
-              });
+              await runStryker(runner, packageDir, files.join(','), partial);
               const result = parseSurvivors(readFileSync(partial, 'utf8'));
               renameSync(partial, join(reportDir, `${filename}.json`));
               return { result };
@@ -89,20 +85,25 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
             await resetPackage(git, packageDir);
           } else {
             if (outcome.replayed) log(id, 'replayed', 0);
+            batchIds.push(id);
             for (const survivor of outcome.result as Survivor[]) collected.push(survivor);
           }
         }
         const summaryId = `summary:${shortHash(JSON.stringify({ schema: 2, outcomes }))}`;
-        const summary = logged(summaryId, () => {
-          const survivors = summarizeSurvivors(collected);
+        const survivors = summarizeSurvivors(collected);
+        const publish = () => {
           const partial = join(stateDir, 'survivors.json.tmp');
-          writeFileSync(partial, JSON.stringify({ target: name, sha, survivors, failedBatches }, null, 2) + '\n');
+          writeFileSync(partial, JSON.stringify({ target: name, sha, survivors, failedBatches, batchIds }, null, 2) + '\n');
           renameSync(partial, join(stateDir, 'survivors.json'));
           return { result: survivors.length };
-        });
+        };
+        const summary = logged(summaryId, publish);
         const receipt = await journal.run([summary]);
         assertSucceeded(receipt);
-        if (receipt.steps[0]?.replayed) log(summaryId, 'replayed', 0);
+        if (receipt.steps[0]?.replayed) {
+          publish();
+          log(summaryId, 'replayed', 0);
+        }
         log('scout', failedBatches.length ? 'finished-with-failures' : 'finished', Date.now() - start);
         return receipt.steps.at(-1)?.result as number;
       } finally {

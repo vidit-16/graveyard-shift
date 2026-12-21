@@ -3,22 +3,22 @@ import { join } from 'node:path';
 import { createAgentMailboxSession, FileAgentMailboxStore, omegaDurableTaskStepIdempotencyKey } from '@future-agi/omega-core';
 import { crew, type CrewRole } from './crew.js';
 
-export type Handoff = (from: CrewRole, to: CrewRole, source: string, destination: string) => Promise<string>;
+export type Handoff = (from: CrewRole, to: CrewRole, source: string, destination: string, options?: { detailOnly?: boolean }) => Promise<string>;
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const endpoint = (role: CrewRole) => ({ id: crew[role].id, kind: 'agent' } as const);
 
 /** A mailbox transports immutable journal references; its acknowledgements are receipts, not completion. */
 export function huntMailbox(stateDir: string, target: string, epochId: string, identity: string,
-  log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole) => void,
-  task: 'hunt' | 'ship' = 'hunt'): Handoff {
+  log: (id: string, event: string) => void, onAcknowledged?: (from: CrewRole, to: CrewRole, source: string) => void,
+  task: 'hunt' | 'ship' | 'night' = 'hunt'): Handoff {
   const taskId = `${task}:${target}`;
   const sessionKey = hash(omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId: identity }));
   // Omega atomically replaces the snapshot for each transition. Only Hunt's SQLite state
   // owner may mutate it, so Omega's expired file locks never admit overlapping Hunt writers.
   const store = new FileAgentMailboxStore(join(stateDir, 'mailbox', target, epochId, `${sessionKey}.json`));
   const sessionId = `${task}-${sessionKey}`;
-  return async (from, to, source, destination) => {
+  return async (from, to, source, destination, options) => {
     if (!await store.getSession(sessionId)) {
       await store.saveSession(createAgentMailboxSession({ id: sessionId, taskId,
         objective: `Pass journaled ${task} work between crew roles.`, policy: { requireAcknowledgement: true, allowedIntentKinds: ['handoff'] },
@@ -66,7 +66,7 @@ export function huntMailbox(stateDir: string, target: string, epochId: string, i
     if (delivery.status !== 'claimed' || delivery.claimedBy?.id !== to) throw new Error(`Unexpected handoff state for ${id}.`);
     await store.acknowledgeDelivery(id, { by: endpoint(to), status: 'received', summary: 'Journal reference received.' });
     event('acknowledged');
-    onAcknowledged?.(from, to);
+    if (!options?.detailOnly) onAcknowledged?.(from, to, source);
     return source;
   };
 }

@@ -17,6 +17,7 @@ export interface ScoutSettings {
 export interface HuntSettings extends Config {
   bugEffort: Effort;
   tirionBin: string;
+  plan?: import('./tirion.js').PlanCall;
 }
 
 export interface Config extends ScoutSettings {
@@ -26,6 +27,19 @@ export interface Config extends ScoutSettings {
 }
 
 export type Env = Record<string, string | undefined>;
+export const discordWebhookSetting = 'GS_DISCORD_WEBHOOK';
+
+export function parseDiscordWebhook(value: string | undefined): string | undefined {
+  if (value === undefined) return;
+  const webhook = value.trim();
+  for (const host of ['discord.com', 'discordapp.com']) {
+    const prefix = `https://${host}/api/webhooks/`;
+    if (!webhook.startsWith(prefix)) continue;
+    const [id, token, extra] = webhook.slice(prefix.length).split('/');
+    if (id && token && extra === undefined && !/[^0-9]/.test(id) && !/[^A-Za-z0-9_-]/.test(token)) return webhook;
+  }
+  throw new ConfigError(`${discordWebhookSetting} must be a Discord HTTPS webhook URL.`);
+}
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -46,7 +60,7 @@ function isEffort(value: string): value is Effort {
   return (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
+export function parseEffort(env: Env, key = 'GS_EFFORT', fallback: Effort = 'medium'): Effort {
   const effort = env[key]?.trim() || fallback;
   if (!isEffort(effort)) {
     throw new ConfigError(`Invalid value for ${key}: "${effort}". Expected one of: ${EFFORT_LEVELS.join(', ')}.`);

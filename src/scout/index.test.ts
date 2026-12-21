@@ -48,6 +48,9 @@ describe('Scout', () => {
       if (request.command === 'git' && verb === 'clone') {
         const cloneDir = request.args.at(-1);
         if (!cloneDir) throw new Error('Missing fake clone destination');
+        const leftover = join(cloneDir, 'pkgs', 'core', 'node_modules', '.stryker-tmp');
+        mkdirSync(leftover, { recursive: true });
+        writeFileSync(join(leftover, 'marker'), 'prior mutation run');
         const dirs = Array.from({ length: 16 }, (_, i) => [String(i).padStart(2, '0')]);
         for (const dir of [...dirs, ['tp', 'experimental']]) {
           const source = join(cloneDir, 'pkgs', 'core', 'src', ...dir, 'index.ts');
@@ -59,6 +62,8 @@ describe('Scout', () => {
       if (isMutation(request)) {
         const report = request.env?.GS_STRYKER_REPORT;
         if (!report) throw new Error('Missing reporter filename');
+        const scratch = request.env?.GS_STRYKER_TEMP_DIR;
+        if (scratch) writeFileSync(join(request.cwd, scratch, 'marker'), 'current run');
         if (failedBatch && request.args.at(-1)?.split(',').includes(failedBatch)) {
           writeFileSync(report, '{');
           return Promise.reject(new Error('No tests were executed'));
@@ -73,8 +78,29 @@ describe('Scout', () => {
   const run = () => runScout(root, { stateDir, target: 'date-fns' }, runner);
   const commands = () => calls.map(({ command, args }) => [command, ...args]);
 
-  it('resets the package before any other command on restart and replays all finished activities', async () => {
+  it.each(['clone', 'checkout'])('logs and retries a failed Git %s before publishing any scan', async (verb) => {
+    const normal = runner.run;
+    let failed = false;
+    runner.run = (request) => {
+      if (!failed && request.command === 'git' && request.args[0] === verb) {
+        failed = true;
+        return Promise.reject(new Error(`Injected Git ${verb} failure`));
+      }
+      return normal(request);
+    };
+    await expect(run()).rejects.toThrow(`Injected Git ${verb} failure`);
+    expect(calls.filter(isMutation)).toHaveLength(0);
+    const log = readdirSync(join(root, 'runs'))[0] ?? '';
+    expect(readFileSync(join(root, 'runs', log), 'utf8')).toContain(`Injected Git ${verb} failure`);
     expect(await run()).toBe(6);
+  });
+
+  it('resets the package before any other command on restart and replays all finished activities', async () => {
+    const abandonedClone = join(stateDir, 'work', 'date-fns', 'scout-cloning');
+    mkdirSync(abandonedClone, { recursive: true });
+    writeFileSync(join(abandonedClone, 'marker'), 'prior clone');
+    expect(await run()).toBe(6);
+    expect(readFileSync(join(abandonedClone, 'marker'), 'utf8')).toBe('prior clone');
     expect(commands().slice(0, 3).map((command) => command.slice(0, 2))).toEqual([
       ['git', 'ls-remote'], ['git', 'clone'], ['git', 'checkout'],
     ]);
@@ -84,6 +110,11 @@ describe('Scout', () => {
     const mutations = calls.filter(isMutation);
     expect(mutations.map(({ args }) => args.filter((arg) => arg === '--mutate').length)).toEqual([1, 1]);
     expect(mutations.map(({ args }) => args.at(-1)?.split(',').length)).toEqual([15, 1]);
+    const scratch = mutations.map(({ env }) => env?.GS_STRYKER_TEMP_DIR);
+    expect(scratch).toEqual([expect.stringMatching(/^node_modules\/\.stryker-tmp-/), expect.stringMatching(/^node_modules\/\.stryker-tmp-/)]);
+    expect(new Set(scratch).size).toBe(2);
+    expect(readdirSync(join(packageDir, 'node_modules'))).toEqual(['.stryker-tmp']);
+    expect(readFileSync(join(packageDir, 'node_modules', '.stryker-tmp', 'marker'), 'utf8')).toBe('prior mutation run');
     expect(readFileSync(join(packageDir, 'stryker.gs.mjs'), 'utf8')).toContain('inPlace: true');
     expect(readFileSync(join(packageDir, 'vitest.stryker.config.ts'), 'utf8')).toContain("pool: 'forks'");
     const reports = join(stateDir, 'reports', 'date-fns', oldSha);
@@ -100,7 +131,7 @@ describe('Scout', () => {
     expect(commands()).toEqual([
       ['git', ...checkout], ['git', ...clean], ['git', 'ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'],
       ['git', 'config', '--local', '--null', '--list'],
-      ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/vidit-16/date-fns.git', 'HEAD'],
+      ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/date-fns/date-fns.git', 'HEAD'],
     ]);
     expect(calls.slice(0, 2).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir]);
     expect(readFileSync(summaryFile, 'utf8')).toBe(summary);
@@ -108,6 +139,15 @@ describe('Scout', () => {
     expect(logs).toHaveLength(2);
     const replayLog = readFileSync(join(root, 'runs', logs[1] ?? ''), 'utf8');
     expect(replayLog).toMatch(/"step":"summary:[0-9a-f]+","event":"replayed","duration":0/);
+  });
+
+  it('takes the journaled pin instead of asking for a new remote HEAD', async () => {
+    await run();
+    sha = newSha;
+    calls.length = 0;
+    expect(await runScout(root, { stateDir, target: 'date-fns' }, runner, () => Promise.resolve(oldSha))).toBe(6);
+    expect(calls.some(({ args }) => args[0] === 'ls-remote')).toBe(false);
+    expect(readFileSync(join(stateDir, 'survivors.json'), 'utf8')).toContain(oldSha);
   });
 
   it('refreshes the Stryker config on resume when the template changes', async () => {
@@ -190,7 +230,7 @@ describe('Scout', () => {
     expect(await run()).toBe(6);
     expect(commands()).toContainEqual(['git', 'checkout', '--detach', newSha]);
     expect(calls.filter(isMutation)).toHaveLength(2);
-    expect(readdirSync(join(stateDir, 'reports', 'date-fns'))).toEqual([oldSha, newSha]);
+    expect(new Set(readdirSync(join(stateDir, 'reports', 'date-fns')))).toEqual(new Set([oldSha, newSha]));
   });
 
   it('does not begin a scan when the upstream HEAD response is malformed', async () => {

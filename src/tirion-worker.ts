@@ -1,6 +1,6 @@
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox } from '@future-agi/omega-core';
 import { parseTirionEnvNames } from './config.js';
-import { crew, isTirionRole, TIRION_TIMEOUT_SECONDS, tirionEnvironment } from './crew.js';
+import { crew, isTirionRole, tirionTimeout, tirionEnvironment } from './crew.js';
 import { waitForLock } from './scout/lock.js';
 
 const [lockPath, parentPid, role, command, extraEnv, ...args] = process.argv.slice(2);
@@ -16,11 +16,12 @@ try {
   try {
     const result = await new CommandSubagentRunner().run({
       profile: createShellSubagentProfile({ id: crew[role].id, description: crew[role].job, command, args, cwd,
-        timeoutMs: (TIRION_TIMEOUT_SECONDS + 15) * 1000 }),
+        timeoutMs: (tirionTimeout(role) + 15) * 1000 }),
       task: crew[role].job, stdin: '', sandbox,
     });
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
+    if (result.timedOut || result.cancelled) process.send?.('tirion-cut-off');
     process.exitCode = result.exitCode;
   } finally {
     await sandbox.dispose();
