@@ -131,7 +131,7 @@ describe('Scout', () => {
     expect(commands()).toEqual([
       ['git', ...checkout], ['git', ...clean], ['git', 'ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'],
       ['git', 'config', '--local', '--null', '--list'],
-      ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/date-fns/date-fns.git', 'HEAD'],
+      ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/vidit-16/date-fns.git', 'HEAD'],
     ]);
     expect(calls.slice(0, 2).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir]);
     expect(readFileSync(summaryFile, 'utf8')).toBe(summary);

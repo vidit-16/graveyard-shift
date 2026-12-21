@@ -34,6 +34,22 @@ it('requires the trusted PATH Tirion and refuses rehearsal targets for GitHub de
   } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); }
 });
 
+it('guards the official date-fns target for GitHub shipping', () => {
+  const binDir = mkdtempSync(join(realpathSync(tmpdir()), 'gs-night-settings-'));
+  try {
+    writeFileSync(join(binDir, process.platform === 'win32' ? 'tirion.exe' : 'tirion'), '', { mode: 0o755 });
+    vi.stubEnv('PATH', binDir);
+    const settings = parseNightSettings({
+      GS_TARGET: 'date-fns', GS_SHIP: 'github', GS_SHIP_REPO: 'vidit-16/date-fns',
+      GS_GITHUB_TOKEN: 'fixture-token', GS_SONAR_PROJECT: 'fixture-project',
+      GS_WRITER_PROFILE: 'test', GS_WRITER_MODEL: 'writer', GS_REVIEWER_PROFILE: 'test', GS_REVIEWER_MODEL: 'reviewer',
+    }, join(import.meta.dirname, '..', '..'));
+    expect(settings.target).toMatchObject({
+      repo: 'https://github.com/vidit-16/date-fns.git', shipRepo: 'vidit-16/date-fns',
+    });
+  } finally { vi.unstubAllEnvs(); rmSync(binDir, { recursive: true, force: true }); }
+});
+
 it.each([
   '', 'not a URL', 'http://discord.com/api/webhooks/123/fixture', 'https://discord.net/api/webhooks/123/fixture',
   'https://discord.com.example.org/api/webhooks/123/fixture', 'https://discord.com@other.example/api/webhooks/123/fixture',

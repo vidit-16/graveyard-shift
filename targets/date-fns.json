@@ -1,5 +1,6 @@
 {
-  "repo": "https://github.com/date-fns/date-fns.git",
+  "repo": "https://github.com/vidit-16/date-fns.git",
+  "shipRepo": "vidit-16/date-fns",
   "packageDir": "pkgs/core",
   "referencePackages": ["pkgs/tz", "pkgs/utc"],
   "install": "npx --yes pnpm@10 install --frozen-lockfile",
