@@ -162,12 +162,18 @@ function more(items: string[], first: number, cards = false) {
 function notices(facts: Facts, night: boolean) {
   const used = new Set<string>();
   const seen = new Set<string>();
-  const cards = facts.shipping.flatMap((item) => {
+  const notices = facts.shipping.flatMap((item) => {
     const hole = shipmentHole(facts, item);
     if (!closed(item) || !hole) return [];
     const identity = JSON.stringify([hole.base ?? item.base, hole.key]);
     if (seen.has(identity)) return [];
     seen.add(identity);
+    return [{ item, hole }];
+  });
+  const oldest = notices.reduce<(typeof notices)[number] | undefined>((first, notice) =>
+    notice.hole.year !== undefined && (first?.hole.year === undefined || notice.hole.year < first.hole.year) ? notice : first, undefined);
+  const cards = notices.map((notice) => {
+    const { item, hole } = notice;
     const name = nameOf(item);
     const sentenceFor = (location = '') => mutationSentence(hole, name, location, prose);
     let text = sentenceFor();
@@ -178,11 +184,11 @@ function notices(facts: Facts, night: boolean) {
     const prefix = hole.line === undefined ? '' : `${String(hole.line)} │ `;
     const span = source.slice(start, end).trimEnd();
     const code = `${prefix}${e(source.slice(0, start).trimStart())}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(end).trimEnd())}`;
-    const remembrance = hole.year === undefined ? '' : `This line has been here since ${String(hole.year)}. `;
+    const remembrance = notice === oldest ? `This line has been here since ${String(oldest.hole.year)}. ` : '';
     const gate = item.gate === 'failed' ? 'failed, see Needs you' : item.gate === 'passed' && item.sha
       ? `passed on ${inlineCode(item.sha.slice(0, 7))}` : e(gateLabel(item.gate));
-    return [`<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${text}</p>
-<p class="proof">${remembrance}${prLink(item)} · SonarQube ${gate}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`];
+    return `<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${text}</p>
+<p class="proof">${remembrance}${prLink(item)} · SonarQube ${gate}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`;
   });
   return cards.length ? `<section><h2>Holes closed</h2><p>${night ? 'Until tonight' : 'Before this shift'}, no test would notice if this line broke.</p>${more(cards, 3, true)}</section>` : '';
 }

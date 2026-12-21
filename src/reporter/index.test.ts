@@ -346,8 +346,8 @@ describe('morning report', () => {
     const markdown = renderReport(facts);
     expect(renderReport({ ...facts, counts: { ...facts.counts, approvedTests: 1, approvals: 1, prs: 1, judged: 1 } }))
       .toContain('1 test approved in 1 proposal; 1 PR opened.');
-    expect(markdown).toContain('With this change in set, the expression would subtract instead of add. A test now fails. file:///example/set');
-    expect(markdown).toContain('With this change in add, the expression would subtract instead of add. A test now fails.');
+    expect(markdown).toContain('A shipped test catches this change in set; the test name was not recorded. file:///example/set');
+    expect(markdown).toContain('A shipped test catches this change in add; the test name was not recorded.');
     expect(markdown).toContain('The new test passed but did not catch the change.');
     expect(markdown).toContain('2 survivors judged in total, including 1 covered by a test written for another survivor.');
     expect(facts.outcomes[0]?.rejections).toEqual([raw]);

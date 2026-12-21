@@ -126,8 +126,8 @@ describe('the night edition', () => {
     expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
     expect(notices).toContain('51 │ if (diff === 0) return <u>0</u>;');
     expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
-    expect(notices).toContain('With this change in add, the expression would subtract instead of add. A test now fails.');
-    expect(notices).toContain('Without this line, compareAsc would no longer return 0 for equal dates. A test now fails.');
+    expect(notices).toContain('A shipped test catches this change in add; the test name was not recorded.');
+    expect(notices).toContain('Caught by the test “Returns 0 for equal dates”.');
     expect(notices).toContain('Caught by the test “Invalid dates and their reference date type”.');
     expect(html).toContain('<p class="standfirst">Not one got away.</p>');
     expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in add, <a href="https://example.test/pull/1">PR #1</a>.');
@@ -479,38 +479,38 @@ describe('the night edition', () => {
     expect(mutationSentence(hole, 'example')).toBe(`Caught by the test “Should accept ${words}. Check the result.”.`);
   });
 
-  it('handles a long plain receiver without changing how optional access is explained', () => {
+  it('does not guess what a user would see from a source excerpt', () => {
     const receiver = 'a.'.repeat(50_000) + 'b';
     const hole = { key: 'change', label: 'change', original: `return ${receiver};`, mutation: 'return false;' };
-    expect(mutationSentence(hole, 'example')).toBe('A shipped test catches this change in example.');
-    expect(mutationSentence({ ...hole, original: 'return $a?.b;', mutation: 'return $a.b;' }, 'example')).toContain('would crash when a is missing');
+    const fallback = 'A shipped test catches this change in example; the test name was not recorded.';
+    expect(mutationSentence(hole, 'example')).toBe(fallback);
+    expect(mutationSentence({ ...hole, original: 'return $a?.b;', mutation: 'return $a.b;' }, 'example')).toBe(fallback);
   });
 
   it('uses a test title for literal and call changes, and does not invent missing titles', () => {
     const text = (original: string, mutation: string, testTitle?: string) =>
       mutationSentence({ key: 'change', label: 'change', original, mutation, ...(testTitle ? { testTitle } : {}) }, 'example');
-    expect(text('return true;', 'return false;', 'Should Accept Invalid Dates')).toBe('Without this line, example would no longer accept Invalid Dates. A test now fails.');
-    expect(text('return a?.b;', 'return a.b;')).toContain('would crash when a is missing');
+    expect(text('return true;', 'return false;', 'Should Accept Invalid Dates')).toBe('Caught by the test “Should Accept Invalid Dates”.');
     expect(text('return "hi";', 'return "";', 'Greeting with no name')).toBe('Caught by the test “Greeting with no name”.');
-    expect(mutationSentence({ key: 'comparison', label: 'comparison', original: 'return a < b;', mutation: 'return a <= b;',
-      line: 1, endLine: 1, column: 10, endColumn: 11, replacement: '<=' }, 'isBefore')).toBe('With this change, isBefore would treat equal dates as before. A test now fails.');
-    expect(text('return a();', 'return;', 'Keep the supplied default')).toBe('Without this line, example would no longer keep the supplied default. A test now fails.');
-    expect(text('return a();', 'return b();')).toBe('A shipped test catches this change in example.');
+    expect(text('return a();', 'return;', 'Keep the supplied default')).toBe('Caught by the test “Keep the supplied default”.');
+    expect(text('return a();', 'return b();')).toBe('A shipped test catches this change in example; the test name was not recorded.');
+    expect(text('if (isNaN(amount)) return constructFrom(date, NaN);', 'return new Date(NaN);', 'preserves the date extension when the amount is NaN'))
+      .toBe('With this change in example, an invalid amount would no longer return an invalid date of the requested date type.');
   });
 
-  it.each([
-    ['return a >= b;', 'return a > b;', 'EqualityOperator', 'exclude equal values'],
-    ['return a === b;', 'return a !== b;', 'EqualityOperator', 'the check would be reversed'],
-    ['return a != b;', 'return a == b;', 'EqualityOperator', 'the check would be reversed'],
-    ['return a * b;', 'return a / b;', 'ArithmeticOperator', 'divide instead of multiply'],
-    ['return a / b;', 'return a * b;', 'ArithmeticOperator', 'multiply instead of divide'],
-    ['return a - b;', 'return a + b;', 'ArithmeticOperator', 'add instead of subtract'],
-    ['return options.zone ?? home;', 'return options.zone;', 'NullishCoalescing', 'a missing options.zone would no longer default to home'],
-    ['return options.zone ?? home;', 'return options.zone ?? other;', 'NullishCoalescing', 'a missing options.zone would no longer default to home'],
-    ['if (ready) start();', 'if (true) start();', 'ConditionalExpression', 'the condition would always pass'],
-    ['if (ready) start();', 'if (false) start();', 'ConditionalExpression', 'the condition would never pass'],
-  ])('explains a recorded change from %s to %s', (original, mutation, mutator, consequence) => {
-    expect(mutationSentence({ key: 'changed', label: 'changed', original, mutation, mutator }, 'example')).toContain(`${consequence}. A test now fails.`);
+  it.each(['true', 'false'])('uses the shipped test instead of describing a condition forced to %s', (replacement) => {
+    const hole = { key: 'changed', label: 'changed', original: 'if (ready) start();', mutation: `if (${replacement}) start();`, mutator: 'ConditionalExpression' };
+    expect(mutationSentence(hole, 'example')).not.toContain('condition');
+    expect(mutationSentence({ ...hole, testTitle: 'Starts only after the library is ready' }, 'example'))
+      .toBe('Caught by the test “Starts only after the library is ready”.');
+  });
+
+  it('mentions the oldest dated line once even when two notices share that year', () => {
+    const facts = fixture('good');
+    facts.holes = facts.holes.map((hole, index) => ({ ...hole, year: index === 0 ? 2024 : 2014 }));
+    const notices = region(renderPage(facts), '<h2>Holes closed</h2>', '</section>');
+    expect(notices.match(/This line has been here since/g)).toHaveLength(1);
+    expect(region(notices, '<h3>compareAsc</h3>', '</article>')).toContain('This line has been here since 2014.');
   });
 
   it('distinguishes recovered accounts and does not claim a repair without a record', () => {
