@@ -215,12 +215,30 @@ export function frontStory(facts: Facts) {
 }
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
+const titles = new Set(['St.', 'Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.']);
+const isInitial = (word = '') => /^\p{Lu}\.$/u.test(word);
+
+function sentenceInput(text: string) {
+  const chunks = text.split('`');
+  const masked = chunks.map((chunk, index) => index % 2 === 1 && index < chunks.length - 1
+    ? chunk.replace(/[.?!]/g, '_') : chunk).join('`');
+  const words = masked.split(' ');
+  // ICU handles decimal points and dotted words, but breaks before capitalized names.
+  // Mask only the ambiguous punctuation, preserving UTF-16 offsets into the original.
+  return words.map((word, index) => {
+    const next = words[index + 1] ?? '';
+    const nameContinues = /^\p{Lu}/u.test(next);
+    const inInitials = isInitial(word) && (isInitial(next) || isInitial(words[index - 1]));
+    return nameContinues && (titles.has(word) || inInitials) ? `${word.slice(0, -1)}_` : word;
+  }).join(' ');
+}
 
 function shortReason({ verdict, reviewerReason, reason }: Facts['outcomes'][number]) {
   for (const recorded of [reviewerReason, reason]) {
     if (!recorded) continue;
-    for (const { segment } of sentences.segment(oneLine(recorded))) {
-      const plain = segment.trim().replaceAll('`', '');
+    const text = oneLine(recorded);
+    for (const { index, segment } of sentences.segment(sentenceInput(text))) {
+      const plain = text.slice(index, index + segment.length).trim().replaceAll('`', '');
       if (plain && plain.split(' ').length <= 25) return period(plain);
     }
   }

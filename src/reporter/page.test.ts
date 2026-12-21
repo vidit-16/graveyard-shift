@@ -93,6 +93,24 @@ describe('the night edition', () => {
     expect(actions).toMatch(/<details><summary>and \d+ more PRs<\/summary>/);
     expect(html).toContain('<details><summary>and 20 more</summary><div class="notices">');
   });
+  it.each(['St. John’s', 'J. R. Smith', 'v2.1.3', 'a 2.5-hour jump', 'file.ts', '`target?.x`', '11:30 p.m. local time'])('keeps the complete sentence around %s', (term) => {
+    const facts = fixture('rough');
+    const outcome = facts.outcomes[0];
+    if (!outcome) throw new Error('Missing prose fixture');
+    const first = `This depends on ${term}, not the locale.`;
+    const padded = `${'Still, '.repeat(25 - first.split(' ').length)}${first}`;
+    const next = 'Both dates are the same.';
+    const reasonIn = (reviewerReason: string) => {
+      const html = renderPage({ ...facts, outcomes: [{ ...outcome, label: 'Example', verdict: 'equivalent', reviewerReason }] });
+      return region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
+    };
+    for (const sentence of [first, padded]) {
+      expect(reasonIn(`${sentence} ${next}`)).toBe(`<ul><li>Example: ${sentence.replaceAll('`', '')}</li></ul>`);
+    }
+    const overLimit = `${padded.slice(0, -1)} in this case.`;
+    expect(reasonIn(`${overLimit} ${next}`)).toBe(`<ul><li>Example: ${next}</li></ul>`);
+  });
+
   it('shows three whole short reasons per group and collapses the rest', () => {
     const facts = fixture('rough');
     const base = facts.outcomes[0];
