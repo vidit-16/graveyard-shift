@@ -4,10 +4,10 @@ import { createRequire } from 'node:module';
 import { createRunner } from '../scout/runner.js';
 import { gitRunner } from '../scout/setup.js';
 import type { Target } from '../scout/target.js';
-import { sampleSource } from './scanner.js';
+import { sampleSources } from './paths.js';
 
 export const name = 'sample-lib';
-export const huntLimit = 1;
+export const huntLimit = 6;
 
 export function paths(root: string, work: string) {
   const stateDir = join(work, 'state');
@@ -46,7 +46,7 @@ export async function prepare(p: Paths) {
   cpSync(join(p.root, 'templates'), templates, { recursive: true });
   cpSync(join(p.root, 'demo', 'scout.config.js'), join(templates, 'stryker.gs.mjs.template'));
   const target: Target = { repo: p.sample, packageDir: '.', install: 'demo-link-tools', addStryker: 'demo-link-tools',
-    mutate: [sampleSource], testCommand: 'node ./node_modules/vitest/vitest.mjs run' };
+    mutate: [...sampleSources], testCommand: 'node ./node_modules/vitest/vitest.mjs run' };
   writeFileSync(join(targets, `${name}.json`), JSON.stringify(target));
   return (await git(['rev-parse', 'HEAD'], p.sample)).trim();
 }

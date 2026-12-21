@@ -1,14 +1,15 @@
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { parseSurvivors, type MutationReport, type Survivor } from '../scout/survivors.js';
+import { sampleSources } from './paths.js';
 import { readRecording } from './replies.js';
 
 export const scoutLabel = 'recorded Stryker results';
 export const scoutFile = (dir: string) => join(dir, 'scout.json');
-export const sampleSource = 'src/strings/index.ts';
 const invalid = 'Demo Scout recording does not match the sample library; run npm run demo:record again.';
 
 function offset(source: string, line: number, column: number) {
@@ -24,20 +25,25 @@ export function loadScan(file: string, sample: string) {
   const text = readRecording(file);
   try {
     const report = JSON.parse(text) as MutationReport;
-    const files = Object.keys(report.files);
-    const key = files[0];
-    const scanned = key === undefined ? undefined : report.files[key];
-    const source = readFileSync(join(sample, sampleSource), 'utf8').replaceAll('\r\n', '\n');
-    if (files.length !== 1 || key?.replaceAll('\\', '/') !== sampleSource || scanned?.source.replaceAll('\r\n', '\n') !== source) throw new Error(invalid);
-    const normalized = JSON.stringify({ ...report, files: { [sampleSource]: { ...scanned, source } } });
+    const scanned = new Map(Object.entries(report.files).map(([key, data]) => [key.replaceAll('\\', '/'), data]));
+    if (Object.keys(report.files).length !== sampleSources.length) throw new Error(invalid);
+    const files: MutationReport['files'] = {};
+    for (const file of sampleSources) {
+      const entry = scanned.get(file);
+      const source = readFileSync(join(sample, file), 'utf8').replaceAll('\r\n', '\n');
+      if (entry?.source.replaceAll('\r\n', '\n') !== source) throw new Error(invalid);
+      // Keep only replay inputs. Stryker's projectRoot, config and test metadata can contain machine paths.
+      files[file] = { source, mutants: entry.mutants.map(({ location: { start, end }, mutatorName, replacement, status }) => {
+        if (typeof replacement !== 'string' || typeof mutatorName !== 'string' || typeof status !== 'string' ||
+            offset(source, start.line, start.column) >= offset(source, end.line, end.column)) throw new Error(invalid);
+        const position = ({ line, column }: { line: number; column: number }) => ({ line, column });
+        return { location: { start: position(start), end: position(end) }, mutatorName, replacement, status };
+      }) };
+    }
+    const normalized = JSON.stringify({ files });
     const survivors = parseSurvivors(normalized);
     if (!survivors.length) throw new Error(invalid);
-    for (const { line, column, endLine, endColumn, replacement, mutatorName } of survivors) {
-      if (typeof replacement !== 'string' || typeof mutatorName !== 'string' || offset(source, line, column) >= offset(source, endLine, endColumn)) {
-        throw new Error(invalid);
-      }
-    }
-    return { text: normalized, survivors };
+    return { text: normalized, survivors, report: { files } };
   } catch { throw new Error(invalid); }
 }
 
@@ -63,6 +69,46 @@ function assertionFailure(file: string) {
     failureMessages?.some((message) => message.startsWith('AssertionError:'))));
 }
 
+// Reuse Vitest's server for consecutive identical checks on unchanged source, not the test results.
+// Vitest still isolates each run and writes a new JSON report; Git and mutation edits close the server first.
+function sampleTestsRunner(modules: string) {
+  const exitCode = () => process.exitCode ?? 0;
+  async function open(cwd: string, args: readonly string[], key: string) {
+    const url = pathToFileURL(join(modules, 'vitest', 'dist', 'node.js')).href;
+    const { parseCLI, createVitest } = await import(url) as typeof import('vitest/node');
+    const { filter, options } = parseCLI(['vitest', 'run', ...args]);
+    let output = '';
+    const log = new Writable({ write(chunk: Buffer, _encoding, callback) { output += chunk.toString(); callback(); } });
+    const ctx = await createVitest({ ...options, root: cwd, watch: false }, {}, { stdout: log, stderr: log });
+    return { key, log, ctx, filter, output: () => { const text = output; output = ''; return text; } };
+  }
+  let session: Awaited<ReturnType<typeof open>> | undefined;
+  const close = async () => {
+    const active = session;
+    session = undefined;
+    if (active) {
+      try { await active.ctx.close(); } finally { active.log.end(); }
+    }
+  };
+  return {
+    close,
+    async run(cwd: string, args: readonly string[], reuse = false) {
+      const key = JSON.stringify([cwd, args]);
+      if (session?.key !== key || !reuse) await close();
+      const active = session ??= await open(cwd, args, key);
+      const previous = process.exitCode;
+      process.exitCode = undefined;
+      try {
+        await active.ctx.start(active.filter);
+        return { code: exitCode(), output: active.output() };
+      } finally {
+        process.exitCode = previous;
+        if (!reuse) await close();
+      }
+    },
+  };
+}
+
 // Demo commands run serially inside one worker. The restart checkpoint is reached only after its child commands exit.
 function localCapture({ command, args, cwd, env }: Command): ReturnType<CaptureRunner['capture']> {
   const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -77,10 +123,10 @@ function localCapture({ command, args, cwd, env }: Command): ReturnType<CaptureR
 }
 
 export function demoCommands(runner: CaptureRunner, modules: string, stateDir: string, scan: string, sample: string,
-  options: { stryker: { plugin: string; entry: string } } | { recorded: ReturnType<typeof loadScan> }): CaptureRunner {
-  const vitest = join(modules, 'vitest', 'vitest.mjs');
-  const test = (cwd: string, args: readonly string[]): Command => ({ command: process.execPath, args: [vitest, 'run', ...args], cwd });
+  options: { stryker: { plugin: string; entry: string } } | { recorded: ReturnType<typeof loadScan> }): CaptureRunner & { close: () => Promise<void> } {
+  const test = sampleTestsRunner(modules);
   const mutation = async (request: Command) => {
+    await test.close();
     if ('stryker' in options) {
       return runner.run({ ...request, command: process.execPath, args: [options.stryker.entry, ...request.args.slice(2)],
         env: { ...request.env, GS_DEMO_STRYKER_PLUGIN: options.stryker.plugin } });
@@ -93,31 +139,32 @@ export function demoCommands(runner: CaptureRunner, modules: string, stateDir: s
       return '';
     }
     const ranges = new Set(args.at(-1)?.split(','));
-    const sourceFile = join(cwd, sampleSource);
-    const original = readFileSync(sourceFile, 'utf8');
-    const source = original.replaceAll('\r\n', '\n');
     const output = join(stateDir, 'sample-mutant-vitest.json');
-    const mutants: MutationReport['files'][string]['mutants'] = [];
-    try {
-      for (const item of options.recorded.survivors) {
-        const { file, line, column, endLine, endColumn, mutatorName, replacement } = item;
-        if (!ranges.has(`${file}:${String(line)}-${String(endLine)}`)) continue;
+    const files: MutationReport['files'] = {};
+    for (const item of options.recorded.survivors) {
+      const { file, line, column, endLine, endColumn, mutatorName, replacement } = item;
+      if (!ranges.has(`${file}:${String(line)}-${String(endLine)}`)) continue;
+      const sourceFile = join(cwd, file);
+      const original = readFileSync(sourceFile, 'utf8');
+      const source = original.replaceAll('\r\n', '\n');
+      const entry = files[file] ??= { source, mutants: [] };
+      try {
         // The recorded result selects the exact mutation; only this actual test run determines its status.
         writeFileSync(sourceFile, apply(source, item));
-        rmSync(output, { force: true });
-        const result = await localCapture(test(cwd, ['--reporter=json', `--outputFile=${output}`]));
+        const result = await test.run(cwd, ['--reporter=json', `--outputFile=${output}`]);
         const status = result.code === 0 ? 'Survived' : result.code === 1 && assertionFailure(output) ? 'Killed' : 'RuntimeError';
-        mutants.push({ location: { start: { line, column }, end: { line: endLine, column: endColumn } }, mutatorName, replacement, status });
+        entry.mutants.push({ location: { start: { line, column }, end: { line: endLine, column: endColumn } }, mutatorName, replacement, status });
+      } finally {
+        writeFileSync(sourceFile, original);
+        rmSync(output, { force: true });
       }
-    } finally {
-      writeFileSync(sourceFile, original);
-      rmSync(output, { force: true });
     }
-    writeFileSync(reportFile, JSON.stringify({ files: { [sampleSource]: { source, mutants } } } satisfies MutationReport));
+    writeFileSync(reportFile, JSON.stringify({ files } satisfies MutationReport));
     return '';
   };
   return {
     ...runner,
+    close: test.close,
     async run(request: Command) {
       if (request.command === 'demo-link-tools') {
         linkTools(request.cwd, modules);
@@ -130,7 +177,13 @@ export function demoCommands(runner: CaptureRunner, modules: string, stateDir: s
         cpSync(source, destination, { recursive: true });
         return '';
       }
+      if (request.command === 'node' && request.args[0] === './node_modules/vitest/vitest.mjs' && request.args[1] === 'run') {
+        const { code, output } = await test.run(request.cwd, request.args.slice(2), true);
+        if (code === 0) return output;
+        throw new Error(`Vitest exited with ${String(code)}: ${output.trim()}`);
+      }
       if (request.command === 'git' || request.command === 'node') {
+        await test.close();
         const { stdout, stderr, code, signal } = await localCapture(request.command === 'node' ? { ...request, command: process.execPath } : request);
         if (code === 0) return stdout;
         throw new Error(`${request.command} exited with ${signal ?? String(code)}: ${(stderr || stdout).trim()}`);

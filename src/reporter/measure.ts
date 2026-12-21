@@ -5,7 +5,7 @@ import { makeBatches } from '../scout/batches.js';
 import { waitForLock } from '../scout/lock.js';
 import { commandLockPath, type Runner } from '../scout/runner.js';
 import { checkoutActivities, gitRunner, runStryker } from '../scout/setup.js';
-import type { MutationReport } from '../scout/survivors.js';
+import { survivorKey, type MutationReport } from '../scout/survivors.js';
 import { applyEdits, patchEdits } from '../shipper/edits.js';
 import { testFileFor } from '../writer/index.js';
 import { activity } from '../journal.js';
@@ -28,6 +28,21 @@ function score(mutants: Mutant[]): Score {
   const total = mutants.filter(({ status }) => known.has(status)).length;
   const detected = mutants.filter(({ status }) => status === 'Killed' || status === 'Timeout').length;
   return { detected, total, percent: total ? Math.round(detected / total * 10_000) / 100 : null };
+}
+
+/** Project the scanned score using only previously undetected mutants the verifier confirmed killed. */
+export function projectDemoScore({ files }: MutationReport, killedKeys: string[]): Measurement {
+  const killed = new Set(killedKeys);
+  const before: Mutant[] = [];
+  const after: Mutant[] = [];
+  for (const [file, { mutants }] of Object.entries(files)) {
+    for (const { location: { start, end }, mutatorName, replacement, status } of mutants) {
+      const identity = survivorKey({ file, line: start.line, column: start.column, endLine: end.line, endColumn: end.column, mutatorName, replacement });
+      before.push({ identity, status });
+      after.push({ identity, status: (status === 'Survived' || status === 'NoCoverage') && killed.has(identity) ? 'Killed' : status });
+    }
+  }
+  return { files: Object.keys(files), before: score(before), after: score(after), error: null };
 }
 
 function comparable(before: Mutant[], after: Mutant[]) {

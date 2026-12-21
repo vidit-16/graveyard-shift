@@ -269,7 +269,7 @@ export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' 
   waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
   timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; pushRemote?: string;
-  demo?: { scout: string; replies: string[]; previews: string[] };
+  demo?: { scout: string; replies: string[]; previews: string[]; killedKeys: string[] };
 };
 export type Incident = { time: number; text: string };
 

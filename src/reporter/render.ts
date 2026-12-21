@@ -1,6 +1,6 @@
 import { redactSignInFile } from '../tirion.js';
 import { humanFix } from '../night/attention.js';
-import { counted, oneLine } from '../scout/log.js';
+import { counted, oneLine, previewedPRs } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
@@ -334,9 +334,10 @@ export function problems(facts: Facts) {
 }
 
 export function renderReport(facts: Facts): string {
-  const { counts, measurement, shift, ledger } = facts;
-  const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
-  const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped during this shift.');
+  const { counts, measurement, shift, ledger, demo } = facts;
+  const accountStory = !demo && !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
+  const headline = demo ? `${previewedPRs(demo.previews.length)}.` :
+    accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped during this shift.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
@@ -346,14 +347,15 @@ export function renderReport(facts: Facts): string {
   return redactSignInFile([`# ${facts.demo ? 'Demo — ' : ''}${headline}`,
     facts.demo ? `Demo — recorded replies, sample library; ${oneLine(facts.demo.scout)}.` : '',
     ...(facts.demo ? [...facts.demo.replies, ...facts.demo.previews].map(escapeHtml) : []), accountStory?.lede ?? '',
-    '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
+    '## Results', facts.analysis, `${demo ? 'Projected mutation score with approved tests' : 'Mutation score'}: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
-    `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
+    `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}${demo ? '.' : `; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`}`,
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
-    `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
+    `${demo ? `Mutants killed by approved tests: ${String(demo.killedKeys.length)}` :
+      `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}`}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
     reviewDetails, '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
       const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';

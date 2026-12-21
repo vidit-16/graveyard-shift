@@ -2,7 +2,8 @@ import type { Facts } from './facts.js';
 
 const minute = 60_000;
 
-export function isNightShift({ shift, finished, timeZone }: Pick<Facts, 'shift' | 'finished' | 'timeZone'>) {
+export function isNightShift({ shift, finished, timeZone, demo }: Pick<Facts, 'shift' | 'finished' | 'timeZone' | 'demo'>) {
+  if (demo) return false;
   const elapsed = finished - shift.start;
   if (!Number.isFinite(elapsed) || elapsed <= 0) return false;
   const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', hourCycle: 'h23' });

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { ModelSettings } from '../config.js';
 import type { CaptureRunner, Command } from '../scout/runner.js';
 import { parseTirionResult, type TirionReply } from '../tirion.js';
+import { sampleTests } from './paths.js';
 
 export const replayBin = 'recorded-demo-reply';
 export const missingRecordings = 'Demo recordings are missing; ask the maintainer to run npm run demo:record.';
@@ -67,9 +68,9 @@ export function replyLabel({ model, at }: Pick<Reply, 'model' | 'at'>): string {
 }
 
 export function replayCapture(mode: Mode, runner: CaptureRunner, replies: Replies, patchFile: string,
-  label: (role: Role, text: string) => void, beforeReplay?: () => Promise<void>) {
+  label: (role: Role, text: string) => void, beforeReplay?: () => Promise<void>, start = 0) {
   if (mode !== 'demo') throw new Error('Recorded replies can only be replayed in demo mode.');
-  let cursor = 0;
+  let cursor = start;
   return {
     async capture(request: Command): ReturnType<CaptureRunner['capture']> {
       if (request.command !== replayBin || !roleName(request.tirionRole)) throw new Error('Recorded replies require a demo Writer or Reviewer call.');
@@ -78,7 +79,7 @@ export function replayCapture(mode: Mode, runner: CaptureRunner, replies: Replie
       if (item?.role !== request.tirionRole) throw new Error('Demo reply recording does not match this call; record the demo again.');
       if (item.patch) {
         writeFileSync(patchFile, item.patch);
-        await runner.run({ command: 'git', args: ['apply', '--whitespace=nowarn', '--include=src/strings/test.ts', '--', patchFile], cwd: request.cwd });
+        await runner.run({ command: 'git', args: ['apply', '--whitespace=nowarn', ...sampleTests.map((file) => `--include=${file}`), '--', patchFile], cwd: request.cwd });
       }
       cursor++;
       const provenance = replyLabel(item);
@@ -90,7 +91,7 @@ export function replayCapture(mode: Mode, runner: CaptureRunner, replies: Replie
   };
 }
 
-export function recordCapture(runner: CaptureRunner, models: DemoModels, calls: Reply[]): CaptureRunner['capture'] {
+export function recordCapture(runner: CaptureRunner, models: DemoModels, calls: Reply[], redact = (text: string) => text): CaptureRunner['capture'] {
   return async (request) => {
     const role = request.tirionRole;
     if (!roleName(role)) throw new Error('Only Writer and Reviewer replies can be recorded.');
@@ -100,8 +101,9 @@ export function recordCapture(runner: CaptureRunner, models: DemoModels, calls: 
       const { reply, status, limit } = parseTirionResult(response.stdout);
       if (status === 'completed' && !limit && reply.answer?.trim()) {
         const patch = role === 'writer' ? await runner.run({ command: 'git', cwd: request.cwd, fullStdout: true,
-          args: ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', 'src/strings/test.ts'] }) : '';
-        calls.push({ ...models[role], ...reply, role, at, ...(patch ? { patch } : {}) });
+          args: ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', ...sampleTests] }) : '';
+        if (patch !== redact(patch)) throw new Error('A recorded test patch contains a local path; replace it with a portable path before recording again.');
+        calls.push({ ...models[role], ...reply, answer: redact(reply.answer), role, at, ...(patch ? { patch } : {}) });
       }
     }
     return response;

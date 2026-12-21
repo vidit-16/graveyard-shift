@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import console from 'node:console';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { prepareRuntime } from './runtime.js';
@@ -25,7 +25,7 @@ if (missing) {
 } else {
   try {
     const work = mkdtempSync(join(tmpdir(), 'graveyard-demo-'));
-    console.log(`Demo state: ${work}`);
+    console.log(`Demo folder: <temp>/${basename(work)} (inside the OS temp folder)`);
     const dist = join(work, 'dist');
     prepareRuntime(work);
     const build = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.build.json', '--outDir', dist], { cwd: root, stdio: 'inherit' });
@@ -37,7 +37,8 @@ if (missing) {
       process.exitCode = run.status ?? 1;
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    const text = error instanceof Error ? error.message : String(error);
+    console.error(text.replaceAll(tmpdir(), '<temp>').replaceAll(root, '<repo>'));
     process.exitCode = 1;
   }
 }

@@ -15,8 +15,15 @@ export function nightDate(now: number): string {
   // One night's shift can span midnight. Roll over at local noon, not UTC midnight.
   const night = new Date(now);
   if (night.getHours() < 12) night.setDate(night.getDate() - 1);
-  return `${String(night.getFullYear())}-${twoDigits(night.getMonth() + 1)}-${twoDigits(night.getDate())}`;
+  return localDate(night.getTime());
 }
+
+export function localDate(now: number): string {
+  const day = new Date(now);
+  return `${String(day.getFullYear())}-${twoDigits(day.getMonth() + 1)}-${twoDigits(day.getDate())}`;
+}
+
+export const previewedPRs = (count: number) => `${counted(count, 'PR')} previewed (demo: not opened)`;
 
 export const nightLabel = (date: string, target?: string) => !target || target === 'date-fns' ? date : `${date}-${target}`;
 export const nightLogLock = (stateDir: string, date: string, target: string) => join(stateDir, `night-log-${nightLabel(date, target)}.sqlite`);
@@ -41,7 +48,7 @@ export function assertNightLogMode(projectDir: string, date: string, target: str
   } finally { closeSync(fd); }
 }
 
-export function createNightLog(projectDir: string, priorNight?: string, target?: string, rehearsal?: boolean) {
+export function createNightLog(projectDir: string, priorNight?: string, target?: string, rehearsal?: boolean, demo = false) {
   const dir = join(projectDir, 'runs');
   mkdirSync(dir, { recursive: true });
   const now = Date.now();
@@ -51,7 +58,8 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
   const file = nightLogPath(projectDir, date, target);
   let resumed = false;
   try {
-    writeFileSync(file, `Graveyard Shift${rehearsal ? ' — Rehearsal' : ''} — night of ${date} (${utc})\n`, { flag: 'wx' });
+    const edition = demo ? 'Demo —' : `${rehearsal ? 'Rehearsal — ' : ''}night of`;
+    writeFileSync(file, `Graveyard Shift — ${edition} ${date} (${utc})\n`, { flag: 'wx' });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
     if (rehearsal !== undefined) assertNightLogMode(projectDir, date, target, rehearsal);
@@ -68,7 +76,8 @@ export function createNightLog(projectDir: string, priorNight?: string, target?:
 
 // Called with the night-log lock held, after the other log writers have stopped.
 export function finishNightLog(file: string, result: { reportName: string; republished?: boolean } | { failure: string }, start: number, end: number,
-  { judged, approvedTests, prs, killed }: { judged: number; approvedTests: number; prs: number; killed: number }) {
+  { judged, approvedTests, prs, killed }: { judged: number; approvedTests: number; prs: number; killed: number },
+  demo?: { killedKeys: string[]; previews: string[]; before: number | null; after: number | null }) {
   const status = 'reportName' in result ? `Night over: ${result.reportName} written; exit status 0`
     : `Report failed: ${oneLine(result.failure) || 'Reporter did not finish'}; exit status 1`;
   const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
@@ -78,7 +87,10 @@ export function finishNightLog(file: string, result: { reportName: string; repub
   const footer = /^\d{2}:\d{2}:\d{2} {2}system {4}(?:Night over|Report (?:written|failed)): /;
   const lines = text.trimEnd().split('\n');
   const closing = footer.test(lines.at(-1) ?? '') ? lines.pop() : undefined;
-  const totals = `${counted(judged, 'survivor')} judged, ${counted(killed, 'mutant')} killed, ${counted(approvedTests, 'test')} approved, ${counted(prs, 'PR')}.`;
+  const kills = demo ? `${counted(demo.killedKeys.length, 'mutant')} killed by approved tests` : `${counted(killed, 'mutant')} killed`;
+  const delivery = demo ? previewedPRs(demo.previews.length) : counted(prs, 'PR');
+  const score = demo && demo.before !== null && demo.after !== null ? `; projected mutation score ${String(demo.before)}% → ${String(demo.after)}%` : '';
+  const totals = `${counted(judged, 'survivor')} judged, ${kills}, ${counted(approvedTests, 'test')} approved, ${delivery}${score}.`;
   if (closing?.slice(20).startsWith(`${status}; shift `) && closing.endsWith(`; ${totals}`) &&
       !('republished' in result && result.republished)) return;
   const body = lines.join('\n') + '\n';
