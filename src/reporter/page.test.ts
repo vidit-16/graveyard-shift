@@ -129,6 +129,28 @@ describe('the night edition', () => {
     }
   });
 
+  it('lists equivalent and unrealistic survivors once in the Markdown, without changing totals', () => {
+    const facts = fixture('rough');
+    const base = facts.outcomes[0];
+    if (!base) throw new Error('Missing outcome fixture');
+    facts.outcomes = [
+      { ...base, key: 'same', label: 'Same result', verdict: 'equivalent', reason: 'Identical result.', reviewerReason: null, rejections: [] },
+      { ...base, key: 'same-too', label: 'Also identical', verdict: 'equivalent', reason: 'No observable change.', reviewerReason: null, rejections: [] },
+      { ...base, key: 'contrived', label: 'Contrived case', verdict: 'unrealistic', reason: 'Artificial input.',
+        reviewerReason: 'Would not occur in practice.', rejections: [] },
+    ];
+    facts.counts = { ...facts.counts, judged: 3 };
+    const markdown = renderReport(facts);
+    const unclosed = region(markdown, '## Couldn’t close', '## What went wrong');
+    expect(markdown).toContain('3 survivors judged in total');
+    expect(markdown).not.toContain('## Let go');
+    expect(unclosed).toContain('- 2 equivalent\n- Same result: Identical result.\n- Also identical: No observable change.');
+    expect(unclosed).toContain('- 1 unrealistic\n- Contrived case: Artificial input. — Would not occur in practice.');
+    for (const label of ['Same result', 'Also identical', 'Contrived case']) {
+      expect(markdown.split(label)).toHaveLength(2);
+    }
+  });
+
   it('checks the survivor total before rendering and warns above the masthead', () => {
     const facts = fixture('rough');
     const outcome = facts.outcomes[0];

@@ -126,8 +126,16 @@ function unclosed(facts: Facts) {
   const remaining = ['equivalent', 'unrealistic', 'stubborn', 'rejected-by-reviewer', 'unreviewed', 'disputed'];
   const summaries = remaining.flatMap((kind) => {
     const items = facts.outcomes.filter(({ verdict }) => verdict === kind);
+    const count = `${String(items.length)} ${kind}`;
+    if (kind === 'equivalent' || kind === 'unrealistic') {
+      return [count, ...items.map(({ label, reason, reviewerReason }) => {
+        const notes = [...new Set([reason, reviewerReason].filter(Boolean).map((text) => oneLine(text ?? '')))];
+        return `${label}: ${notes.join(' — ') || 'No reason recorded.'}`;
+      })];
+    }
     const example = items[0];
-    return example ? [`${String(items.length)} ${kind}; example: ${example.label} — ${example.reason}`] : [];
+    return example ? [`${count}; example: ${example.label} — ${example.reason}`]
+      : kind === 'stubborn' || kind === 'rejected-by-reviewer' ? [count] : [];
   });
   const shipped = new Set(facts.shipping.flatMap(({ survivors }) => survivors));
   return list([...summaries,
@@ -232,14 +240,6 @@ export function reviewDecisions(facts: Facts) {
 
 export const reviewRejectionSummary = (count: number) =>
   `${counted(count, 'reviewer rejection')} across proposal attempts (tests or claims)`;
-
-export function letGo(facts: Facts) {
-  return (['equivalent', 'unrealistic', 'rejected-by-reviewer', 'stubborn'] as const).map((verdict) => {
-    const items = facts.outcomes.filter((outcome) => outcome.verdict === verdict);
-    return { verdict, count: items.length, reasons: verdict === 'unrealistic'
-      ? items.map(({ label, reviewerReason }) => `${label}: ${reviewerReason ? oneLine(reviewerReason) : 'No reviewer reason recorded.'}`) : [] };
-  });
-}
 
 type AccountIssue = Facts['accountIssues'][number];
 
@@ -358,7 +358,6 @@ export function renderReport(facts: Facts): string {
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';
       return `${shipmentSentence(facts, index)}${counts} ${pr.url} (SonarQube ${gateLabel(gate)}).`;
     })), '## Bug claims and receipts', bugRecords(facts) || 'None recorded.',
-    '## Let go', list(letGo(facts).flatMap(({ verdict, count, reasons }) => [`${String(count)} ${verdict}`, ...reasons])),
     '## Couldn’t close', unclosed(facts), '## What went wrong', problemList.length ? list(problemList) : 'Nothing went wrong.',
     '## Time and proof', `${shift.date}: ${clockFor(facts).format(shift.start)} to ${clockFor(facts).format(facts.finished)} local time (${duration(facts.finished - shift.start)}).`,
     list(timeline.map(({ name, ms }) => `${name}: ${minutes(ms)}`)),
