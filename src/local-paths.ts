@@ -1,4 +1,5 @@
 import { homedir, tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -8,9 +9,21 @@ export function pathRedactor(root: string, replacement: string): (text: string) 
   if (!path || /^[a-z]:$/i.test(path)) return (text) => text;
   const segments = path.split(windows ? /[\\/]/ : '/');
   const raw = segments.map(escapeRegex).join(windows ? '[\\\\/]' : '/');
-  // File URLs may percent-encode spaces and other characters in a local directory name.
-  const encoded = segments.map((part) => escapeRegex(/^[a-z]:$/i.test(part) ? part : encodeURIComponent(part))).join('/');
-  const uri = `file://${windows && /^[a-z]:/i.test(path) ? '/' : ''}${encoded}`;
+  // Keep the previous segment-encoded spelling as well as the URL emitted by Node.
+  const encoded = segments.map((part) => /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/');
+  const urls = [`file://${windows && /^[a-z]:/i.test(path) ? '/' : ''}${encoded}`];
+  if (windows || path.startsWith('/')) {
+    try { urls.push(pathToFileURL(path, { windows }).href); }
+    catch (error) {
+      // A malformed UNC root can still be redacted as text.
+      if (!(error instanceof TypeError)) throw error;
+    }
+  }
+  const uri = [...new Set(urls)].map((url) => escapeRegex(url).replace(/~|%[\da-f]{2}/gi, (escape) => {
+    // Node can emit either tilde spelling; hex case must not affect POSIX path case.
+    if (escape === '~' || escape.toUpperCase() === '%7E') return '(?:~|%7[eE])';
+    return escape.replace(/[a-f]/gi, (hex) => `[${hex.toLowerCase()}${hex.toUpperCase()}]`);
+  })).join('|');
   const pattern = new RegExp(`(?<![\\w.\\/\\\\-])(?:${uri}|${raw})(?![\\w.%~-])`, windows ? 'gi' : 'g');
   return (text) => text.replace(pattern, () => replacement);
 }

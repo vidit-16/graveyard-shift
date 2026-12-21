@@ -20,8 +20,16 @@ import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from '.
 import { clockFor, renderReport } from './render.js';
 
 let cwd: string;
-beforeEach(() => { cwd = mkdtempSync(join(tmpdir(), 'gs-report-')); });
-afterEach(() => { rmSync(cwd, { recursive: true, force: true }); });
+let discordTest: Promise<void> | undefined;
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), 'gs-report-'));
+  discordTest = undefined;
+});
+afterEach(async () => {
+  // Vitest does not cancel a timed-out test; let its journal and ledger finally blocks run first.
+  await discordTest?.catch(() => {});
+  rmSync(cwd, { recursive: true, force: true });
+}, 30_000);
 
 describe('morning report', () => {
   it('finishes a short fake night and seals all three reports without calling a model, including on replay', async () => {
@@ -93,7 +101,13 @@ describe('morning report', () => {
     expect(verifyLedger(settings.stateDir).count).toBe(1);
   });
 
-  it.each(['off', 'success', 'HTTP 404', 'timed out', 'request failed'] as const)('handles an optional Discord wake-up (%s)', async (scenario) => {
+  type DiscordScenario = 'off' | 'success' | 'HTTP 404' | 'timed out' | 'request failed';
+  const wakeUp = (scenario: DiscordScenario) => (discordTest = checkDiscordWakeUp(scenario));
+  it.each(['off', 'success', 'HTTP 404'] as const)('handles an optional Discord wake-up (%s)', wakeUp);
+  // The webhook timer is faked; journal replay can still exceed the default timeout on Windows.
+  it.each(['timed out', 'request failed'] as const)('handles an optional Discord wake-up (%s)', wakeUp, 30_000);
+
+  async function checkDiscordWakeUp(scenario: DiscordScenario) {
     const start = Date.now();
     const date = nightLabel(nightDate(start), 'demo');
     const webhook = `https://${scenario === 'success' ? 'discordapp.com' : 'discord.com'}/api/webhooks/123/fixture-token`;
@@ -143,15 +157,21 @@ describe('morning report', () => {
     if (scenario === 'timed out') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const night = runNight({ ...settings, target: settings.name }, services);
+      let abortedBefore: boolean | undefined;
+      let abortedAtDeadline: boolean | undefined;
       if (scenario === 'timed out') {
-        await started;
+        await Promise.race([started, night]);
         const signal = fetcher.mock.calls[0]?.[1]?.signal;
         await vi.advanceTimersByTimeAsync(9_999);
-        expect(signal?.aborted).toBe(false);
+        abortedBefore = signal?.aborted;
         await vi.advanceTimersByTimeAsync(1);
-        expect(signal?.aborted).toBe(true);
+        abortedAtDeadline = signal?.aborted;
       }
       await expect(night).resolves.toBe('finished');
+      if (scenario === 'timed out') {
+        expect(abortedBefore).toBe(false);
+        expect(abortedAtDeadline).toBe(true);
+      }
     } finally { vi.useRealTimers(); }
     expect(fetcher).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
     if (scenario !== 'off') expect(publishedAtSend).toBe(true);
@@ -179,7 +199,7 @@ describe('morning report', () => {
       const facts = JSON.parse(reportTexts[0] ?? '') as Facts;
       expect(payload).toEqual({ content: discordMessage('demo', facts, `${report}.html`), allowed_mentions: { parse: [] } });
     }
-  });
+  }
 
   it('builds four Discord lines from the same totals and actions as the report', () => {
     const facts = JSON.parse(readFileSync(new URL('./test/good.json', import.meta.url), 'utf8')) as Facts;

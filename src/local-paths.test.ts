@@ -25,6 +25,26 @@ it('replaces POSIX roots in paths and file URLs, leaving relative and differentl
     'var/tmp/gs-repro-Abc user/test.ts /var/tmp/gs-repro-abc user/test.ts');
 });
 
+it.each([
+  { root: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Report Cache', windows: true },
+  { root: '/var/tmp/Runner~1/Report Cache[old]', windows: false },
+])('redacts Node file URLs and raw paths for $root', ({ root, windows }) => {
+  const redact = pathRedactor(root, '<root>');
+  const url = pathToFileURL(root, { windows }).href;
+  const encoded = url.replace(/~|%7e/gi, '%7E');
+  const lowerHex = encoded.replace(/%[\da-f]{2}/gi, (escape) => escape.toLowerCase());
+  for (const variant of [url, encoded, lowerHex]) {
+    expect(redact(`${variant}/report%20cache.txt`)).toBe('<root>/report%20cache.txt');
+    expect(redact(`${variant}Extra/report.txt`)).toBe(`${variant}Extra/report.txt`);
+    expect(redact(`prefix-${variant}/report.txt`)).toBe(`prefix-${variant}/report.txt`);
+  }
+  expect(redact(`${root}/report cache.txt`)).toBe('<root>/report cache.txt');
+  if (!windows) {
+    const differentCase = url.replace('Runner', 'runner');
+    expect(redact(`${differentCase}/report.txt`)).toBe(`${differentCase}/report.txt`);
+  }
+});
+
 it('redacts other paths in the current OS temp and home directories', () => {
   const temp = join(tmpdir(), 'report cache.txt');
   const home = join(homedir(), 'report cache.txt');
