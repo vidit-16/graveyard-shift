@@ -336,6 +336,18 @@ export function problems(facts: Facts) {
   ].sort((a, b) => (a.time || Infinity) - (b.time || Infinity)).map(({ text }) => text);
 }
 
+const tokenNumber = new Intl.NumberFormat('en-US');
+
+function tokenCounts({ input_tokens: input, cached_input_tokens: cached, output_tokens: output, ...other }: Record<string, number>) {
+  const format = (count: number, label: string) => `${tokenNumber.format(count)} ${label}`;
+  const counts = [];
+  if (input !== undefined) counts.push(format(input, 'input tokens') + (cached === undefined ? '' : ` (${tokenNumber.format(cached)} cached)`));
+  else if (cached !== undefined) counts.push(format(cached, 'cached input tokens'));
+  if (output !== undefined) counts.push(format(output, 'output tokens'));
+  for (const [key, count] of Object.entries(other)) counts.push(format(count, key.replaceAll('_', ' ')));
+  return counts.join(', ') || 'no reported token counts';
+}
+
 export function renderReport(facts: Facts): string {
   const { counts, measurement, shift, ledger } = facts;
   const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
@@ -363,7 +375,7 @@ export function renderReport(facts: Facts): string {
     '## Couldn’t close', unclosed(facts), '## What went wrong', problemList.length ? list(problemList) : 'Nothing went wrong.',
     '## Time and proof', `${shift.date}: ${clockFor(facts).format(shift.start)} to ${clockFor(facts).format(facts.finished)} local time (${duration(facts.finished - shift.start)}).`,
     list(timeline.map(({ name, ms }) => `${name}: ${minutes(ms)}`)),
-    list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${Object.keys(tokens).length ? JSON.stringify(tokens) : 'no reported token counts'}.`)),
+    list(facts.models.map(({ name, calls, elapsedMs, tokens }) => `${name}: ${counted(calls, 'call')}, ${duration(elapsedMs)}, ${tokenCounts(tokens)}.`)),
     `Ledger before the report receipt: ${String(ledger.count)} entries, hash ${ledger.latestHash ? displayHash(ledger.latestHash) : 'none'}. Run \`npm run verify-ledger\` with this shift’s state directory. The final report receipt seals the hashes of the JSON, Markdown, HTML, and night log${facts.nightLogName ? ` (${facts.nightLogName})` : ''}.`,
   ].filter(Boolean).join('\n\n') + '\n'));
 }

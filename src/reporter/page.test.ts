@@ -549,6 +549,24 @@ describe('the night edition', () => {
     }
   });
 
+  it('describes model token counts in plain words without dropping partial or zero counts', () => {
+    const facts = fixture('good');
+    facts.models = [
+      { name: 'writer/model', calls: 9, elapsedMs: 11 * 60_000, tokens: {
+        input_tokens: 803193, cached_input_tokens: 666229, output_tokens: 11585,
+        reasoning_output_tokens: 4515, cache_write_input_tokens: 0, cache_write_1h_input_tokens: 1234,
+      } },
+      { name: 'reviewer/model', calls: 1, elapsedMs: 60_000, tokens: { cached_input_tokens: 1250, output_tokens: 0 } },
+      { name: 'health/model', calls: 1, elapsedMs: 60_000, tokens: {} },
+    ];
+    const proof = region(renderReport(facts), '## Time and proof', 'Ledger before the report receipt');
+    expect(proof).toContain('writer/model: 9 calls, 11 min, 803,193 input tokens (666,229 cached), 11,585 output tokens, 4,515 reasoning output tokens, 0 cache write input tokens, 1,234 cache write 1h input tokens.');
+    expect(proof).toContain('reviewer/model: 1 call, 1 min, 1,250 cached input tokens, 0 output tokens.');
+    expect(proof).toContain('health/model: 1 call, 1 min, no reported token counts.');
+    expect(proof).not.toContain('_tokens');
+    expect(renderPage(facts)).not.toContain('_tokens');
+  });
+
   it('reports no incidents when reviewer rejections were the only setbacks', () => {
     const facts = fixture('good');
     const outcome = facts.outcomes[0];
