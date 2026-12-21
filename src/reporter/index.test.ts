@@ -171,7 +171,7 @@ describe('morning report', () => {
         expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play/);
         expect(facts.calls).toContainEqual(expect.objectContaining({ reason: 'No ChatGPT sign-in at <sign-in file> · sign in again' }));
       } else {
-        expect(text).toContain('## Needs you\n\nNone recorded.');
+        expect(text).toContain('## Needs you\n\n- 1 survivor was unfinished when the shift ended; the next shift picks them up.');
         if (mode === 'recovered') {
           expect(text.split('## What went wrong')[1]).toContain('Claude was signed out from 22:39 to 22:49.');
           expect(facts.accountIssues).toMatchObject([{ start: time(39), end: time(49) }]);

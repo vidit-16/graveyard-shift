@@ -6,7 +6,7 @@ import { bugVerdicts } from '../reviewer/bug.js';
 import { isNightShift } from './edition.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, shipmentHole, verificationFailure } from './render.js';
+import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, retryPushCommand, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -86,7 +86,7 @@ const nameOf = (item: Shipment) => item.detail?.function ?? fileLabel(item.file)
 const prText = (item: Shipment) => item.pr.number === null ? `Local PR for ${nameOf(item)}` : `PR #${String(item.pr.number)}`;
 const prLink = (item: Shipment, label = prText(item)) => link(item.pr.url, label, true);
 const minutes = (n: number) => `about ${counted(n, 'minute')}`;
-const estimate = (lines: number, count: number) => minutes(Math.max(count, Math.round(lines / 10)));
+const estimate = (lines: number) => Math.max(1, Math.round(lines / 10));
 
 function review(items: Shipment[]) {
   const n = items.length;
@@ -94,14 +94,16 @@ function review(items: Shipment[]) {
   const known = lines.every((count) => count !== null);
   const total = lines.reduce<number>((sum, count) => sum + (count ?? 0), 0);
   const links = items.map((item) => prLink(item, item.pr.number === null ? prText(item) : `#${String(item.pr.number)}`));
-  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${estimate(total, n)}${known ? '' : ' minimum'}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
+  const unknown = lines.filter((count) => count === null).length;
+  const time = lines.some((count) => count !== null) ? estimate(total) + unknown : unknown;
+  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${minutes(time)}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
 }
 
 function pushAction(display: ReturnType<typeof displayIn>, { file, head, reason, sha }: { file: string; head: string; reason: string; sha?: string | null }, remote?: string, local = '') {
-  const safeRemote = remote && (remote.startsWith('https://github.com/') || remote.startsWith('file:///')) && /^[\w.:/%-]+$/.test(remote);
-  const next = safeRemote && sha && /^[a-f\d]{40}$/i.test(sha) && /^[\w./-]+$/.test(head)
-    ? `run ${inlineCode(`git push -- ${remote} ${sha}:refs/heads/${head}`)} from the shipping checkout or rerun shipping`
-    : 'rerun shipping';
+  const command = retryPushCommand(remote, sha, head);
+  const next = command
+    ? `run ${inlineCode(command)} from the shipping checkout`
+    : 'rerun shipping (the saved report cannot reconstruct the push command)';
   return `Push failed for ${e(fileLabel(file))}: ${next} — ${minutes(1)}.<small>${display(period(oneLine(reason)))}${local ? ` ${local}` : ''}</small>`;
 }
 
@@ -110,7 +112,7 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
   const actions = accountActions(facts).map(({ title, action, detail }) => `${e(title)}: ${action.startsWith('run ') ? `run <code>${e(action.slice(4))}</code>` : e(action)} — ${minutes(1)}.<small>${display(detail)}</small>`);
   const attached = new Set(active.flatMap(({ reviews }) => reviews.map(({ key }) => key)));
   const failed = facts.pushFailures ?? [];
-  const local = facts.shipping.filter(({ pr }) => pr.number === null);
+  const local = facts.shipping.filter(({ pr, pushError }) => pr.number === null || pushError);
   const shown = new Set<typeof failed[number]>();
   for (const item of local) {
     const failure = failed.find(({ file, head }) => file === item.file && head === item.head);
@@ -138,16 +140,15 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
   }
   const prs = facts.shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
   if (prs.length) actions.push(review(prs));
-  const proposals = new Map((facts.waitingReviews ?? []).filter(({ key }) => !attached.has(key)).map(({ key }) => {
-    const label = facts.leftUnfinished.find((item) => item.key === key)?.label ?? key.split(':')[0] ?? key;
-    return [key, `${display(lineLocations(label))}: unfinished when the shift ended.`];
-  }));
+  const unfinished = new Set(facts.leftUnfinished.map(({ key }) => key));
+  const proposals = new Map<string, string>();
   for (const { key, label, verdict, reason } of facts.outcomes) {
-    if (!attached.has(key) && (verdict === 'disputed' || verdict === 'unreviewed')) {
+    if (!attached.has(key) && !unfinished.has(key) && (verdict === 'disputed' || verdict === 'unreviewed')) {
       proposals.set(key, `${display(lineLocations(label))} (${verdict}): ${display(period(oneLine(reason)))}`);
     }
   }
-  if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(proposals.size)} minimum.<ul>${list([...proposals.values()])}</ul>`);
+  if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(10 * proposals.size)}.<ul>${list([...proposals.values()])}</ul>`);
+  if (unfinished.size) actions.push(unfinishedAction(facts));
   const bugs = bugAttention(facts);
   return actions.length || bugs ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}${bugs}</ol></aside>` : '';
 }

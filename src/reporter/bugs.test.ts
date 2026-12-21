@@ -49,8 +49,8 @@ it('validates, seals, and reports the five interval and distance probes plus the
     const page = renderPage(facts);
     const report = renderReport(facts);
     const needs = page.split('<aside class="needs">')[1]?.split('</aside>')[0] ?? '';
-    expect(needs).toContain('Check 5 bugs');
-    expect(needs.match(/About 10 minutes/g)).toHaveLength(5);
+    expect(needs).toContain('Check 5 bugs — about 50 minutes.');
+    expect(needs.match(/>Run receipt<\/a>/g)).toHaveLength(5);
     expect(page.match(/<details><summary>Known upstream and not bugs<\/summary>/g)).toHaveLength(1);
     expect(entries).toHaveLength(8);
     for (const [index, probe] of dateFnsBugs.entries()) {
@@ -105,8 +105,9 @@ it('never displays an unreceipted or legacy claim as a bug, and groups closed de
   facts.outcomes = [{ ...row, verdict: 'bug', promise: 'a promise', when: 'when' }, { ...row, verdict: 'possible-bug' },
     { ...row, label: 'Intended result', verdict: 'not-a-bug' }, { ...row, label: 'Passes now', verdict: 'not-reproduced' }];
   const page = renderPage(facts);
-  expect(page).not.toContain('Check 1 bug');
-  expect(page).not.toContain('Bug: Reason');
+  expect(page).toContain('Check 2 bugs — about 20 minutes.');
+  expect(page).toContain('Needs a maintainer. When: when. Promise: a promise. No run receipt recorded.');
+  expect(page).not.toContain(' — Bug.');
   expect(page).toContain('not settled (older run)');
   expect(page).toContain('<summary>Known upstream and not bugs</summary><ul><li>Intended result — Not a bug: Reason.');
   expect(page).toContain('Passes now — not reproduced');

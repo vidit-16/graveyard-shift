@@ -79,16 +79,42 @@ export function otherActions(facts: Facts) {
   ];
 }
 
+export function unfinishedAction(facts: Facts) {
+  const n = new Set(facts.leftUnfinished.map(({ key }) => key)).size;
+  return n ? `${counted(n, 'survivor')} ${n === 1 ? 'was' : 'were'} unfinished when the shift ended; the next shift picks them up.` : '';
+}
+
+export function retryPushCommand(remote?: string, sha?: string | null, head = '') {
+  const safeRemote = remote && (remote.startsWith('https://github.com/') || remote.startsWith('file:///')) && /^[\w.:/%-]+$/.test(remote);
+  return safeRemote && sha && /^[a-f\d]{40}$/i.test(sha) && /^[\w./-]+$/.test(head)
+    ? `git push -- ${remote} ${sha}:refs/heads/${head}` : null;
+}
+
 function attention(facts: Facts) {
-  const count = facts.shipping.length;
+  const prs = facts.shipping.filter(({ pr, pending, gate }) => pr.number !== null && !pending && gate === 'passed');
+  const lines = prs.reduce((total, { detail }) => total + (detail?.addedLines ?? 0), 0);
+  const unknown = prs.filter(({ detail }) => detail?.addedLines == null).length;
+  const estimate = (unknown === prs.length ? 0 : Math.max(1, Math.round(lines / 10))) + unknown;
+  const pushes = new Map((facts.pushFailures ?? []).map((item) => [JSON.stringify([item.file, item.head]), item]));
+  for (const { file, head, sha, pushError } of facts.shipping) {
+    if (!pushError) continue;
+    const key = JSON.stringify([file, head]);
+    const commit = pushes.get(key)?.sha ?? sha;
+    pushes.set(key, { file, head, ...(commit ? { sha: commit } : {}), reason: pushError });
+  }
   const actions = [
     ...accountActions(facts).map(({ title, action, detail }) => `${title}: ${action.startsWith('run ') ? `run \`${action.slice(4)}\`` : action} — about 1 minute. ${detail}`),
+    ...[...pushes.values()].map(({ file, head, sha, reason }) => {
+      const command = retryPushCommand(facts.pushRemote, sha, head);
+      return `Push failed for ${fileLabel(file)}: ${command ? `run \`${command}\`` : 'the saved report cannot reconstruct the push command'}. ${reason}`;
+    }),
     ...otherActions({ ...facts, outcomes: [] }),
-    ...(count ? [`Review ${counted(count, 'pull request')}; added lines: ${numberOrUnknown(facts.counts.addedLines)}. ${facts.shipping.map(({ pr }) => pr.url).join(', ')}`] : []),
-    ...otherActions({ ...facts, shipping: [], failedShipments: [] }),
+    ...(prs.length ? [`Review ${counted(prs.length, 'PR')}; ${unknown ? 'line count not recorded' : `${counted(lines, 'line')} total`} — about ${counted(estimate, 'minute')}. ${prs.map(({ pr }) => pr.url).join(', ')}`] : []),
+    ...otherActions({ ...facts, shipping: [], failedShipments: [], outcomes: facts.outcomes.filter(({ key }) => !facts.leftUnfinished.some((item) => item.key === key)) }),
+    unfinishedAction(facts),
   ];
   const bugs = bugAttention(facts);
-  return [actions.length ? list(actions) : '', bugs ? `<ul>${bugs}</ul>` : ''].filter(Boolean).join('\n\n') || 'None recorded.';
+  return [actions.some(Boolean) ? list(actions.filter(Boolean)) : '', bugs ? `<ul>${bugs}</ul>` : ''].filter(Boolean).join('\n\n') || 'None recorded.';
 }
 
 function unclosed(facts: Facts) {
@@ -126,28 +152,43 @@ function hasBugProof(outcome: Facts['outcomes'][number]) {
     id === outcome.receiptId && receiptAnchor(id) && result === 'reproduced' && exitCode === 1 && command.trim() && output.trim()));
 }
 
+// The archived afternoon claims predate separate fields for the trigger and promised behavior.
+const legacyBugSummaries = new Map([
+  ['src/formatDistanceStrict/index.ts:144:9:144:23:EqualityOperator:3a0ffd38d888', ['The first date is later, and the two time zones count a different number of days between the dates.', 'Use the first date’s time zone as the reference.']],
+  ['src/addBusinessDays/index.ts:54:7:54:20:ConditionalExpression:fcbcf165908d', ['The date is a special date type and the number of days is invalid.', 'Keep the input’s date type even when the result is an invalid date.']],
+  ['src/eachDayOfInterval/index.ts:75:18:75:31:EqualityOperator:33691606361a', ['Clocks roll back across midnight and the interval ends in the repeated hour.', 'List days only through the day on which the interval ends.']],
+  ['src/eachHourOfInterval/index.ts:72:18:72:31:EqualityOperator:33691606361a', ['The interval starts and ends at the same instant in a repeated hour.', 'Include the start of the hour that contains the interval.']],
+  ['src/eachMinuteOfInterval/index.ts:77:18:77:31:EqualityOperator:33691606361a', ['A backwards interval spans both occurrences of the same clock time.', 'List every minute from the start back to the end.']],
+]);
+
 export function bugAttention(facts: Facts) {
-  const rows = facts.outcomes.flatMap((outcome) => {
-    const { verdict, label, reason, promise, when } = outcome;
-    const name = escapeHtml(label);
-    if (verdict === 'needs-maintainer') return [`<strong>${name}</strong> — Needs a maintainer: ${sentence(reason)}${receiptLink(outcome)} About 10 minutes.`];
-    if (verdict !== 'bug' || !promise || !when || !hasBugProof(outcome)) return [];
-    return [`<strong>${name}</strong> — Bug: ${sentence(reason)} Promise: “${escapeHtml(promise)}”<br>When: ${sentence(when)}${receiptLink(outcome)} About 10 minutes.`];
+  const rows = facts.outcomes.flatMap((outcome, index) => {
+    const { key, verdict, label, reason, promise, when } = outcome;
+    if (verdict !== 'bug' && verdict !== 'needs-maintainer' && verdict !== 'possible-bug') return [];
+    const older = verdict === 'possible-bug';
+    const confirmed = verdict === 'bug' && hasBugProof(outcome);
+    const status = older ? 'not settled (older run)' : confirmed ? 'Bug' : 'Needs a maintainer';
+    const [legacyWhen, legacyPromise] = older ? legacyBugSummaries.get(key) ?? [] : [];
+    const name = escapeHtml(key.startsWith('src/') ? fileLabel(key.split(':')[0] ?? '') : label);
+    const receipt = receiptLink(outcome) || (older ? ` <a href="#older-claim-${String(index)}">Archived claim</a> (no run receipt).` : ' No run receipt recorded.');
+    return [`<strong>${name}</strong> — ${status}. When: ${sentence(oneLine(when ?? legacyWhen ?? 'Not recorded separately'))} ` +
+      `Promise: ${sentence(oneLine(promise ?? legacyPromise ?? 'Not established'))}${receipt}` +
+      (verdict === 'needs-maintainer' ? ` ${sentence(oneLine(reason))}` : '')];
   });
-  return rows.length ? `<li>Check ${counted(rows.length, 'bug')}${htmlList(rows)}</li>` : '';
+  return rows.length ? `<li>Check ${counted(rows.length, 'bug')} — about ${counted(rows.length * 10, 'minute')}.${htmlList(rows)}</li>` : '';
 }
 
 export function bugRecords(facts: Facts) {
   const settled: string[] = [];
   const other: string[] = [];
   const receipts = new Map<string, string>();
-  for (const outcome of facts.outcomes) {
+  for (const [index, outcome] of facts.outcomes.entries()) {
     const { verdict, label, upstream, reason } = outcome;
     const name = escapeHtml(label);
     if (verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
       settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${sentence(reason)}${receiptLink(outcome)}`);
     } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${sentence(reason)}${receiptLink(outcome)}`);
-    else if (verdict === 'possible-bug') other.push(`${name} — not settled (older run): ${escapeHtml(oneLine(reason))}`);
+    else if (verdict === 'possible-bug') other.push(`<span id="older-claim-${String(index)}">${name} — not settled (older run): ${escapeHtml(oneLine(reason))}</span>`);
     else if (verdict === 'not-reproduced') other.push(`${name} — not reproduced: the assertion passed on current code.${receiptLink(outcome)}`);
     for (const receipt of outcome.receipts ?? []) {
       const anchor = receiptAnchor(receipt.id);

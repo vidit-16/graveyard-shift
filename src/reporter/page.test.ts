@@ -49,7 +49,7 @@ describe('the night edition', () => {
     const proposal = { ...bug, key: 'proposal', label: 'unique claim', verdict: 'disputed' as const, reason: 'See `<script>&</script>` for evidence.' };
     const html = renderPage({ ...facts, waitingReviews: [{ key: 'proposal', kind: 'claim' }], outcomes: [...facts.outcomes, proposal] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.<ul>');
+    expect(needs).toContain('Review 1 waiting proposal — about 10 minutes.<ul>');
     expect(needs.match(/unique claim/g)).toHaveLength(1);
     expect(needs).toContain('<code>&lt;script&gt;&amp;&lt;/script&gt;</code>');
     expect(needs).not.toContain('`');
@@ -79,7 +79,9 @@ describe('the night edition', () => {
     expect(html).not.toContain('claim awaiting review');
     const rejections = region(html, '</tbody></table><details><summary>12 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(rejections.match(/<li>/g)).toHaveLength(12);
-    expect(html).not.toContain('Check 5 bugs');
+    expect(html).toContain('Check 5 bugs — about 50 minutes.');
+    expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
+    expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
   });
   it('checks the survivor total before rendering and warns above the masthead', () => {
     const facts = fixture('rough');
@@ -92,7 +94,8 @@ describe('the night edition', () => {
     facts.counts = { ...facts.counts, judged: 2, unfinished: 1 };
     const html = renderPage(facts);
     expect(html).toContain('1 approved + 1 covered + 1 unfinished when the shift ended = 3 survivors (2 judged).');
-    expect(html).toContain('Example: unfinished when the shift ended.');
+    expect(html).toContain('1 survivor was unfinished when the shift ended; the next shift picks them up.');
+    expect(html).not.toContain('waiting proposal');
     expect(html).not.toContain('Warning:');
     for (const [judged, unfinished] of [[3, 1], [3, 0]] as const) {
       const broken = renderPage({ ...facts, counts: { ...facts.counts, judged, unfinished } });
@@ -110,7 +113,7 @@ describe('the night edition', () => {
     expect(new Set(sentences).size).toBe(sentences.length);
     expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(3);
     expect(region(notices, '<details><summary>and 9 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(9);
-    expect(html).toContain('Review 11 PRs: 66 lines total, tests only — about 11 minutes.');
+    expect(html).toContain('Review 11 PRs: 66 lines total, tests only — about 7 minutes.');
     expect(html).toContain('Night Edition · IST · ₹0');
     expect(html).toContain('date-fns · <time>2026-01-01</time> · 00:30–01:30');
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
@@ -222,7 +225,7 @@ describe('the night edition', () => {
     expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
   });
 
-  it('keeps older claims outside Needs you and does not present their examples as proof', () => {
+  it('groups older claims in Needs you without presenting their examples as proof', () => {
     const facts = fixture('rough');
     const outcome = facts.outcomes.find(({ verdict }) => verdict === 'possible-bug');
     if (!outcome) throw new Error('Missing possible-bug fixture');
@@ -231,7 +234,10 @@ describe('the night edition', () => {
       { ...outcome, reason: 'The offset changes\n\n  ```js\nexampleCode()\n```' }];
     const html = renderPage(facts);
     const needs = region(html, '<aside class="needs">', '</aside>');
-    expect(needs).not.toContain('Check');
+    expect(needs).toContain('Check 2 bugs — about 20 minutes.');
+    expect(needs).toContain('<a href="#older-claim-0">Archived claim</a> (no run receipt).');
+    expect(needs).not.toContain('exampleCode()');
+    expect(html).toContain('id="older-claim-0"');
     expect(region(html, '<summary>Other bug claims</summary>', '</details>').match(/not settled \(older run\)/g)).toHaveLength(2);
   });
 
@@ -267,14 +273,14 @@ describe('the night edition', () => {
       shipping: rough.shipping.map((item) => item.pushError ? { ...item, sha } : item),
       outcomes: [...rough.outcomes, { ...known, verdict: 'needs-maintainer', reason: 'The docs and tests do not specify the result type', key: 'src/add/index.ts:1:1:claim' }] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 1 bug', 'Needs a maintainer'];
+    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 2 bugs', 'Needs a maintainer'];
     const positions = actions.map((text) => needs.indexOf(text));
     expect(positions[0]).toBeGreaterThan(-1);
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(true);
     expect(needs).toContain(`<code>git push -- https://github.com/example/date-fns.git ${sha}:refs/heads/graveyard-shift/2026-01-02/subDays</code> from the shipping checkout`);
     expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.<small>The crew tried one repair; the gate still fails.');
     expect(needs).toContain('new_coverage: 72% (threshold 80%).');
-    expect(needs).toContain('The docs and tests do not specify the result type. About 10 minutes.');
+    expect(needs).toContain('The docs and tests do not specify the result type.');
     expect(needs).not.toContain('https://github.com/date-fns/date-fns/pull/4349');
     expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
@@ -331,12 +337,13 @@ describe('the night edition', () => {
     waitingReviews: [{ key: 'waiting', kind: 'claim' }], accountIssues: [], next: null });
     const needs = region(html, '<aside class="needs">', '</aside>');
     expect(needs).toContain('Open <a href="file:///local">Local PR for add</a> and check its branch');
-    expect(needs).toContain('Push failed for else: rerun shipping — about 1 minute.');
+    expect(needs).toContain('Push failed for else: rerun shipping (the saved report cannot reconstruct the push command) — about 1 minute.');
     expect(needs).not.toContain('Checkout failed');
     expect(needs).not.toContain('diff: changed source');
     expect(needs).toContain('Shipment record is incomplete; Result missing.');
-    expect(needs).toContain('Review 1 PR: line count not recorded, tests only — about 1 minute minimum.');
-    expect(needs).toContain('Review 1 waiting proposal — about 1 minute minimum.');
+    expect(needs).toContain('Review 1 PR: line count not recorded, tests only — about 1 minute.');
+    expect(needs).not.toContain('waiting proposal');
+    expect(needs).not.toContain('minimum');
     expect(html).not.toContain('Next night starts with');
   });
 
