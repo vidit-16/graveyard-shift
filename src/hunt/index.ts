@@ -91,6 +91,7 @@ export type Unfinished = { key: string; error?: string; queued?: true };
 export type QueuedPermission = { reason: string; role?: PlanRole };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
   priority?: (key: string, waitingForReview: boolean) => number;
+  showRestart?: boolean;
   recordTime?: (sample: import('../night/time.js').Timing) => Promise<void>;
   queuedPermission?: (key: string) => QueuedPermission | undefined;
   onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'permission-requeued' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
@@ -128,6 +129,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
   const { stateDir, target: name } = settings;
   const log = createLog(projectDir, 'hunt');
   const night = createNightLog(projectDir, options.night, options.night ? name : undefined);
+  const showRestart = options.showRestart ?? !options.night;
   const withReason = (message: string, reason?: string) => reason ? `${message}: ${reason}` : message;
   const start = Date.now();
   log('hunt', 'started', 0);
@@ -150,7 +152,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const logLabel = survivorLabels(summary.survivors, true);
       if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
-        if (!options.night && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
+        if (showRestart && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
         return [];
       }
@@ -194,7 +196,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
         })).sort((a, b) => ready && options.priority ? options.priority(a.key, ready.has(a.identity)) - options.priority(b.key, ready.has(b.identity)) : 0);
-        if (!options.night && night.resumed) {
+        if (showRestart && night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
           const kept = [...completedSteps].filter((id) => setupIds.has(id) || identities.has(candidateIdentity(id))).length;

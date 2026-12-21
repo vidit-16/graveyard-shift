@@ -2,6 +2,21 @@
 
 Your tests pass. Would they catch a bug? Graveyard Shift finds out overnight.
 
+## Try it in 3 minutes
+
+With Node.js 22.18 or newer and Git:
+
+```sh
+git clone https://github.com/vidit-16/graveyard-shift.git
+cd graveyard-shift
+npm ci
+npm run demo
+```
+
+The verifier, journal, restart, ledger and report are real; Scout uses recorded Stryker results for the bundled sample library, and Writer and Reviewer replay recorded model replies. The demo needs no `.env`, keys or model network calls. It prints a temporary folder containing the log, local PR preview patches and morning report. No PR is opened.
+
+Maintainers: run `npm run demo:record` with the real Writer and Reviewer profiles configured in `.env`. It records a real Stryker scan (installing the pinned scanner in a temporary directory if needed) and real replies and test edits for a single showcased survivor, plus any retries. Review `demo/recordings/` before committing recordings. Until both recordings are available, `npm run demo` prints a setup message.
+
 `npm run scout` writes `survivors.json` in the Scout state directory (`.graveyard` by default). The summary contains a `survivors` array and a `failedBatches` array, whose entries record the batch `id`, `files`, and `error`. A failed batch doesn't stop the scan. Running Scout again retries each failed batch once and replays completed batches.
 
 ## Run a night shift

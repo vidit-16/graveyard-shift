@@ -412,17 +412,19 @@ export function renderPage(input: Facts): string {
   const action = needs(facts, display);
   const log = logLink(nightLogName, night);
   const deck = standfirst(facts, night);
+  const masthead = `The Graveyard Shift${facts.demo ? ' — Demo' : ''}`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Graveyard Shift — ${e(target)} · ${e(shift.date)}</title>
+<title>${masthead} — ${e(target)} · ${e(shift.date)}</title>
 <style>${css}</style>
 </head>
 <body><main>
 ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
-<header><p class="masthead">The Graveyard Shift</p>
+<header><p class="masthead">${masthead}</p>
+${facts.demo ? `<p>Demo — recorded replies, sample library; ${e(facts.demo.scout)}.</p><ul>${list([...facts.demo.replies, ...facts.demo.previews].map(e))}</ul>` : ''}
 <p class="edition"><strong>${night ? 'Night' : 'Day'} Edition · ${e(zone)} · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${shiftRange(clock, shift.start, facts.finished)}</span></p>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></header>
 <div class="lead"><div><h1>${e(frontStory(facts).headline)}</h1>${deck ? `<p class="standfirst">${e(deck)}</p>` : ''}

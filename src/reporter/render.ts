@@ -343,7 +343,9 @@ export function renderReport(facts: Facts): string {
   const decisions = reviewDecisions(facts);
   const reviewDetails = collapsed(escapeHtml(reviewRejectionSummary(decisions.length)),
     decisions.map(({ label, reason }) => `${escapeHtml(label)}: ${sentence(reason)}`));
-  return redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
+  return redactSignInFile([`# ${facts.demo ? 'Demo — ' : ''}${headline}`,
+    facts.demo ? `Demo — recorded replies, sample library; ${oneLine(facts.demo.scout)}.` : '',
+    ...(facts.demo ? [...facts.demo.replies, ...facts.demo.previews].map(escapeHtml) : []), accountStory?.lede ?? '',
     '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
     `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,

@@ -33,7 +33,8 @@ function publish(file: string, text: string) {
   return { hash, written: true };
 }
 
-async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner, fetcher: typeof fetch) {
+async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner, fetcher: typeof fetch,
+  demo?: Facts['demo']) {
   const { stateDir, name } = settings;
   const history = pauseHistory(await journalRecords(stateDir, `night-phase:${name}`, shift.date));
   const active = history.at(-1);
@@ -58,7 +59,7 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
       ...evidence.waits.map(({ start, end, phase }) => ({ phase, start, end })),
     ]);
     return { ...evidence, measurement, holes, finished, ledger: verifyLedger(stateDir), timeline,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      ...(demo ? { demo } : {}), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   });
   const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
   try {
@@ -111,10 +112,10 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
 }
 
 export async function runReporter(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift,
-  runner = createRunner(settings.stateDir), fetcher = fetch): Promise<void> {
+  runner = createRunner(settings.stateDir), fetcher = fetch, demo?: Facts['demo']): Promise<void> {
   const release = acquireLock(join(settings.stateDir, 'hunt-owner.sqlite'));
   try {
     if (!existsSync(join(settings.stateDir, 'proof-ledger.sqlite'))) openProofLedger(settings.stateDir).close?.();
-    await sealReport(cwd, settings, journal, shift, runner, fetcher);
+    await sealReport(cwd, settings, journal, shift, runner, fetcher, demo);
   } finally { release(); }
 }
