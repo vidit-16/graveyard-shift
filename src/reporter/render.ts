@@ -321,7 +321,7 @@ export function problems(facts: Facts) {
     ...facts.pauses.map((pause) => ({ time: pause.start, text: pauseSummary(pause, clock) })),
     ...facts.waits.map(({ start, end, lengthMs, reason }) => ({ time: start, text: `${clock.format(start)} to ${clock.format(end)} (${duration(lengthMs)}): ${reason}` })),
     // A plain deadline is normal; deadline reasons that also report an outage or permission stop are not.
-    ...facts.leftUnfinished.filter(({ reason }) => reason !== 'night deadline reached')
+    ...facts.leftUnfinished.filter(({ reason }) => !/^(?:night deadline reached|the deadline arrived before verification finished)\.?$/i.test(reason))
       .map(({ key, label, reason, time }) => ({ time: Date.parse(time ?? ''),
         text: `${at(Date.parse(time ?? ''))}${label && label !== key ? `${label} (${key})` : key}: unfinished: ${reason}` })),
     ...incidents.map(({ time, text }) => ({ time, text: `${time ? at(time) : ''}${text}` })),

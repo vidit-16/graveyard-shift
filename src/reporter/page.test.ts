@@ -131,8 +131,8 @@ describe('the night edition', () => {
 
   it('lists equivalent and unrealistic survivors once in the Markdown, without changing totals', () => {
     const facts = fixture('rough');
-    const base = facts.outcomes[0];
-    if (!base) throw new Error('Missing outcome fixture');
+    const base = facts.outcomes.find(({ verdict }) => verdict === 'equivalent');
+    if (!base) throw new Error('Missing equivalent outcome fixture');
     facts.outcomes = [
       { ...base, key: 'same', label: 'Same result', verdict: 'equivalent', reason: 'Identical result.', reviewerReason: null, rejections: [] },
       { ...base, key: 'same-too', label: 'Also identical', verdict: 'equivalent', reason: 'No observable change.', reviewerReason: null, rejections: [] },
@@ -376,7 +376,9 @@ describe('the night edition', () => {
     expect(wrong).toContain('Restarted at 03:48 after the process was stopped; 21 finished steps kept, nothing redone among those steps.');
     expect(wrong).toContain('Skipped sub after a permission stop in reviewer.');
     expect(wrong).toContain('Retried sub after the permission stop.');
-    expect(wrong).toContain('09:10 — set line 1');
+    expect(wrong).not.toContain('09:10 — set line 1');
+    expect(wrong).not.toContain('The deadline arrived before verification finished.');
+    expect(needs).toContain('1 survivor was unfinished when the shift ended; the next shift picks them up.');
     expect(html.match(/>Night log<\/a>/g)).toHaveLength(1);
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     const harmless = region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
@@ -522,18 +524,19 @@ describe('the night edition', () => {
     expect(region(markdown, '## What went wrong', '## Time and proof')).not.toContain('Claim reason');
   });
 
-  it('keeps a normal deadline in Needs you and out of What went wrong', () => {
-    const facts = fixture('good');
-    facts.leftUnfinished = [{ key: 'deadline', label: 'Late survivor', time: null, reason: 'night deadline reached' }];
-    facts.counts = { ...facts.counts, unfinished: 1 };
-    const markdown = renderReport(facts);
-    const html = renderPage(facts);
-    const nextShift = '1 survivor was unfinished when the shift ended; the next shift picks them up.';
-    expect(region(markdown, '## Needs you', '## Holes closed')).toContain(nextShift);
-    expect(region(html, '<aside class="needs">', '</aside>')).toContain(nextShift);
-    expect(region(markdown, '## What went wrong', '## Time and proof').trim()).toBe('Nothing went wrong.');
-    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
-  });
+  it.each(['night deadline reached', 'The deadline arrived before verification finished.'])(
+    'keeps a normal deadline in Needs you and out of What went wrong (%s)', (reason) => {
+      const facts = fixture('good');
+      facts.leftUnfinished = [{ key: 'deadline', label: 'Late survivor', time: null, reason }];
+      facts.counts = { ...facts.counts, unfinished: 1 };
+      const markdown = renderReport(facts);
+      const html = renderPage(facts);
+      const nextShift = '1 survivor was unfinished when the shift ended; the next shift picks them up.';
+      expect(region(markdown, '## Needs you', '## Holes closed')).toContain(nextShift);
+      expect(region(html, '<aside class="needs">', '</aside>')).toContain(nextShift);
+      expect(region(markdown, '## What went wrong', '## Time and proof').trim()).toBe('Nothing went wrong.');
+      expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+    });
 
   it('still reports real failures, including a reviewer outage at the deadline', () => {
     const facts = fixture('good');
