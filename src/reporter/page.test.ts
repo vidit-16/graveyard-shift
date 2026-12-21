@@ -88,6 +88,10 @@ describe('the night edition', () => {
     expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
     expect(html).toContain('One got away.</p>');
     expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
+    const actions = region(html, '<aside class="needs">', '</aside>');
+    expect(actions).toContain('<details><summary>and 3 more bugs</summary>');
+    expect(actions).toMatch(/<details><summary>and \d+ more PRs<\/summary>/);
+    expect(html).toContain('<details><summary>and 20 more</summary><div class="notices">');
   });
   it('shows three whole short reasons per group and collapses the rest', () => {
     const facts = fixture('rough');
@@ -213,13 +217,24 @@ describe('the night edition', () => {
     expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(16);
     expect(sizes.get('code')).toBeGreaterThanOrEqual(16);
     expect(css).toContain('.notice-source{white-space:pre-wrap;overflow-wrap:anywhere}');
-    expect(css).not.toContain('overflow-x:auto');
+    expect(css).toContain('pre{max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}');
     expect(css.match(/\bbody\{/g)).toHaveLength(1);
     expect(html).toContain('width=device-width, initial-scale=1');
     expect(css).toContain('overflow-wrap:anywhere');
-    expect(css).toMatch(/@media\(max-width: 35rem\).*\.numbers\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
-    expect(html.indexOf('<h2>Needs you')).toBeLessThan(html.indexOf('class="numbers"'));
-    expect(html.indexOf('class="numbers"')).toBeLessThan(html.indexOf('<h2>Scorecard'));
+    expect(css).toContain('.numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))');
+    expect(css).toContain('@media(max-width: 54rem){.lead{grid-template-columns:minmax(0,1fr)');
+    expect(css).toContain('main{max-width:72rem;margin-inline:auto');
+    for (const [, width, unit] of css.matchAll(/(?:\{|;)(?:min-)?(?:width|inline-size):([\d.]+)(px|rem)\b/g)) {
+      expect(Number(width) * (unit === 'rem' ? root : 1)).toBeLessThanOrEqual(390);
+    }
+    const lead = region(html, '<div class="lead">', '</aside>');
+    expect(lead).toContain('class="numbers"');
+    expect(lead).toContain('<h2>Needs you</h2>');
+    expect(lead).not.toContain('<h2>Scorecard');
+    expect(html.indexOf('<h2>Needs you')).toBeLessThan(html.indexOf('<h2>Scorecard'));
+    const pulls = region(lead, 'aria-label="Pull requests">', '</ul>');
+    expect(pulls.match(/<li>/g)).toHaveLength(8);
+    expect(lead).toContain('<details><summary>and 3 more PRs</summary>');
   });
 
   it('shows a measured, unchanged baseline and an actionable sign-in on a bad night', () => {

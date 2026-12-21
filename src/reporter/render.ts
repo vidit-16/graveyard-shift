@@ -175,7 +175,10 @@ export function bugAttention(facts: Facts) {
       `Promise: ${sentence(oneLine(promise ?? legacyPromise ?? 'Not established'))}${receipt}` +
       (verdict === 'needs-maintainer' ? ` ${sentence(oneLine(reason))}` : '')];
   });
-  return rows.length ? `<li>Check ${counted(rows.length, 'bug')} — about ${counted(rows.length * 10, 'minute')}.${htmlList(rows)}</li>` : '';
+  const visible = 2;
+  const more = rows.length - visible;
+  return rows.length ? `<li>Check ${counted(rows.length, 'bug')} — about ${counted(rows.length * 10, 'minute')}.` +
+    `${htmlList(rows.slice(0, visible))}${collapsed(more > 0 ? `and ${counted(more, 'more bug')}` : '', rows.slice(visible))}</li>` : '';
 }
 
 export function bugRecords(facts: Facts) {

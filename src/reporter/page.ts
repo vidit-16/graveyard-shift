@@ -12,7 +12,7 @@ const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.38 Georgia,'Times New Roman',serif;overflow-wrap:anywhere}
-main{max-width:74rem;margin:auto;padding:1rem clamp(1rem,3vw,2rem) 2rem}
+main{max-width:72rem;margin-inline:auto;padding:1rem clamp(1rem,3vw,2rem) 2rem}
 h1,h2,h3,p,ul,ol,dl,dd{margin:0}
 a{color:inherit;text-underline-offset:.16em}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--red);outline-offset:3px}
@@ -20,7 +20,8 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--red);outline-offse
 .edition{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.15rem 1rem;border-bottom:1px solid;padding:.33rem 0;font-size:1rem}
 .edition strong{color:var(--red)}
 .glossary,.next,.standfirst{margin-top:.5rem;font-size:1rem}
-.lead{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(1rem,4vw,2.8rem);align-items:start;padding:.8rem 0}
+.lead{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(1rem,4vw,2.8rem);align-items:start;padding:.8rem 0}
+.lead:has(> :only-child){grid-template-columns:minmax(0,1fr)}
 h1{font-size:clamp(2rem,4.4vw,3.6rem);line-height:1;letter-spacing:-.045em;text-wrap:balance}
 h2{font-size:1.55rem;line-height:1.12}h3{font-size:1.12rem;line-height:1.18}
 .needs{border-top:2px solid var(--red);padding-top:.35rem;min-width:0}
@@ -29,9 +30,10 @@ h2{font-size:1.55rem;line-height:1.12}h3{font-size:1.12rem;line-height:1.18}
 .needs small{display:block;font-size:1rem}
 .needs .pr-links{list-style:none;padding:0;margin:.12rem 0 0;display:flex;flex-wrap:wrap;gap:.06rem .7rem}
 .needs .pr-links li{margin:0}
-.numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid}
-.numbers div{padding:.5rem .6rem;min-width:0}
-.numbers div+div{border-inline-start:1px solid}
+.numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-block:1px solid;margin-top:.75rem}
+.numbers div{padding:.45rem .6rem;min-width:0}
+.numbers div:nth-child(even){border-inline-start:1px solid}
+.numbers div:nth-child(n+3){border-top:1px solid}
 .numbers dt,code{font-size:1rem}.numbers dd{font-size:clamp(1rem,1.8vw,1.5rem);font-weight:bold;line-height:1.15;font-variant-numeric:tabular-nums}
 section{margin-top:1rem}section h2{margin-bottom:.35rem}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
@@ -45,9 +47,10 @@ tbody tr:last-child{border-bottom:1px solid}
 .notice h3{font-weight:bold;font-variant:small-caps}
 .notice .proof{font-size:1rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
+pre{max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}
+code{overflow-wrap:anywhere}
 footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 @media(max-width: 54rem){.lead{grid-template-columns:minmax(0,1fr);gap:.7rem}}
-@media(max-width: 35rem){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}.numbers div:nth-child(odd){border-inline-start:0}.numbers div:nth-child(n+3){border-top:1px solid}}
 `;
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
@@ -96,7 +99,9 @@ function review(items: Shipment[]) {
   const links = items.map((item) => prLink(item, item.pr.number === null ? prText(item) : `#${String(item.pr.number)}`));
   const unknown = lines.filter((count) => count === null).length;
   const time = lines.some((count) => count !== null) ? estimate(total) + unknown : unknown;
-  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${minutes(time)}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
+  const linkList = (rows: string[]) => `<ul class="pr-links" aria-label="Pull requests">${list(rows)}</ul>`;
+  return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${minutes(time)}.` +
+    showSome(links, 8, linkList, 'PRs');
 }
 
 function pushAction(display: ReturnType<typeof displayIn>, { file, head, reason, sha }: { file: string; head: string; reason: string; sha?: string | null }, remote?: string, local = '') {
@@ -147,7 +152,7 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
       proposals.set(key, `${display(lineLocations(label))} (${verdict}): ${display(period(oneLine(reason)))}`);
     }
   }
-  if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(10 * proposals.size)}.<ul>${list([...proposals.values()])}</ul>`);
+  if (proposals.size) actions.push(`Review ${counted(proposals.size, 'waiting proposal')} — ${minutes(10 * proposals.size)}.${more([...proposals.values()], 1)}`);
   if (unfinished.size) actions.push(unfinishedAction(facts));
   const bugs = bugAttention(facts);
   return actions.length || bugs ? `<aside class="needs"><h2>Needs you</h2><ol>${list(actions)}${bugs}</ol></aside>` : '';
@@ -155,8 +160,12 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
 
 function more(items: string[], first: number, cards = false) {
   const format = (rows: string[]) => cards ? `<div class="notices">${rows.join('\n')}</div>` : `<ul>${list(rows)}</ul>`;
+  return showSome(items, first, format);
+}
+
+function showSome(items: string[], first: number, format: (rows: string[]) => string, label = '') {
   return (first ? format(items.slice(0, first)) : '') + (items.length > first
-    ? `<details><summary>and ${String(items.length - first)} more</summary>${format(items.slice(first))}</details>` : '');
+    ? `<details><summary>and ${String(items.length - first)} more${label ? ` ${label}` : ''}</summary>${format(items.slice(first))}</details>` : '');
 }
 
 function notices(facts: Facts, night: boolean) {
@@ -398,13 +407,13 @@ ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 <header><p class="masthead">The Graveyard Shift</p>
 <p class="edition"><strong>${night ? 'Night' : 'Day'} Edition · ${e(zone)} · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${shiftRange(clock, shift.start, facts.finished)}</span></p>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></header>
-<div class="lead"><div><h1>${e(frontStory(facts).headline)}</h1>${deck ? `<p class="standfirst">${e(deck)}</p>` : ''}</div>${action}</div>
+<div class="lead"><div><h1>${e(frontStory(facts).headline)}</h1>${deck ? `<p class="standfirst">${e(deck)}</p>` : ''}
 <dl class="numbers">
 <div><dt>Tests shipped</dt><dd>${e(numberOrUnknown(counts.newTests))}</dd></div>
 <div><dt>Mutants killed</dt><dd>${e(numberOrUnknown(counts.killed))}</dd></div>
 <div><dt>Mutation score · ${counted(touched.size, 'file')} touched</dt><dd>${e(score(facts))}</dd></div>
 <div><dt>Never reached</dt><dd>${e(numberOrUnknown(counts.neverReached))}</dd></div>
-</dl>
+</dl></div>${action}</div>
 ${whatsNext(facts, night)}
 ${scorecard(facts, totals.line, night, clock)}
 ${!shift.rehearsal && facts.rankingOffReason ? `<p>SonarQube ranking was off: ${display(facts.rankingOffReason)}; survivors were ranked by Git churn and mutation kind.</p>` : ''}
