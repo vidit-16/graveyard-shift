@@ -5,7 +5,9 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 
 export function pathRedactor(root: string, replacement: string): (text: string) => string {
   const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(root);
-  const path = root.replace(/[\\/]+$/, '');
+  let end = root.length;
+  while (end > 0 && (root[end - 1] === '/' || root[end - 1] === '\\')) end--;
+  const path = root.slice(0, end);
   if (!path || /^[a-z]:$/i.test(path)) return (text) => text;
   const segments = path.split(windows ? /[\\/]/ : '/');
   const raw = segments.map(escapeRegex).join(windows ? '[\\\\/]' : '/');

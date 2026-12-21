@@ -25,6 +25,14 @@ it('replaces POSIX roots in paths and file URLs, leaving relative and differentl
     'var/tmp/gs-repro-Abc user/test.ts /var/tmp/gs-repro-abc user/test.ts');
 });
 
+it('trims long runs of mixed trailing separators and leaves separator-only roots unredacted', () => {
+  const separators = '/\\'.repeat(10_000);
+  const text = '/var/tmp/gs-repro-Abc/report.txt';
+  const redact = pathRedactor(`/var/tmp/gs-repro-Abc${separators}`, '<root>');
+  expect(redact(text)).toBe('<root>/report.txt');
+  expect(pathRedactor(separators, '<root>')(text)).toBe(text);
+});
+
 it.each([
   { root: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Report Cache', windows: true },
   { root: '/var/tmp/Runner~1/Report Cache[old]', windows: false },
