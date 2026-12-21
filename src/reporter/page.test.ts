@@ -86,6 +86,7 @@ describe('the night edition', () => {
     expect(rejections.match(/<li>/g)).toHaveLength(12);
     expect(html).toContain('Check 5 bugs — about 50 minutes.');
     expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
+    expect(html).toContain('One got away.</p>');
     expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
   });
   it('shows three whole short reasons per group and collapses the rest', () => {
@@ -152,7 +153,7 @@ describe('the night edition', () => {
     expect(notices).toContain('A shipped test catches this change in add; the test name was not recorded.');
     expect(notices).toContain('Caught by the test “Returns 0 for equal dates”.');
     expect(notices).toContain('Caught by the test “Invalid dates and their reference date type”.');
-    expect(html).toContain('<p class="standfirst">Not one got away.</p>');
+    expect(html).not.toContain('got away.');
     expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in add, <a href="https://example.test/pull/1">PR #1</a>.');
     expect(notices).toContain('SonarQube passed on <code>4f2a91c</code>');
     expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
@@ -381,7 +382,7 @@ describe('the night edition', () => {
     expect(html).toContain(`Chai breaks: 1 (${label})</th>`);
   });
 
-  it('chooses the first true standfirst rule and hides it when none applies', () => {
+  it('uses the wickets in the standfirst alongside sign-ins or rain delays', () => {
     const bad = fixture('bad');
     const good = fixture('good');
     const rough = fixture('rough');
@@ -390,23 +391,24 @@ describe('the night edition', () => {
     expect(standfirst(bad)).toBe('The crew waited at the gate all night. You have the key.');
     expect(standfirst({ ...bad, accountIssues: [{ ...issue, reviews: [], writer: false }] })).toBe('');
     expect(standfirst({ ...bad, accountIssues: [{ ...issue, end: bad.finished }] })).toBe('');
-    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3.');
-    expect(standfirst({ ...rough, accountIssues: [issue] })).toBe(standfirst(bad));
-    expect(standfirst({ ...rough, pauses: [], counts: { ...rough.counts, killed: 0 } })).toBe('');
-    expect(standfirst({ ...rough, counts: { ...rough.counts, killed: 0 } })).toBe('');
+    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3. 2 got away.');
+    expect(standfirst({ ...rough, accountIssues: [issue] })).toBe(`${standfirst(bad)} 2 got away.`);
+    expect(standfirst({ ...rough, pauses: [], counts: { ...rough.counts, killed: 0 } })).toBe('2 got away.');
+    expect(standfirst({ ...rough, counts: { ...rough.counts, killed: 0 } })).toBe('2 got away.');
     const start = rough.shift.start;
     const pause = (lengthMs: number) => ({ start, end: start + lengthMs, lengthMs, failures: [] });
     const clean = { ...rough, outcomes: [], failedShipments: [] };
     const twoHours = 7_200_000;
-    expect(standfirst({ ...clean, pauses: [pause(twoHours - 1)] })).toBe('Not one got away.');
+    expect(standfirst({ ...clean, pauses: [pause(twoHours - 1)] })).toBe('');
     expect(standfirst({ ...clean, pauses: [pause(twoHours)] })).toBe('Rain stopped play for 2 hours. The crew still buried 3.');
-    expect(standfirst(good)).toBe('Not one got away.');
+    expect(standfirst(good)).toBe('');
     const wickets = Array.from({ length: 10 }, (_, index) => ({ key: String(index), label: String(index), verdict: 'stubborn' as const,
       reason: 'Survived verification.', reviewerReason: null, approvedTests: null, time: start, rejections: [] }));
-    expect(standfirst({ ...clean, pauses: [], outcomes: wickets.slice(1) })).toBe('');
-    expect(standfirst({ ...clean, pauses: [], outcomes: wickets })).toBe('A hard night at the crease.');
-    expect(standfirst({ ...clean, outcomes: wickets })).toBe(standfirst(rough));
-    expect(renderPage({ ...rough, pauses: [] })).not.toContain('<p class="standfirst">');
+    expect(standfirst({ ...clean, pauses: [], outcomes: wickets.slice(1) })).toBe('9 got away.');
+    expect(standfirst({ ...clean, pauses: [], outcomes: wickets })).toBe('10 got away.');
+    expect(standfirst({ ...clean, pauses: [], shipping: [], outcomes: wickets.slice(0, 1) })).toBe('One got away.');
+    expect(standfirst({ ...clean, outcomes: wickets })).toBe('Rain stopped play for 4 hours. The crew still buried 3. 10 got away.');
+    expect(renderPage({ ...rough, pauses: [] })).toContain('<p class="standfirst">2 got away.</p>');
     expect(renderPage({ ...bad, shift: { ...bad.shift, rehearsal: true } })).not.toContain('SonarQube ranking was off');
   });
 
@@ -488,7 +490,7 @@ describe('the night edition', () => {
     expect(html).toContain('11 survivors tried but not killed');
     const decisions = region(html, '</tbody></table><details><summary>7 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(decisions.match(/<li>/g)).toHaveLength(7);
-    expect(html).toContain('<p class="standfirst">A hard night at the crease.</p>');
+    expect(html).toContain('<p class="standfirst">11 got away.</p>');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(1);
     expect(wrong).toContain('<details><summary>and ');

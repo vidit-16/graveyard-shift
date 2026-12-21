@@ -277,18 +277,15 @@ function interruptions(facts: Facts) {
 }
 
 export function standfirst(facts: Facts, night = isNightShift(facts)) {
-  if (facts.accountIssues.some(({ state, end, reviews, writer }) => end === null &&
-    (state === 'Signed out' || state === 'Sign-in expired') && (reviews.length > 0 || writer))) {
-    return night ? 'The crew waited at the gate all night. You have the key.' : 'The crew is waiting at the gate. You have the key.';
-  }
-  const longest = Math.max(0, ...interruptions(facts).map(({ start, end }) => end - start));
-  if (longest >= 2 * hourMs && facts.counts.killed > 0) {
-    return `Rain stopped play for ${counted(Math.floor(longest / hourMs), 'hour')}. The crew still buried ${String(facts.counts.killed)}.`;
-  }
-  if (!facts.shipping.some(closed)) return '';
   const wickets = survivorScorecard(facts).notKilled;
-  if (wickets === 0 && reviewDecisions(facts).length === 0) return 'Not one got away.';
-  return wickets >= 10 ? `A hard ${night ? 'night' : 'shift'} at the crease.` : '';
+  const escaped = wickets === 1 ? 'One got away.' : wickets > 1 ? `${String(wickets)} got away.` : '';
+  const blocked = facts.accountIssues.some(({ state, end, reviews, writer }) => end === null &&
+    (state === 'Signed out' || state === 'Sign-in expired') && (reviews.length > 0 || writer));
+  const longest = Math.max(0, ...interruptions(facts).map(({ start, end }) => end - start));
+  const context = blocked ? (night ? 'The crew waited at the gate all night. You have the key.' : 'The crew is waiting at the gate. You have the key.')
+    : longest >= 2 * hourMs && facts.counts.killed > 0
+      ? `Rain stopped play for ${counted(Math.floor(longest / hourMs), 'hour')}. The crew still buried ${String(facts.counts.killed)}.` : '';
+  return [context, escaped].filter(Boolean).join(' ');
 }
 
 function playerOfTheMatch(shipping: Shipment[]) {
