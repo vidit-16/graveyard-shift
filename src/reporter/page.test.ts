@@ -38,8 +38,10 @@ describe('the night edition', () => {
     const html = renderPage(facts);
     expect(html).toContain(stJohns);
     expect(html).toContain(utcDate);
-    expect(html).toContain(week.replaceAll("'", '&#39;'));
-    expect(html).toContain(optionNames);
+    expect(html).toContain(week.split('. This tests')[0]?.replaceAll("'", '&#39;'));
+    expect(html).toContain(optionNames.split('. UTCDate')[0]);
+    expect(html).not.toContain('This tests the intended rule');
+    expect(html).not.toContain('UTCDate is not Date.');
   });
 
   it('groups proposals once and escapes inline code in prose', () => {
@@ -74,7 +76,10 @@ describe('the night edition', () => {
     expect(Object.values(counts).reduce((sum, count) => sum + count, leftAlone.length)).toBe(facts.counts.judged);
     expect(unfinished).toBe(facts.counts.unfinished);
     const html = renderPage(facts);
-    expect(html).toContain('17 survivors left alone because no realistic use would show the difference.<details><summary>and 17 more</summary>');
+    const leftAloneRow = region(html, '<th scope="row">Left alone</th><td>', '</td>');
+    expect(leftAloneRow).toContain('17 survivors left alone because no realistic use would show the difference.');
+    expect(leftAloneRow.split('<details>')[0]?.match(/<li>/g)).toHaveLength(3);
+    expect(leftAloneRow).toContain('<details><summary>and 14 more</summary>');
     expect(html).toContain('23 approved + 30 covered + 6 equivalent + 17 unrealistic + 5 not settled (older run) + 2 disputed + 1 stubborn + 2 unfinished when the shift ended = 86 survivors (84 judged).');
     expect(html).not.toContain('claim awaiting review');
     const rejections = region(html, '</tbody></table><details><summary>12 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
@@ -83,6 +88,24 @@ describe('the night edition', () => {
     expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
     expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
   });
+  it('shows three whole short reasons per group and collapses the rest', () => {
+    const facts = fixture('rough');
+    const base = facts.outcomes[0];
+    if (!base) throw new Error('Missing outcome fixture');
+    facts.outcomes = (['equivalent', 'unrealistic'] as const).flatMap((verdict) => Array.from({ length: 5 }, (_, index) => ({
+      ...base, verdict, key: `${verdict}-${String(index)}`, label: `Reason ${String(index)}`,
+      reviewerReason: `${'Long '.repeat(30)}sentence. Both dates are the same. This should not show.`, reason: '',
+    })));
+    const html = renderPage(facts);
+    for (const group of [region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>'), region(html, '<th scope="row">Left alone</th>', '</td>')]) {
+      expect(group.split('<details>')[0]?.match(/<li>/g)).toHaveLength(3);
+      expect(region(group, '<details><summary>and 2 more</summary>', '</details>').match(/<li>/g)).toHaveLength(2);
+      expect(group.match(/Both dates are the same\./g)).toHaveLength(5);
+      expect(group).not.toContain('Long Long');
+      expect(group).not.toContain('This should not show');
+    }
+  });
+
   it('checks the survivor total before rendering and warns above the masthead', () => {
     const facts = fixture('rough');
     const outcome = facts.outcomes[0];

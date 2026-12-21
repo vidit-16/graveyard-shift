@@ -205,14 +205,27 @@ export function frontStory(facts: Facts) {
     : { headline: 'A quiet shift. No pull requests opened.' };
 }
 
+const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
+
+function shortReason({ verdict, reviewerReason, reason }: Facts['outcomes'][number]) {
+  for (const recorded of [reviewerReason, reason]) {
+    if (!recorded) continue;
+    for (const { segment } of sentences.segment(oneLine(recorded))) {
+      const plain = segment.trim().replaceAll('`', '');
+      if (plain && plain.split(' ').length <= 25) return period(plain);
+    }
+  }
+  return verdict === 'equivalent' ? 'The change gives users the same result.' : 'No realistic use would show the difference.';
+}
+
 function harmless(facts: Facts, display: ReturnType<typeof displayIn>) {
   const seen = new Set<string>();
-  const entries = facts.outcomes.flatMap(({ key, verdict, label, reviewerReason, reason }) => {
-    if (verdict !== 'equivalent' || seen.has(key)) return [];
-    seen.add(key);
-    return [`${e(lineLocations(label))}: ${display(period(oneLine(reviewerReason || reason)))}`];
+  const entries = facts.outcomes.flatMap((item) => {
+    if (item.verdict !== 'equivalent' || seen.has(item.key)) return [];
+    seen.add(item.key);
+    return [`${e(lineLocations(item.label))}: ${display(shortReason(item))}`];
   });
-  return entries.length ? `<section><h2>Harmless (the change makes no difference)</h2>${more(entries, 1)}</section>` : '';
+  return entries.length ? `<section><h2>Harmless (the change makes no difference)</h2>${more(entries, 3)}</section>` : '';
 }
 
 const distinctOutcomes = (facts: Facts) => [...new Map(facts.outcomes.map((item) => [item.key, item])).values()];
@@ -309,8 +322,8 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
   if (killed !== summary.killed) rows.push(row('Killed among those judged', counted(summary.killed, 'survivor')));
   if (summary.bugClaims) rows.push(row('Bug claims', `${counted(summary.bugClaims, 'survivor')} had a bug claim recorded.`));
   if (summary.harmless) rows.push(row('Harmless', `${counted(summary.harmless, 'change')} made no difference.`));
-  if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map(({ label, reviewerReason, reason }) =>
-    `${display(lineLocations(label))}: ${display(period(oneLine(reviewerReason || reason)))}`), 0)}`));
+  if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map((item) =>
+    `${display(lineLocations(item.label))}: ${display(shortReason(item))}`), 3)}`));
   if (summary.disputed) rows.push(row('Disputed or waiting for review', `${counted(summary.disputed, 'survivor')} still needed a review or a decision.`));
   const shipped = facts.shipping.filter(closed);
   const player = playerOfTheMatch(shipped);
