@@ -12,7 +12,9 @@ import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
 
 function fixture(name: 'good' | 'bad' | 'rough'): Facts {
-  return JSON.parse(readFileSync(new URL(`./test/${name}.json`, import.meta.url), 'utf8')) as Facts;
+  const facts = JSON.parse(readFileSync(new URL(`./test/${name}.json`, import.meta.url), 'utf8')) as Facts;
+  // The newspaper fixtures were authored for the IST clock, formerly forced by renderPage.
+  return { ...facts, timeZone: 'Asia/Kolkata' };
 }
 
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
@@ -136,7 +138,29 @@ describe('the night edition', () => {
     expect(md).toContain('not settled (older run)');
     expect(md).not.toContain('Known bug, reported upstream');
     expect(md).toContain('The mocked value cannot come from a real date.');
-    expect(md).toContain('add: 2 mutants, opened 19:46; added tests: 1, added lines: 6.');
+    expect(md).toContain('add: 2 mutants, opened 01:16; added tests: 1, added lines: 6.');
+  });
+
+  it('uses the recorded local time for the afternoon run and for the night threshold', () => {
+    const facts = fixture('good');
+    const report = (start: string, end: string, timeZone: string) => renderPage({ ...facts, timeZone,
+      shift: { ...facts.shift, start: Date.parse(start) }, finished: Date.parse(end) });
+    const afternoon = report('2026-12-20T14:47:25+05:30', '2026-12-20T21:20:08+05:30', 'Asia/Calcutta');
+    expect(afternoon).toContain('Day Edition · IST');
+    expect(afternoon).toContain('14:47–21:20');
+    expect(afternoon).toContain('Before this shift, no test would notice if this line broke.');
+    expect(afternoon).not.toMatch(/Night Edition|Until tonight|Scorecard of the night|The next night/);
+
+    const tied = report('2026-12-20T19:00:00Z', '2026-12-20T21:00:00Z', 'UTC');
+    expect(tied).toContain('Day Edition · UTC');
+    const overnight = report('2026-12-20T19:00:00Z', '2026-12-21T06:30:00Z', 'UTC');
+    expect(overnight).toContain('Night Edition · UTC');
+    expect(overnight).toContain('19:00–06:30');
+    expect(overnight).toContain('Until tonight');
+
+    const springForward = report('2026-03-08T06:00:00Z', '2026-03-08T14:30:00Z', 'America/New_York');
+    expect(springForward).toContain('Day Edition · America/New_York');
+    expect(springForward).toContain('01:00–10:30');
   });
 
   it('keeps prose, labels and code at 16px or more and wraps long lines', () => {
@@ -179,7 +203,7 @@ describe('the night edition', () => {
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
     expect(html).toContain('<th scope="row">Not out</th><td>1 survivor unfinished when the shift ended (not included in the judged total).');
-    expect(html).toContain('3 survivors left. Next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
+    expect(html).toContain('3 survivors left. The next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
     expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
     expect(html).not.toMatch(/<h2>(Holes closed|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);

@@ -351,7 +351,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
     const time = queueResults.findLast(({ row }) => row === last)?.updatedAt ?? null;
     const reason = last?.reason ?? 'interrupted before a verdict';
     return { key, label: labelFor(key), time, reason: last?.kind === 'permission-requeued'
-      ? `${reason}; the night ended before the queued retry finished` : reason };
+      ? `${reason}; the shift ended before the queued retry finished` : reason };
   });
   const waits = [
     ...networkPauses([...successful(night), ...childSteps], shift).map((wait) => ({ ...wait, phase: 'network' as const })),

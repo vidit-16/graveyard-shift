@@ -58,7 +58,7 @@ describe('morning report', () => {
     expect(run).not.toHaveBeenCalled();
     const name = nightLabel('2026-07-11', 'demo');
     const text = readFileSync(join(cwd, 'runs', `report-${name}.md`), 'utf8');
-    expect(text).toContain('No tests were shipped this night.');
+    expect(text).toContain('No tests were shipped during this shift.');
     const facts = JSON.parse(readFileSync(join(cwd, 'runs', `report-${name}.json`), 'utf8')) as Facts;
     expect(facts.models).toEqual([]);
     expect(facts.measurement.after).toBeNull();
@@ -69,7 +69,7 @@ describe('morning report', () => {
     expect(html).toBe(renderPage(facts));
     expect(html).toContain('Per survivor: writer 2.0 min.');
     expect(facts.nightLogName).toBe(log);
-    expect(html).toContain(`<a href="./${log}">Night log</a>`);
+    expect(html).toContain(`<a href="./${log}">`);
     const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
     const ledger = openProofLedger(settings.stateDir);
     try {
@@ -247,7 +247,7 @@ describe('morning report', () => {
       const reason = 'Permission denied for glob **/package.json';
       await nightStep(child, `hunt:1:survivor-result:${key}`, () => ({ index: 0, key, kind: 'permission-requeued', role: 'reviewer', reason }));
       const beforeRetry = await collectEvidence(state, 'demo', shift);
-      expect(beforeRetry.leftUnfinished[0]?.reason).toBe(`${reason}; the night ended before the queued retry finished`);
+      expect(beforeRetry.leftUnfinished[0]?.reason).toBe(`${reason}; the shift ended before the queued retry finished`);
       await nightStep(child, `hunt:2:admitted:${key}`, () => true);
       await nightStep(child, `hunt:2:survivor-result:${key}`, () => ({ index: 1, key, kind: 'permission', role: 'reviewer', reason }));
       const evidence = await collectEvidence(state, 'demo', shift);

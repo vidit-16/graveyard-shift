@@ -216,9 +216,9 @@ export function frontStory(facts: Facts) {
   const long = [...pauses.map(({ start, end }) => ({ start, end, phase: 'pause' })), ...facts.waits]
     .map(({ start, end, phase }) => ({ phase, ms: Math.min(end ?? facts.finished, facts.finished) - Math.max(start, facts.shift.start) }))
     .filter(({ ms }) => ms > 0 && ms > shiftMs / 4).sort((a, b) => b.ms - a.ms)[0];
-  const slow = long?.phase === 'pause' ? ' A long pause slowed the night.'
-    : long?.phase === 'network' ? ' A long network wait slowed the night.'
-      : long?.phase === 'retry' ? ' A long wait before retrying slowed the night.' : '';
+  const slow = long?.phase === 'pause' ? ' A long pause slowed the shift.'
+    : long?.phase === 'network' ? ' A long network wait slowed the shift.'
+      : long?.phase === 'retry' ? ' A long wait before retrying slowed the shift.' : '';
   const lede = n ? `${counted(n, 'pull request')} ${n === 1 ? 'is' : 'are'} ready for you to look at.`
     : account ? accountLede(account, clockFor(facts))
       : hasProblems ? 'See what interrupted the work below.' : 'There are no test changes to review.';
@@ -284,7 +284,7 @@ export function problems(facts: Facts) {
 export function renderReport(facts: Facts): string {
   const { counts, measurement, shift, ledger } = facts;
   const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
-  const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped this night.');
+  const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped during this shift.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);

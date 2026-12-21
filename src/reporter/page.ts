@@ -3,9 +3,10 @@ import { timedRoles } from '../night/time.js';
 import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import { bugVerdicts } from '../reviewer/bug.js';
+import { isNightShift } from './edition.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { accountActions, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, shipmentHole, verificationFailure } from './render.js';
+import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugAttention, bugRecords, problems, reviewDecisions, reviewRejectionSummary, shipmentHole, verificationFailure } from './render.js';
 
 const css = `
 :root{font-size:16px;color-scheme:light;--paper:#f3ecdd;--ink:#201b17;--red:#8b1a1a}
@@ -51,17 +52,15 @@ footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
 const ist = 'Asia/Kolkata';
-const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: ist });
-const time = (value: number) => clock.format(value);
-const range = (start: number, end: number) => `${time(start)}–${time(end)}`;
+const shiftRange = (clock: Intl.DateTimeFormat, start: number, end: number) => `${clock.format(start)}–${clock.format(end)}`;
 const inlineCode = (text: string) => `<code>${e(text)}</code>`;
 const prose = (text: string) => {
   const chunks = text.split('`');
   const paired = chunks.length - ((chunks.length - 1) % 2);
   return chunks.map((chunk, i) => i % 2 === 0 ? e(chunk) : i < paired ? inlineCode(chunk) : `\u0060${e(chunk)}`).join('');
 };
-const display = (text: string) => prose(text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g,
-  (stamp) => Number.isFinite(Date.parse(stamp)) ? time(Date.parse(stamp)) : 'time not recorded'));
+const displayIn = (clock: Intl.DateTimeFormat) => (text: string) => prose(text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g,
+  (stamp) => Number.isFinite(Date.parse(stamp)) ? clock.format(Date.parse(stamp)) : 'time not recorded'));
 const pct = (value: number | null | undefined) => value == null ? 'not measured' : `${String(value)}%`;
 const score = ({ shipping, measurement }: Facts) => shipping.length === 0 && measurement.before?.percent != null
   ? `${pct(measurement.before.percent)} · unchanged (nothing shipped)`
@@ -71,9 +70,9 @@ const closed = ({ pending, survivors }: Shipment) => !pending && survivors.lengt
 const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 const lineLocations = (label: string) => label.replace(/\b(\d+):\d+(?:[–-]\d+:\d+)?(?=[:\s)]|$)/g, 'line $1');
 
-function logLink(name: string | undefined) {
+function logLink(name: string | undefined, night: boolean) {
   if (!name || name === '.' || name === '..' || /[\\/:\p{Cc}\p{Surrogate}]/u.test(name)) return '';
-  return `<a href="./${e(encodeURIComponent(name))}">Night log</a>`;
+  return `<a href="./${e(encodeURIComponent(name))}">${night ? 'Night' : 'Shift'} log</a>`;
 }
 
 function link(url: string, label: string, allowFile = false) {
@@ -98,7 +97,7 @@ function review(items: Shipment[]) {
   return `Review ${counted(n, 'PR')}: ${known ? `${counted(total, 'line')} total` : 'line count not recorded'}${items.every(closed) ? ', tests only' : ''} — ${estimate(total, n)}${known ? '' : ' minimum'}.<ul class="pr-links" aria-label="Pull requests">${list(links)}</ul>`;
 }
 
-function pushAction({ file, head, reason, sha }: { file: string; head: string; reason: string; sha?: string | null }, remote?: string, local = '') {
+function pushAction(display: ReturnType<typeof displayIn>, { file, head, reason, sha }: { file: string; head: string; reason: string; sha?: string | null }, remote?: string, local = '') {
   const safeRemote = remote && (remote.startsWith('https://github.com/') || remote.startsWith('file:///')) && /^[\w.:/%-]+$/.test(remote);
   const next = safeRemote && sha && /^[a-f\d]{40}$/i.test(sha) && /^[\w./-]+$/.test(head)
     ? `run ${inlineCode(`git push -- ${remote} ${sha}:refs/heads/${head}`)} from the shipping checkout or rerun shipping`
@@ -106,7 +105,7 @@ function pushAction({ file, head, reason, sha }: { file: string; head: string; r
   return `Push failed for ${e(fileLabel(file))}: ${next} — ${minutes(1)}.<small>${display(period(oneLine(reason)))}${local ? ` ${local}` : ''}</small>`;
 }
 
-function needs(facts: Facts) {
+function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
   const active = facts.accountIssues.filter(({ end }) => end === null);
   const actions = accountActions(facts).map(({ title, action, detail }) => `${e(title)}: ${action.startsWith('run ') ? `run <code>${e(action.slice(4))}</code>` : e(action)} — ${minutes(1)}.<small>${display(detail)}</small>`);
   const attached = new Set(active.flatMap(({ reviews }) => reviews.map(({ key }) => key)));
@@ -117,10 +116,10 @@ function needs(facts: Facts) {
     const failure = failed.find(({ file, head }) => file === item.file && head === item.head);
     if (failure) shown.add(failure);
     const reason = item.pushError ?? failure?.reason;
-    actions.push(reason ? pushAction({ file: item.file, head: item.head, reason, sha: failure?.sha ?? item.sha }, facts.pushRemote, prLink(item))
+    actions.push(reason ? pushAction(display, { file: item.file, head: item.head, reason, sha: failure?.sha ?? item.sha }, facts.pushRemote, prLink(item))
       : `Open ${prLink(item)} and ${item.head ? `publish <code>${e(item.head)}</code>` : 'check its branch'} if you want a remote PR — ${minutes(1)}.`);
   }
-  for (const failure of failed) if (!shown.has(failure)) actions.push(pushAction(failure, facts.pushRemote));
+  for (const failure of failed) if (!shown.has(failure)) actions.push(pushAction(display, failure, facts.pushRemote));
   for (const { file, error, dropped, head } of facts.failedShipments) {
     if (failed.some((failure) => failure.file === file && failure.head === head)) continue;
     const reason = error ?? dropped.map(({ reason }) => reason).join('; ');
@@ -159,7 +158,7 @@ function more(items: string[], first: number, cards = false) {
     ? `<details><summary>and ${String(items.length - first)} more</summary>${format(items.slice(first))}</details>` : '');
 }
 
-function notices(facts: Facts) {
+function notices(facts: Facts, night: boolean) {
   const used = new Set<string>();
   const seen = new Set<string>();
   const cards = facts.shipping.flatMap((item) => {
@@ -184,7 +183,7 @@ function notices(facts: Facts) {
     return [`<article class="notice"><code class="notice-source" tabindex="0">${code}</code><h3>${e(name)}</h3><p class="mutation">${text}</p>
 <p class="proof">${remembrance}${prLink(item)} · SonarQube ${gate}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}</p></article>`];
   });
-  return cards.length ? `<section><h2>Holes closed</h2><p>Until tonight, no test would notice if this line broke.</p>${more(cards, 3, true)}</section>` : '';
+  return cards.length ? `<section><h2>Holes closed</h2><p>${night ? 'Until tonight' : 'Before this shift'}, no test would notice if this line broke.</p>${more(cards, 3, true)}</section>` : '';
 }
 
 export function frontStory(facts: Facts) {
@@ -199,7 +198,7 @@ export function frontStory(facts: Facts) {
     : { headline: 'A quiet shift. No pull requests opened.' };
 }
 
-function harmless(facts: Facts) {
+function harmless(facts: Facts, display: ReturnType<typeof displayIn>) {
   const seen = new Set<string>();
   const entries = facts.outcomes.flatMap(({ key, verdict, label, reviewerReason, reason }) => {
     if (verdict !== 'equivalent' || seen.has(key)) return [];
@@ -257,10 +256,10 @@ function interruptions(facts: Facts) {
     .filter(({ start, end }) => end > start).sort((a, b) => a.start - b.start);
 }
 
-export function standfirst(facts: Facts) {
+export function standfirst(facts: Facts, night = isNightShift(facts)) {
   if (facts.accountIssues.some(({ state, end, reviews, writer }) => end === null &&
     (state === 'Signed out' || state === 'Sign-in expired') && (reviews.length > 0 || writer))) {
-    return 'The crew waited at the gate all night. You have the key.';
+    return night ? 'The crew waited at the gate all night. You have the key.' : 'The crew is waiting at the gate. You have the key.';
   }
   const longest = Math.max(0, ...interruptions(facts).map(({ start, end }) => end - start));
   if (longest >= 2 * hourMs && facts.counts.killed > 0) {
@@ -269,7 +268,7 @@ export function standfirst(facts: Facts) {
   if (!facts.shipping.some(closed)) return '';
   const wickets = survivorScorecard(facts).notKilled;
   if (wickets === 0 && reviewDecisions(facts).length === 0) return 'Not one got away.';
-  return wickets >= 10 ? 'A hard night at the crease.' : '';
+  return wickets >= 10 ? `A hard ${night ? 'night' : 'shift'} at the crease.` : '';
 }
 
 function playerOfTheMatch(shipping: Shipment[]) {
@@ -286,7 +285,9 @@ function playerOfTheMatch(shipping: Shipment[]) {
   return player;
 }
 
-function scorecard(facts: Facts, totals: string) {
+function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.DateTimeFormat) {
+  const display = displayIn(clock);
+  const range = (start: number, end: number) => shiftRange(clock, start, end);
   const markupRow = (label: string, html: string) => `<tr><th scope="row">${e(label)}</th><td>${html}</td></tr>`;
   const row = (label: string, plain: string) => markupRow(label, e(plain));
   const hours = ((facts.finished - facts.shift.start) / hourMs).toFixed(1);
@@ -325,13 +326,13 @@ function scorecard(facts: Facts, totals: string) {
     rows.push(row(`Rain stopped play ${range(start, end)}`, `${role ? `The ${role}` : 'The crew'} could not run for ${length} (${cause}).`));
   }
   if (short.length) {
-    const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${time(start)}, under a minute` : range(start, end));
+    const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${clock.format(start)}, under a minute` : range(start, end));
     rows.push(row(`Chai breaks: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
   }
-  return `<section><h2>Scorecard of the night</h2><p>${e(totals)}</p><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table>${rejected}</section>`;
+  return `<section><h2>Scorecard of the ${night ? 'night' : 'shift'}</h2><p>${e(totals)}</p><table><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table>${rejected}</section>`;
 }
 
-function whatWentWrong(facts: Facts) {
+function whatWentWrong(facts: Facts, display: ReturnType<typeof displayIn>) {
   const outcomes = facts.outcomes.map((item) => ({ ...item, label: lineLocations(item.label) }));
   const leftUnfinished = facts.leftUnfinished.map((item) => ({ ...item, key: item.label ? lineLocations(item.label) : lineLocations(item.key),
     label: item.label ? lineLocations(item.label) : '' }));
@@ -348,21 +349,25 @@ function whatWentWrong(facts: Facts) {
   return `<section><h2>What went wrong</h2>${failures.length ? more(failures, 1) : '<p>Nothing went wrong.</p>'}</section>`;
 }
 
-function whatsNext(facts: Facts) {
+function whatsNext(facts: Facts, night: boolean) {
   const remaining = facts.outstanding.length;
   if (!remaining) return '';
   const next = facts.next;
-  return `<p class="next"><strong>What's next:</strong> ${counted(remaining, 'survivor')} left.${next ? ` Next night starts with <code>${e(next.file)}</code>, ranked by ${e(next.rankedBy)}.` : ''}</p>`;
+  return `<p class="next"><strong>What's next:</strong> ${counted(remaining, 'survivor')} left.${next ? ` The next ${night ? 'night' : 'shift'} starts with <code>${e(next.file)}</code>, ranked by ${e(next.rankedBy)}.` : ''}</p>`;
 }
 
 export function renderPage(input: Facts): string {
-  const facts = { ...input, timeZone: ist };
+  const facts = { ...input, timeZone: input.timeZone ?? ist };
+  const clock = clockFor(facts);
+  const display = displayIn(clock);
+  const night = isNightShift(facts);
+  const zone = facts.timeZone === ist || facts.timeZone === 'Asia/Calcutta' ? 'IST' : facts.timeZone;
   const { target, shift, counts, ledger, nightLogName } = facts;
   const totals = survivorTotals(facts);
   const touched = new Set(facts.shipping.filter(({ pending }) => !pending).map(({ file }) => file));
-  const action = needs(facts);
-  const log = logLink(nightLogName);
-  const deck = standfirst(facts);
+  const action = needs(facts, display);
+  const log = logLink(nightLogName, night);
+  const deck = standfirst(facts, night);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -374,7 +379,7 @@ export function renderPage(input: Facts): string {
 <body><main>
 ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 <header><p class="masthead">The Graveyard Shift</p>
-<p class="edition"><strong>Night Edition · IST · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${range(shift.start, facts.finished)}</span></p>
+<p class="edition"><strong>${night ? 'Night' : 'Day'} Edition · ${e(zone)} · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${shiftRange(clock, shift.start, facts.finished)}</span></p>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></header>
 <div class="lead"><div><h1>${e(frontStory(facts).headline)}</h1>${deck ? `<p class="standfirst">${e(deck)}</p>` : ''}</div>${action}</div>
 <dl class="numbers">
@@ -383,13 +388,13 @@ ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 <div><dt>Mutation score · ${counted(touched.size, 'file')} touched</dt><dd>${e(score(facts))}</dd></div>
 <div><dt>Never reached</dt><dd>${e(numberOrUnknown(counts.neverReached))}</dd></div>
 </dl>
-${whatsNext(facts)}
-${scorecard(facts, totals.line)}
+${whatsNext(facts, night)}
+${scorecard(facts, totals.line, night, clock)}
 ${!shift.rehearsal && facts.rankingOffReason ? `<p>SonarQube ranking was off: ${display(facts.rankingOffReason)}; survivors were ranked by Git churn and mutation kind.</p>` : ''}
-${notices(facts)}
-${harmless(facts)}
+${notices(facts, night)}
+${harmless(facts, display)}
 ${bugRecords(facts)}
-${whatWentWrong(facts)}
+${whatWentWrong(facts, display)}
 <footer>${log ? `<p>${log}</p>` : ''}<p>Proof ledger before sealing: ${counted(ledger.count, 'entry', 'entries')}. Latest hash: ${ledger.latestHash ? displayHash(ledger.latestHash) : '<code>none</code>'}.</p>
 <p>Verify with <code>npm run verify-ledger</code> using this run's state directory.</p></footer>
 </main></body></html>
