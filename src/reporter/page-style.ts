@@ -48,7 +48,7 @@ th,td{border-top:1px solid var(--hair);text-align:left;vertical-align:top;paddin
 tbody th{width:37%;font-weight:normal}
 tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .test-tables,.bug-briefs{display:grid;gap:.75rem 1.2rem}
-.test-tables{grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))}
+.test-tables{grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));align-items:start}
 .scorecard thead th:first-child{width:25%}
 .test-tables table{table-layout:auto}
 .test-tables th:last-child,.test-tables td:last-child{width:1%;padding-right:0;overflow-wrap:normal}
@@ -67,6 +67,7 @@ tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .notice{border-top:1px solid var(--hair);padding-top:.38rem;min-width:0}
 .notice-source{white-space:pre-wrap;overflow-wrap:anywhere}
 .notice>.notice-source{display:block;margin-top:.3rem}
+.notice .operator-change{margin-top:.3rem}
 .notice .proof{font-size:1rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
 .receipt-index:not([open])+#receipt-list>details:not(:target){display:none}

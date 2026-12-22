@@ -1,7 +1,42 @@
+import ts from 'typescript';
 import { escapeHtml } from './render.js';
 
 export const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 export const inlineCode = (text: string) => `<code>${escapeHtml(text).replaceAll('`', '&#96;')}</code>`;
+
+function operatorTokens(text: string) {
+  const source = ts.createSourceFile('notice.ts', text, ts.ScriptTarget.Latest, false);
+  const tokens: { start: number; end: number; text: string }[] = [];
+  const add = (start: number, end: number) => {
+    if (end > start) tokens.push({ start, end, text: text.slice(start, end) });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node)) add(node.operatorToken.getStart(source), node.operatorToken.end);
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      const length = ts.tokenToString(node.operator)?.length ?? 0;
+      const start = ts.isPrefixUnaryExpression(node) ? node.getStart(source) : node.end - length;
+      add(start, start + length);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return tokens;
+}
+
+export function operatorChange(original: string, mutation: string) {
+  if (original === mutation) return;
+  const replacements = new Map(operatorTokens(mutation).map((token) => [token.start, token]));
+  for (const before of operatorTokens(original)) {
+    const after = replacements.get(before.start);
+    if (!after || before.text === after.text || original.slice(0, before.start) !== mutation.slice(0, after.start) ||
+      original.slice(before.end) !== mutation.slice(after.end)) continue;
+    const preceding = original.slice(0, before.start).split(/\r?\n/);
+    const prefix = (preceding.at(-1) ?? '').trimStart();
+    const suffix = (original.slice(before.end).split(/\r?\n/, 1)[0] ?? '').trimEnd();
+    return { prefix, before: before.text, after: after.text, suffix, lineOffset: preceding.length - 1,
+      short: !/[\r\n]/.test(original + mutation) && prefix.length + Math.max(before.text.length, after.text.length) + suffix.length <= 110 };
+  }
+}
 
 export function tableCells(line: string) {
   const row = line.trim();
