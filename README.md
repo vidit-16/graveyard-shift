@@ -108,7 +108,9 @@ The crew runs on [Omega](https://www.npmjs.com/package/@future-agi/omega-core) (
 
 - **Journal.** Every finished step is saved. If the process dies, the next start keeps those steps and carries on.
 - **Mailbox.** Work passes between roles as messages that are sent, claimed and acknowledged.
+- **Command runner.** Every call to Tirion goes through Omega's runner, with a time limit and only the environment settings that role needs.
 - **Proof ledger.** Every verdict gets a receipt chained to the one before it, so a later edit is detectable. The official night has 259 receipts.
+- **Promotion decisions.** Omega's ledger marks a PR `promote` only after its SonarQube gate passes. The official night has 19 PRs and 19 of these decisions. This is where the two tools meet: Tirion writes the test, SonarQube judges the PR, and Omega records the decision.
 
 ### What SonarQube does here
 
