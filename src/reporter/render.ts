@@ -148,7 +148,7 @@ function unclosed(facts: Facts) {
   ]);
 }
 
-const receiptAnchor = (id: string) => /^[0-9a-f]{64}-\d+$/.test(id) ? `receipt-${id}` : '';
+export const receiptAnchor = (id: string) => /^[0-9a-f]{64}-\d+$/.test(id) ? `receipt-${id}` : '';
 const sentence = (text: string) => escapeHtml(/[.!?…]$/.test(text) ? text : `${text}.`);
 const htmlList = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
 const collapsed = (title: string, items: string[]) => items.length
@@ -160,13 +160,13 @@ function receiptLink(outcome: Facts['outcomes'][number]) {
   return anchor ? ` <a href="#${anchor}">Run receipt</a>.` : '';
 }
 
-function hasBugProof(outcome: Facts['outcomes'][number]) {
+export function hasBugProof(outcome: Facts['outcomes'][number]) {
   return Boolean(outcome.receipts?.some(({ id, result, exitCode, command, output }) =>
     id === outcome.receiptId && receiptAnchor(id) && result === 'reproduced' && exitCode === 1 && command.trim() && output.trim()));
 }
 
 // The archived afternoon claims predate separate fields for the trigger and promised behavior.
-const legacyBugSummaries = new Map([
+export const legacyBugSummaries = new Map([
   ['src/formatDistanceStrict/index.ts:144:9:144:23:EqualityOperator:3a0ffd38d888', ['The first date is later, and the two time zones count a different number of days between the dates.', 'Use the first date’s time zone as the reference.']],
   ['src/addBusinessDays/index.ts:54:7:54:20:ConditionalExpression:fcbcf165908d', ['The date is a special date type and the number of days is invalid.', 'Keep the input’s date type even when the result is an invalid date.']],
   ['src/eachDayOfInterval/index.ts:75:18:75:31:EqualityOperator:33691606361a', ['Clocks roll back across midnight and the interval ends in the repeated hour.', 'List days only through the day on which the interval ends.']],
@@ -198,17 +198,19 @@ export function bugAttention(facts: Facts) {
     `${htmlList(rows.slice(0, visible))}${collapsed(more > 0 ? `and ${counted(more, 'more bug')}` : '', rows.slice(visible))}</li>` : '';
 }
 
-export function bugRecords(facts: Facts) {
+export function bugRecords(facts: Facts, prose = escapeHtml, knownOnFront = false) {
+  const text = (value: string) => prose(/[.!?…]$/.test(value) ? value : `${value}.`);
   const settled: string[] = [];
   const other: string[] = [];
   const receipts = new Map<string, string>();
   for (const [index, outcome] of facts.outcomes.entries()) {
     const { verdict, label, upstream, reason } = outcome;
-    const name = escapeHtml(label);
-    if (verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
-      settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${sentence(reason)}${receiptLink(outcome)}`);
-    } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${sentence(reason)}${receiptLink(outcome)}`);
-    else if (verdict === 'possible-bug') other.push(`<span id="older-claim-${String(index)}">${name} — not settled (older run): ${escapeHtml(oneLine(reason))}</span>`);
+    const name = prose(label);
+    if (!knownOnFront && verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
+      settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${text(reason)}${receiptLink(outcome)}`);
+    } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${text(reason)}${receiptLink(outcome)}`);
+    else if (verdict === 'possible-bug') other.push(`<span id="older-claim-${String(index)}">${name} — not settled (older run): ${prose(oneLine(reason))}</span>`);
+    else if (knownOnFront && verdict === 'needs-maintainer') other.push(`${name} — Needs a maintainer: ${text(reason)}${receiptLink(outcome)}`);
     else if (verdict === 'not-reproduced') other.push(`${name} — not reproduced: the assertion passed on current code.${receiptLink(outcome)}`);
     for (const receipt of outcome.receipts ?? []) {
       const anchor = receiptAnchor(receipt.id);

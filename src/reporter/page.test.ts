@@ -51,7 +51,7 @@ describe('the night edition', () => {
     const proposal = { ...bug, key: 'proposal', label: 'unique claim', verdict: 'disputed' as const, reason: 'See `<script>&</script>` for evidence.' };
     const html = renderPage({ ...facts, waitingReviews: [{ key: 'proposal', kind: 'claim' }], outcomes: [...facts.outcomes, proposal] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    expect(needs).toContain('Review 1 waiting proposal — about 10 minutes.<ul>');
+    expect(needs).toContain('Review 1 waiting proposal — about 10 minutes.</li>');
     expect(needs.match(/unique claim/g)).toHaveLength(1);
     expect(needs).toContain('<code>&lt;script&gt;&amp;&lt;/script&gt;</code>');
     expect(needs).not.toContain('`');
@@ -84,12 +84,14 @@ describe('the night edition', () => {
     expect(html).not.toContain('claim awaiting review');
     const rejections = region(html, '</tbody></table><details><summary>12 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(rejections.match(/<li>/g)).toHaveLength(12);
-    expect(html).toContain('Check 5 bugs — about 50 minutes.');
+    expect(html).toContain('<a href="#possible-bugs">Check 5 possible bugs</a> — about 50 minutes.');
     expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
     expect(html).toContain('One got away.</p>');
     expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
     const actions = region(html, '<aside class="needs">', '</aside>');
-    expect(actions).toContain('<details><summary>and 3 more bugs</summary>');
+    const briefs = region(html, '<section id="possible-bugs">', '</section>');
+    expect(briefs.match(/<article aria-describedby="bug-confirmation">/g)).toHaveLength(5);
+    expect(briefs).not.toContain('<details>');
     expect(actions).toMatch(/<details><summary>and \d+ more PRs<\/summary>/);
     expect(html).toContain('<details><summary>and 20 more</summary><div class="notices">');
   });
@@ -105,7 +107,7 @@ describe('the night edition', () => {
       return region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>');
     };
     for (const sentence of [first, padded]) {
-      expect(reasonIn(`${sentence} ${next}`)).toBe(`<ul><li>Example: ${sentence.replaceAll('`', '')}</li></ul>`);
+      expect(reasonIn(`${sentence} ${next}`)).toBe(`<ul><li>Example: ${sentence.replace('`target?.x`', '<code>target?.x</code>')}</li></ul>`);
     }
     const overLimit = `${padded.slice(0, -1)} in this case.`;
     expect(reasonIn(`${overLimit} ${next}`)).toBe(`<ul><li>Example: ${next}</li></ul>`);
@@ -174,7 +176,7 @@ describe('the night edition', () => {
   it('keeps twelve distinct, factual notices compact and hides empty sections', () => {
     const facts = fixture('good');
     const html = renderPage(facts);
-    const notices = region(html, '<h2>Holes closed</h2>', '</section>');
+    const notices = region(html, '<h2>Deaths</h2>', '</section>');
     const sentences = [...notices.matchAll(/<p class="mutation">(.*?)<\/p>/gs)].map((match) => match[1]);
     expect(sentences).toHaveLength(12);
     expect(sentences.join('')).not.toContain('`');
@@ -183,7 +185,7 @@ describe('the night edition', () => {
     expect(region(notices, '<details><summary>and 9 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(9);
     expect(html).toContain('Review 11 PRs: 66 lines total, tests only — about 7 minutes.');
     expect(html).toContain('Night Edition · IST · ₹0');
-    expect(html).toContain('date-fns · <time>2026-01-01</time> · 00:30–01:30');
+    expect(html).toContain('<time datetime="2026-01-01">Friday, 2 January 2026</time><span>date-fns</span><span>00:30–01:30</span>');
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
     expect(html).toContain('60% → 80%');
     expect(html).toContain('12 files touched');
@@ -203,7 +205,7 @@ describe('the night edition', () => {
     expect(notices).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
     expect(html).toContain(`Latest hash: <code title="${facts.ledger.latestHash ?? ''}">3f5c6a13ad1a</code>`);
-    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+    expect(html).not.toContain('<h2>What went wrong</h2>');
     expect(html).not.toMatch(/Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
     expect(md).toContain('not settled (older run)');
@@ -251,7 +253,7 @@ describe('the night edition', () => {
         sizes.set(selector, px);
       }
     }
-    for (const prose of ['.edition', '.glossary', '.next', '.needs small', '.notice .proof', 'footer']) {
+    for (const prose of ['.edition', '.glossary', '.next', '.action-notes small', '.notice .proof', 'footer']) {
       expect(sizes.get(prose), prose).toBeGreaterThanOrEqual(16);
     }
     expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(16);
@@ -262,13 +264,22 @@ describe('the night edition', () => {
     expect(html).toContain('width=device-width, initial-scale=1');
     expect(css).toContain('overflow-wrap:anywhere');
     expect(css).toContain('.numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))');
-    expect(css).toContain('@media(max-width: 54rem){.lead{grid-template-columns:minmax(0,1fr)');
-    expect(css).toContain('main{max-width:72rem;margin-inline:auto');
+    expect(css).toContain('@media(max-width: 40rem)');
+    expect(css).toContain("grid-template-columns:minmax(0,1fr);grid-template-areas:'story' 'desk' 'numbers' 'deaths'");
+    expect(css).toContain('main{max-width:80rem;margin-inline:auto');
+    expect(css).toContain('font-variant-numeric:lining-nums');
+    expect(css).toContain('"Times New Roman",Times,"Liberation Serif",serif');
+    expect(css).not.toContain('Georgia');
+    expect(css).toContain('@media print');
+    expect(css).toContain('break-inside:avoid');
     for (const [, width, unit] of css.matchAll(/(?:\{|;)(?:min-)?(?:width|inline-size):([\d.]+)(px|rem)\b/g)) {
       expect(Number(width) * (unit === 'rem' ? root : 1)).toBeLessThanOrEqual(390);
     }
-    const lead = region(html, '<div class="lead">', '</aside>');
+    const lead = region(html, '<div class="front">', '<section class="deaths">');
     expect(lead).toContain('class="numbers"');
+    expect(lead.indexOf('<h1>')).toBeLessThan(lead.indexOf('<h2>Needs you'));
+    expect(lead.indexOf('<h2>Needs you')).toBeLessThan(lead.indexOf('class="numbers"'));
+    expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(lead).toContain('<h2>Needs you</h2>');
     expect(lead).not.toContain('<h2>Scorecard');
     expect(html.indexOf('<h2>Needs you')).toBeLessThan(html.indexOf('<h2>Scorecard'));
@@ -280,7 +291,8 @@ describe('the night edition', () => {
   it('shows a measured, unchanged baseline and an actionable sign-in on a bad night', () => {
     const html = renderPage(fixture('bad'));
     expect(html).toContain('<h1>Sign-in needed. No pull requests opened.</h1>');
-    expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to Claude: run <code>claude auth login</code> — about 1 minute.<small>Signed out since 00:42;');
+    expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to Claude: run <code>claude auth login</code> — about 1 minute.</li>');
+    expect(html).toContain('<small>Signed out since 00:42;');
     expect(html).toContain('1 tested survivor is waiting for review');
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
@@ -288,7 +300,7 @@ describe('the night edition', () => {
     expect(html).toContain('3 survivors left. The next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
     expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
-    expect(html).not.toMatch(/<h2>(Holes closed|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);
+    expect(html).not.toMatch(/<h2>(Deaths|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);
     expect(html.match(/claude auth login/g)).toHaveLength(1);
   });
 
@@ -299,7 +311,8 @@ describe('the night edition', () => {
     if (!account || !fix) throw new Error('Missing ChatGPT sign-in fixture');
     const html = renderPage({ ...bad, accountIssues: [{ ...account, ...fix, account: 'chatgpt' }], pauses: [],
       incidents: [{ time: bad.finished, text: chatgptSignOut }] });
-    expect(html).toContain('<li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since 00:42; 1 tested survivor is waiting for review.');
+    expect(html).toContain('<li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.</li>');
+    expect(html).toContain('<small>Signed out since 00:42; 1 tested survivor is waiting for review.');
     expect(html).toContain('No ChatGPT sign-in at &lt;sign-in file&gt; · sign in again');
     expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
   });
@@ -313,9 +326,10 @@ describe('the night edition', () => {
       { ...outcome, reason: 'The offset changes\n\n  ```js\nexampleCode()\n```' }];
     const html = renderPage(facts);
     const needs = region(html, '<aside class="needs">', '</aside>');
-    expect(needs).toContain('Check 2 bugs — about 20 minutes.');
-    expect(needs).toContain('<a href="#older-claim-0">Archived claim</a> (no run receipt).');
-    expect(needs).not.toContain('exampleCode()');
+    expect(needs).toContain('<li><a href="#possible-bugs">Check 2 possible bugs</a> — about 20 minutes.</li>');
+    const briefs = region(html, '<section id="possible-bugs">', '</section>');
+    expect(briefs).toContain('<a href="#older-claim-0">Archived claim</a> (no run receipt).');
+    expect(briefs).not.toContain('exampleCode()');
     expect(html).toContain('id="older-claim-0"');
     expect(region(html, '<summary>Other bug claims</summary>', '</details>').match(/not settled \(older run\)/g)).toHaveLength(2);
   });
@@ -352,14 +366,17 @@ describe('the night edition', () => {
       shipping: rough.shipping.map((item) => item.pushError ? { ...item, sha } : item),
       outcomes: [...rough.outcomes, { ...known, verdict: 'needs-maintainer', reason: 'The docs and tests do not specify the result type', key: 'src/add/index.ts:1:1:claim' }] });
     const needs = region(html, '<aside class="needs">', '</aside>');
-    const actions = ['Sign in to Claude:', 'Push failed for subDays:', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 2 bugs', 'Needs a maintainer'];
+    const actions = ['Sign in to Claude:', 'Push failed for subDays', 'SonarQube failed for sub', 'Review 2 PRs:', 'Check 2 possible bugs'];
     const positions = actions.map((text) => needs.indexOf(text));
     expect(positions[0]).toBeGreaterThan(-1);
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(true);
     expect(needs).toContain(`<code>git push -- https://github.com/example/date-fns.git ${sha}:refs/heads/graveyard-shift/2026-01-02/subDays</code> from the shipping checkout`);
-    expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.<small>The crew tried one repair; the gate still fails.');
+    expect(needs).toContain('check <a href="https://example.test/pull/2">PR #2</a> and <a href="https://sonarcloud.io/dashboard?id=fixture&amp;pullRequest=2">SonarQube</a> — about 2 minutes.</li>');
+    expect(needs).toContain('<small>The crew tried one repair; the gate still fails.');
     expect(needs).toContain('new_coverage: 72% (threshold 80%).');
-    expect(needs).toContain('The docs and tests do not specify the result type.');
+    const briefs = region(html, '<section id="possible-bugs">', '</section>');
+    expect(briefs).toContain('Needs a maintainer');
+    expect(region(html, '<summary>Other bug claims</summary>', '</details>')).toContain('The docs and tests do not specify the result type.');
     expect(needs).not.toContain('https://github.com/date-fns/date-fns/pull/4349');
     expect(needs).toContain('Review 2 PRs: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
@@ -400,7 +417,7 @@ describe('the night edition', () => {
   ] as const)('shows a %s SonarQube gate on the sub notice', (gate, label) => {
     const facts = fixture('rough');
     if (gate !== 'failed') facts.shipping = facts.shipping.map((item) => item.pr.number === 2 ? { ...item, gate, sha: null } : item);
-    const notices = region(renderPage(facts), '<h2>Holes closed</h2>', '</section>');
+    const notices = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
     const sub = region(notices, '<h3>sub</h3>', '</article>');
     expect(sub).toContain(`<a href="https://example.test/pull/2">PR #2</a> · SonarQube ${label}</p>`);
   });
@@ -418,7 +435,8 @@ describe('the night edition', () => {
     waitingReviews: [{ key: 'waiting', kind: 'claim' }], accountIssues: [], next: null });
     const needs = region(html, '<aside class="needs">', '</aside>');
     expect(needs).toContain('Open <a href="file:///local">Local PR for add</a> and check its branch');
-    expect(needs).toContain('Push failed for else: rerun shipping (the saved report cannot reconstruct the push command) — about 1 minute.');
+    expect(needs).toContain('Push failed for else — about 1 minute.');
+    expect(needs).toContain('rerun shipping (the saved report cannot reconstruct the push command).');
     expect(needs).not.toContain('Checkout failed');
     expect(needs).not.toContain('diff: changed source');
     expect(needs).toContain('Shipment record is incomplete; Result missing.');
@@ -525,7 +543,7 @@ describe('the night edition', () => {
   });
 
   it.each(['night deadline reached', 'The deadline arrived before verification finished.'])(
-    'keeps a normal deadline in Needs you and out of What went wrong (%s)', (reason) => {
+    'counts unfinished survivors without treating a normal deadline as a failure (%s)', (reason) => {
       const facts = fixture('good');
       facts.leftUnfinished = [{ key: 'deadline', label: 'Late survivor', time: null, reason }];
       facts.counts = { ...facts.counts, unfinished: 1 };
@@ -535,7 +553,9 @@ describe('the night edition', () => {
       expect(region(markdown, '## Needs you', '## Holes closed')).toContain(nextShift);
       expect(region(html, '<aside class="needs">', '</aside>')).toContain(nextShift);
       expect(region(markdown, '## What went wrong', '## Time and proof').trim()).toBe('Nothing went wrong.');
-      expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+      const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
+      expect(wrong).toBe('<ul><li>1 survivor was unfinished when the shift ended.</li></ul>');
+      expect(wrong).not.toContain(reason);
     });
 
   it('still reports real failures, including a reviewer outage at the deadline', () => {
@@ -577,7 +597,7 @@ describe('the night edition', () => {
     facts.outcomes = [{ ...outcome, rejections: ['Attempt 1: Reviewer rejected: Not a realistic test.'] }];
     facts.incidents = [{ time: facts.shift.start, text: 'Rehearsal — not an official run.' }];
     const html = renderPage(facts);
-    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toBe('<p>Nothing went wrong.</p>');
+    expect(html).not.toContain('<h2>What went wrong</h2>');
     expect(region(html, '</tbody></table><details><summary>1 reviewer rejection across proposal attempts (tests or claims)</summary>', '</details>')).toContain('Not a realistic test.');
   });
 
@@ -595,7 +615,7 @@ describe('the night edition', () => {
     expect(decisions.match(/<li>/g)).toHaveLength(7);
     expect(html).toContain('<p class="standfirst">11 got away.</p>');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
-    expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(1);
+    expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(4);
     expect(wrong).toContain('<details><summary>and ');
     expect(wrong).not.toContain('The new test passed without noticing the mutation.');
   });
@@ -636,7 +656,7 @@ describe('the night edition', () => {
   it('mentions the oldest dated line once even when two notices share that year', () => {
     const facts = fixture('good');
     facts.holes = facts.holes.map((hole, index) => ({ ...hole, year: index === 0 ? 2024 : 2014 }));
-    const notices = region(renderPage(facts), '<h2>Holes closed</h2>', '</section>');
+    const notices = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
     expect(notices.match(/This line has been here since/g)).toHaveLength(1);
     expect(region(notices, '<h3>compareAsc</h3>', '</article>')).toContain('This line has been here since 2014.');
   });
@@ -687,6 +707,117 @@ describe('the night edition', () => {
     const totals = timelineTotals(timeline);
     expect(totals).toContainEqual({ phase: 'network', name: 'Waiting for the network', ms: 10 });
     expect(totals.reduce((sum, item) => sum + item.ms, 0)).toBe(10 * m);
+  });
+
+  it('lists only nonzero verdict rows and counts each judged survivor once', () => {
+    const facts = fixture('rough');
+    const [outcome] = facts.outcomes;
+    if (!outcome) throw new Error('Missing verdict fixture');
+    facts.outcomes = [{ ...outcome, verdict: 'approved' }, { ...outcome, key: 'covered', verdict: 'covered' },
+      { ...outcome, key: 'equivalent', verdict: 'equivalent' }, { ...outcome, key: 'covered', verdict: 'covered' }];
+    facts.counts = { ...facts.counts, judged: 3 };
+    const html = renderPage(facts);
+    const verdicts = region(html, '<h2>How the 3 were judged</h2><dl class="verdicts">', '</dl>');
+    const rows = [...verdicts.matchAll(/<dt>(.*?)<\/dt><dd>(\d+)<\/dd>/g)];
+    expect(rows.map(([, label]) => label)).toEqual(['approved', 'covered', 'equivalent']);
+    expect(rows.reduce((total, [, , count]) => total + Number(count), 0)).toBe(facts.counts.judged);
+    expect(verdicts).not.toContain('unfinished');
+    expect(html).toContain('<dt>Survivors judged</dt><dd>3</dd>');
+  });
+
+  it('renders backticks as safe inline code and Markdown table rows as prose, including in bugs', () => {
+    const facts = fixture('rough');
+    const base = facts.outcomes[0];
+    if (!base) throw new Error('Missing outcome fixture');
+    facts.outcomes = [{ ...base, verdict: 'bug', when: 'With `Date` and `<script>&`', promise: '| expected | `Date` |',
+      reviewerReason: '| one | `Date` | & |' }];
+    facts.incidents = [{ time: 0, text: '| a | `b` | c |' }];
+    const html = renderPage(facts);
+    const briefs = region(html, '<section id="possible-bugs">', '</section>');
+    expect(briefs).toContain('With <code>Date</code> and <code>&lt;script&gt;&amp;</code>.');
+    expect(briefs).toContain('one, <code>Date</code>, &amp;.');
+    expect(briefs).toContain('Promise: expected, <code>Date</code>.');
+    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toContain('a, <code>b</code>, c');
+    expect(html.split('</style>')[1]).not.toMatch(/`|\| a \||\| one \||<script>/);
+  });
+
+  it('writes a factual lead for a demo, a quiet shift, a rough shift and a single PR', () => {
+    const facts = fixture('good');
+    const [item] = facts.shipping;
+    if (!item) throw new Error('Missing shipment fixture');
+    const one = { ...facts, shipping: [{ ...item, pr: { ...item.pr, number: 1 } }], analysis: 'ranked 1 survivor with SonarQube',
+      counts: { ...facts.counts, judged: 1 } };
+    const story = (data: Facts) => region(renderPage(data), '<div class="story"><p>', '</p>');
+    expect(story(one)).toBe('1 survivor was waiting when work started at 00:30. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
+    const quiet = { ...one, shipping: [], analysis: 'No analysis was recorded.', counts: { ...one.counts, judged: 0 } };
+    expect(story(quiet)).toBe('Work started at 00:30. The crew judged 0 survivors and opened no pull requests. The crew merged nothing.');
+    expect(story(fixture('rough'))).toContain('judged 7 survivors and opened 3 pull requests.');
+    const demo = { ...one, analysis: 'Scout found 1 survivor in the sample library.', demo: { scout: 'sample', replies: [], previews: ['sample PR'], killedKeys: [] } };
+    expect(story(demo)).toContain('1 survivor was waiting when work started at 00:30.');
+    expect(story(demo)).toContain('The demo judged 1 survivor and previewed 1 pull request without opening it. Nothing was merged.');
+    expect(story(demo)).not.toContain('opened 1 pull request');
+    const call = (role: 'writer' | 'reviewer', model: string): Facts['calls'][number] => ({ role, model, profile: role, started: one.shift.start,
+      elapsed: 1, status: 'completed', tokens: null, blockedUntil: null, reason: null });
+    expect(story({ ...one, calls: [call('writer', 'a'), call('reviewer', 'b')] })).toContain('a different model reviewed the work.');
+    expect(story({ ...one, calls: [call('writer', 'a'), call('reviewer', 'a')] })).not.toContain('a different model');
+    expect(story({ ...one, calls: [call('writer', 'a')] })).not.toContain('a different model');
+  });
+
+  it('summarizes only a complete assertion from the matching reproduced receipt', () => {
+    const facts = fixture('rough');
+    const base = facts.outcomes[0];
+    if (!base) throw new Error('Missing outcome fixture');
+    const id = `${'a'.repeat(64)}-1`;
+    const renderBug = (output: string) => renderPage({ ...facts, outcomes: [{ ...base, verdict: 'bug', receiptId: id,
+      receipts: [{ id, command: 'vitest', result: 'reproduced', exitCode: 1, output, upstreamStatus: 'upstream not checked' }] }] });
+    const summary = (html: string) => region(html, '<section id="possible-bugs">', '</section>');
+    const html = renderBug('AssertionError\n\nExpected: "<&>"\nReceived: 42\n');
+    expect(summary(html)).toContain('Expected <code>&quot;&lt;&amp;&gt;&quot;</code>, got <code>42</code>.');
+    expect(summary(html)).toContain(`<a href="#receipt-${id}">Run receipt</a>`);
+    expect(summary(html)).toContain('not confirmed by the maintainers');
+    expect(summary(html).match(/Upstream was not checked/g)).toHaveLength(1);
+    expect(summary(renderBug('AssertionError: expected 1 to be 2'))).toContain('Expected <code>2</code>, got <code>1</code>.');
+    expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain('Expected <code>[ 2, ]</code>, got <code>[ 1, ]</code>.');
+    for (const output of ['TypeError: something broke', 'Expected: 1', 'Expected: [ …(2) ]\nReceived: 2',
+      'Expected: 1\nReceived: 2\nExpected: 3\nReceived: 4', '- Expected\n+ Received\n\n- 2\n']) {
+      const unreadable = renderBug(output);
+      expect(summary(unreadable)).not.toContain('Expected <code>');
+      expect(unreadable).toContain(`id="receipt-${id}"`);
+    }
+  });
+
+  it('lists the recorded test titles and PRs and spells out non-passing SonarQube results', () => {
+    const facts = fixture('rough');
+    const [first, second] = facts.shipping;
+    if (!first?.detail || !second?.detail) throw new Error('Missing shipment details');
+    facts.shipping = [{ ...first, gate: 'passed', detail: { ...first.detail, tests: [{ title: 'accepts `Date`', survivors: first.survivors }] } }, second];
+    const table = region(renderPage(facts), '<h2>The new tests</h2>', '</section>');
+    expect(table).toContain('1 of 2 passed SonarQube');
+    expect(table).toContain('<code>add</code><br>accepts <code>Date</code>');
+    expect(table).toContain('<a href="https://example.test/pull/2">PR #2</a><br>SonarQube failed');
+    expect(table).toContain('<th scope="col">Pull request</th>');
+  });
+
+  it('writes a separate newspaper edition and refuses paths as original file names', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'gs-newspaper-'));
+    const input = join(cwd, 'report.json');
+    const original = join(cwd, 'report.html');
+    const json = JSON.stringify(fixture('good'));
+    try {
+      writeFileSync(input, json);
+      writeFileSync(original, 'original report');
+      const output = runReportPage([input, '--newspaper', 'report.html']);
+      expect(output).toBe(join(cwd, 'report-newspaper.html'));
+      const html = readFileSync(output, 'utf8');
+      expect(html).toMatch(/This edition was laid out again on \d+ \w+ \d{4} from the night's saved results\. The numbers and findings are unchanged\./);
+      expect(html).toContain('<a href="./report.html">Original report</a>');
+      for (const name of ['../report.html', './report.html', 'dir\\report.html', 'C:report.html', 'https://test/report.html', 'report.htm', 'REPORT-newspaper.html']) {
+        expect(() => runReportPage([input, '--newspaper', name])).toThrow('plain .html file name');
+      }
+      expect(readFileSync(input, 'utf8')).toBe(json);
+      expect(readFileSync(original, 'utf8')).toBe('original report');
+      expect(readFileSync(output, 'utf8')).toBe(html);
+    } finally { rmSync(cwd, { force: true, recursive: true }); }
   });
 
   it('regenerates a saved report next to JSON without modifying the input or ledger', () => {

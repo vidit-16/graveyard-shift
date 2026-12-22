@@ -305,7 +305,8 @@ describe('morning report', () => {
         expect(facts.accountIssues).toMatchObject([{ service: 'ChatGPT', account: 'chatgpt', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
         expect(facts.pauses).toEqual([]);
         const html = readFileSync(`${path}.html`, 'utf8');
-        expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since');
+        expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.</li>');
+        expect(html).toContain('<small>Signed out since 22:39; 1 tested survivor is waiting for review.');
         expect(text).toContain('Sign in to ChatGPT: run `tirion auth login chatgpt` — about 1 minute. Signed out since 22:39; 1 tested survivor is waiting for review.');
         expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play/);
         expect(facts.calls).toContainEqual(expect.objectContaining({ reason: 'No ChatGPT sign-in at <sign-in file> · sign in again' }));

@@ -1,0 +1,95 @@
+import { escapeHtml } from './render.js';
+
+export const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
+export const inlineCode = (text: string) => `<code>${escapeHtml(text).replaceAll('`', '&#96;')}</code>`;
+
+export function plainRows(text: string) {
+  return text.split(/\r?\n/).map((line) => {
+    const row = line.trim();
+    return row.length > 1 && row.startsWith('|') && row.endsWith('|')
+      ? row.slice(1, -1).split('|').map((cell) => cell.trim()).join(', ') : line;
+  }).join('\n');
+}
+
+export function prose(text: string) {
+  const source = plainRows(text);
+  const runs = [...source.matchAll(/`+/g)];
+  const next = new Map<number, number>();
+  const closes = runs.map(() => undefined as number | undefined);
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    if (!run) continue;
+    closes[i] = next.get(run[0].length);
+    next.set(run[0].length, i);
+  }
+  let offset = 0;
+  let html = '';
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i];
+    if (!open) continue;
+    html += escapeHtml(source.slice(offset, open.index));
+    offset = open.index + open[0].length;
+    const closeAt = closes[i];
+    const close = closeAt === undefined ? undefined : runs[closeAt];
+    if (closeAt !== undefined && close && close.index > offset) {
+      html += inlineCode(source.slice(offset, close.index));
+      offset = close.index + close[0].length;
+      i = closeAt;
+    }
+  }
+  return html + escapeHtml(source.slice(offset));
+}
+
+// Only summarize a single, complete pair in a reproduced assertion. Never run or
+// interpret test code, and keep ambiguous, truncated or large values in the receipt.
+export function assertionValues(output: string) {
+  if (output.length > 100_000) return;
+  const lines = output.split(/\r?\n/);
+  const markers = lines.flatMap((line, index) => /^(?:Expected:|- Expected\s*$)/.test(line) ? [index] : []);
+  if (!markers.length) {
+    const assertions = [...new Set(lines.flatMap((line) => {
+      const match = /(?:^|: )AssertionError: (expected .+)$/.exec(line);
+      return match?.[1] ? [match[1]] : [];
+    }))];
+    const [only] = assertions;
+    if (assertions.length !== 1 || !only || only.length > 180) return;
+    // A compact Vitest equality assertion is unambiguous for bare scalar values.
+    const match = /^expected (-?\d+(?:\.\d+)?|true|false|null|undefined|NaN) to (?:be|deeply equal) (-?\d+(?:\.\d+)?|true|false|null|undefined|NaN)(?: \/\/ Object\.is equality)?$/.exec(only);
+    if (match?.[1] && match[2]) return { expected: match[2], received: match[1] };
+    return;
+  }
+  const [start] = markers;
+  if (markers.length !== 1 || start === undefined) return;
+  const expectedLine = lines[start] ?? '';
+  const receivedLine = lines[start + 1] ?? '';
+  const short = (value: string) => value.length > 0 && value.length <= 220 && !/[\p{Cc}\p{Cf}…]|\.{3}|\[truncated\]/iu.test(value);
+  if (expectedLine.startsWith('Expected:')) {
+    const previous = lines[start - 1] ?? '';
+    const actual = [previous, receivedLine].filter((line) => /^(?:Received|Actual):/.test(line));
+    const [line] = actual;
+    if (actual.length !== 1 || line === undefined) return;
+    const expected = expectedLine.slice('Expected:'.length).trim();
+    const received = line.slice(line.indexOf(':') + 1).trim();
+    if (short(expected) && short(received)) return { expected, received };
+  }
+  if (expectedLine.trimEnd() !== '- Expected' || receivedLine.trimEnd() !== '+ Received' || lines[start + 2] !== '') return;
+  const before: string[] = [];
+  const after: string[] = [];
+  let minus = false;
+  let plus = false;
+  let index = start + 3;
+  for (; index < lines.length && index < start + 16; index++) {
+    const line = lines[index];
+    if (line === '') break;
+    if (line === undefined || !/^[ +-] /.test(line)) return;
+    const value = line.slice(2).trim();
+    if (!short(value) || value.startsWith('@@')) return;
+    if (!line.startsWith('+')) before.push(value);
+    if (!line.startsWith('-')) after.push(value);
+    minus ||= line.startsWith('-');
+    plus ||= line.startsWith('+');
+  }
+  const expected = before.join(' ');
+  const received = after.join(' ');
+  if (lines[index] === '' && (minus || plus) && expected !== received && short(expected) && short(received)) return { expected, received };
+}
