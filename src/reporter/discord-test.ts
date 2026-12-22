@@ -1,8 +1,8 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { discordWebhookSetting, loadEnv, parseDiscordWebhook } from '../config.js';
+import { isEntryPoint } from '../entry.js';
 import { discordMessage, sendDiscord } from './discord.js';
 import type { Facts } from './facts.js';
 import { makeSnapshot } from './snapshot.js';
@@ -57,7 +57,7 @@ export async function runDiscordTest(args: readonly string[], cwd: string, webho
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   const args = process.argv.slice(2);
   const cwd = process.cwd();
   let result: string | undefined;

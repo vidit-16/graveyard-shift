@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../entry.js';
 import { commandInvocation, withCommandLock } from '../scout/command.js';
 import { collect } from '../scout/runner.js';
 import { repeatTests, TestInfrastructureError } from './index.js';
@@ -19,7 +19,7 @@ export async function runRepeatWorker([lock, parentPid, testCommand, testFile]: 
   }, cwd, testCommand, testFile));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   // An owner that died during the batch may have closed its side of the pipe.
   process.stdout.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') throw error; });
   process.stdout.write(JSON.stringify(await runRepeatWorker(process.argv.slice(2), process.cwd())));

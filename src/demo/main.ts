@@ -2,8 +2,9 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { loadHuntSettings, type HuntSettings } from '../config.js';
+import { isEntryPoint } from '../entry.js';
 import { loadCandidates, runHunt, type HuntOptions } from '../hunt/index.js';
 import type { Outcome } from '../hunt/results.js';
 import { openScoutJournal } from '../journal.js';
@@ -252,7 +253,7 @@ export async function main(args: readonly string[]) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   const code = await main(process.argv.slice(2));
   if (code) process.exitCode = code;
 }

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { loadHuntSettings } from '../config.js';
+import { isEntryPoint } from '../entry.js';
 import { HuntTempFailure, runHunt } from './index.js';
 import { verdicts, type Outcome } from './results.js';
 
@@ -38,6 +38,6 @@ export async function main(args: readonly string[], cwd = process.cwd()): Promis
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

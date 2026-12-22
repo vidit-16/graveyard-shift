@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../entry.js';
 import type { Facts } from './facts.js';
 import { isHtmlFilename, renderPage } from './page.js';
 
@@ -33,7 +33,7 @@ export function runReportPage(args: readonly string[]) {
   return renderSavedReport(input, original);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   try {
     console.log(runReportPage(process.argv.slice(2)));
   } catch (error) {
