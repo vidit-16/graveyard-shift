@@ -13,10 +13,17 @@ export function plainRows(text: string) {
   return text.split(/\r?\n/).map((line) => tableCells(line)?.join(', ') ?? line).join('\n');
 }
 
+export function functionHeading(text: string) {
+  const html = prose(text);
+  return /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(text) ? html.replace(/(?!^)(?=\p{Lu})/gu, '<wbr>') : html;
+}
+
 export function assertionValue(text: string) {
   // Compact the outer brackets of the displayed list, not punctuation in a quoted value.
   const value = text.replace(/^\[\s*([\s\S]*?)\s*\]$/, (_, contents: string) => `[${contents.replace(/,\s*$/, '')}]`);
-  return inlineCode(value).replace(/\d{4}-\d{2}-\d{2}(?:T|(?: at)? )\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, '<span class="date-value">$&</span>');
+  // Work on escaped text so a quoted string, including its closing punctuation, is one piece.
+  return inlineCode(value).replace(/(&quot;|&#39;)(?:\\.|(?!\1)[^\\])*\1(?:\s*[,}\]])*|\d{4}-\d{2}-\d{2}(?:T|(?: at)? )\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g,
+    '<span class="assertion-piece">$&</span>');
 }
 
 export function prose(text: string) {

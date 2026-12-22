@@ -40,7 +40,7 @@ h3{font-size:1.3rem;line-height:1.13;text-wrap:balance}
 .numbers dd{font-size:1.95rem;font-weight:bold;line-height:1.05}
 .numbers .measure dd{font-size:1.25rem}
 .verdicts div{display:flex;justify-content:space-between;gap:.5rem;padding:.25rem 0;border-bottom:1px solid var(--hair)}
-.verdicts dd{font-weight:bold}
+.verdicts dd{font-weight:bold;white-space:nowrap;flex:none}
 section{margin-top:1.25rem}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 th,td{border-top:1px solid var(--hair);text-align:left;vertical-align:top;padding:.25rem .55rem .25rem 0}
@@ -54,7 +54,7 @@ tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .test-tables a{overflow-wrap:anywhere}
 .test-tables .numbered-pr{white-space:nowrap}
 .bug-briefs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.45rem}
-.date-value{display:inline-block;max-inline-size:100%;white-space:normal}
+.assertion-piece{display:inline-block;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
 .bug-briefs article{border-inline-start:1px solid var(--hair);padding-inline-start:.7rem}
 .bug-briefs p+p,.note{margin-top:.3rem}
 .note{color:var(--soft)}

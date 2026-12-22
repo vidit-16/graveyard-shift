@@ -658,7 +658,7 @@ describe('the night edition', () => {
     facts.holes = facts.holes.map((hole, index) => ({ ...hole, year: index === 0 ? 2024 : 2014 }));
     const notices = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
     expect(notices.match(/This line has been here since/g)).toHaveLength(1);
-    expect(region(notices, '<h3>compareAsc</h3>', '</article>')).toContain('This line has been here since 2014.');
+    expect(region(notices, '<h3>compare<wbr>Asc</h3>', '</article>')).toContain('This line has been here since 2014.');
   });
 
   it('distinguishes recovered accounts and does not claim a repair without a record', () => {
@@ -709,21 +709,44 @@ describe('the night edition', () => {
     expect(totals.reduce((sum, item) => sum + item.ms, 0)).toBe(10 * m);
   });
 
-  it('lists only nonzero verdict rows and counts each judged survivor once', () => {
+  it('lists only nonzero verdict rows, counts each judged survivor once and keeps counts on one line', () => {
     const facts = fixture('rough');
     const [outcome] = facts.outcomes;
     if (!outcome) throw new Error('Missing verdict fixture');
-    facts.outcomes = [{ ...outcome, verdict: 'approved' }, { ...outcome, key: 'covered', verdict: 'covered' },
-      { ...outcome, key: 'equivalent', verdict: 'equivalent' }, { ...outcome, key: 'covered', verdict: 'covered' }];
-    facts.counts = { ...facts.counts, judged: 3 };
+    facts.outcomes = [{ ...outcome, verdict: 'approved' },
+      ...Array.from({ length: 19 }, (_, i) => ({ ...outcome, key: `covered-${String(i)}`, verdict: 'covered' as const })),
+      { ...outcome, key: 'equivalent', verdict: 'equivalent' }, { ...outcome, key: 'covered-0', verdict: 'covered' }];
+    facts.counts = { ...facts.counts, judged: 21 };
     const html = renderPage(facts);
-    const verdicts = region(html, '<h2>How the 3 were judged</h2><dl class="verdicts">', '</dl>');
+    const verdicts = region(html, '<h2>How the 21 were judged</h2><dl class="verdicts">', '</dl>');
     const rows = [...verdicts.matchAll(/<dt>(.*?)<\/dt><dd>(\d+)<\/dd>/g)];
-    expect(rows.map(([, label]) => label)).toEqual(['new test written and approved', 'caught by another new test', 'harmless, no difference']);
-    expect(html).toContain('1 approved + 1 covered + 1 equivalent');
+    expect(rows.map(([, label, count]) => [label, count])).toEqual([
+      ['new test written', '1'], ['caught by another new test', '19'], ['harmless, no difference', '1'],
+    ]);
+    const countStyle = region(html, '.verdicts dd{', '}');
+    expect(countStyle).toContain('white-space:nowrap');
+    expect(countStyle).toContain('flex:none');
+    expect(html).toContain('1 approved + 19 covered + 1 equivalent');
     expect(rows.reduce((total, [, , count]) => total + Number(count), 0)).toBe(facts.counts.judged);
     expect(verdicts).not.toContain('unfinished');
-    expect(html).toContain('<dt>Survivors judged</dt><dd>3</dd>');
+    expect(html).toContain('<dt>Survivors judged</dt><dd>21</dd>');
+  });
+
+  it('adds word breaks to notice and bug headings without changing the name text', () => {
+    const facts = fixture('good');
+    const [item, ...rest] = facts.shipping;
+    const [outcome] = facts.outcomes;
+    if (!item?.detail || !outcome) throw new Error('Missing heading fixtures');
+    const name = 'roundToNearestMinutes';
+    facts.shipping = [{ ...item, detail: { ...item.detail, function: name } }, ...rest];
+    facts.outcomes = [{ ...outcome, key: `src/${name}/index.ts:1`, verdict: 'possible-bug' }];
+    const html = renderPage(facts);
+    for (const section of [region(html, '<h2>Deaths</h2>', '</section>'), region(html, '<section id="possible-bugs">', '</section>')]) {
+      const heading = region(section, '<h3>', '</h3>');
+      expect(heading).toBe('round<wbr>To<wbr>Nearest<wbr>Minutes');
+      // A wbr is an empty element: it adds neither a space nor a hidden character to the text.
+      expect(heading.replaceAll('<wbr>', '')).toBe(name);
+    }
   });
 
   it('renders backticks as safe inline code and Markdown table rows as prose, including in bugs', () => {
@@ -777,7 +800,7 @@ describe('the night edition', () => {
       receipts: [{ id, command: 'vitest', result: 'reproduced', exitCode: 1, output, upstreamStatus: 'upstream not checked' }] }] });
     const summary = (html: string) => region(html, '<section id="possible-bugs">', '</section>');
     const html = renderBug('AssertionError\n\nExpected: "<&>"\nReceived: 42\n');
-    expect(summary(html)).toContain('Expected <code>&quot;&lt;&amp;&gt;&quot;</code>, got <code>42</code>.');
+    expect(summary(html)).toContain('Expected <code><span class="assertion-piece">&quot;&lt;&amp;&gt;&quot;</span></code>, got <code>42</code>.');
     expect(summary(html)).toContain(`<a href="#receipt-${id}">Run receipt</a>`);
     expect(summary(html)).toContain('<h2>Possible bugs</h2><p class="note" id="bug-confirmation">Not confirmed by the maintainers.</p>');
     expect(summary(html)).toContain('The upstream check did not finish for 1 of 1 finding.');
@@ -788,8 +811,11 @@ describe('the night edition', () => {
     expect(receipts).not.toContain(`Run receipt ${id}</summary>`);
     expect(summary(renderBug('AssertionError: expected 1 to be 2'))).toContain('Expected <code>2</code>, got <code>1</code>.');
     expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain('Expected <code>[2]</code>, got <code>[1]</code>.');
-    expect(summary(renderBug('Expected: [ "2026-12-22T03:00:00Z", ]\nReceived: "[ 1, ]"')))
-      .toContain('Expected <code>[&quot;<span class="date-value">2026-12-22T03:00:00Z</span>&quot;]</code>, got <code>&quot;[ 1, ]&quot;</code>.');
+    expect(summary(renderBug('Expected: [ "1994-12-30T03:00:00Z", "1994-12-31T03:00:00Z", ]\nReceived: 1994-12-30T04:00:00Z')))
+      .toContain('Expected <code>[<span class="assertion-piece">&quot;1994-12-30T03:00:00Z&quot;,</span> <span class="assertion-piece">&quot;1994-12-31T03:00:00Z&quot;]</span></code>, got <code><span class="assertion-piece">1994-12-30T04:00:00Z</span></code>.');
+    expect(summary(renderBug(`Expected: [${String.raw`"has \"quotes\"", 'another value'`}]\nReceived: 0`)))
+      .toContain(String.raw`[<span class="assertion-piece">&quot;has \&quot;quotes\&quot;&quot;,</span> <span class="assertion-piece">&#39;another value&#39;]</span>`);
+    expect(html).toContain('.assertion-piece{display:inline-block;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}');
     for (const output of ['TypeError: something broke', 'Expected: 1', 'Expected: [ …(2) ]\nReceived: 2',
       'Expected: 1\nReceived: 2\nExpected: 3\nReceived: 4', '- Expected\n+ Received\n\n- 2\n']) {
       const unreadable = renderBug(output);
@@ -808,7 +834,7 @@ describe('the night edition', () => {
     expect(table).not.toContain('(by shipment)');
     expect(table).toContain('<code>add</code><br>accepts <code>Date</code>');
     expect(table).toContain('<a href="https://example.test/pull/2">PR #2</a></span><br>SonarQube failed');
-    expect(table).toContain('<th scope="col">Pull request</th>');
+    expect(table).toContain('<th scope="col">PR</th>');
   });
 
   it('orders deaths by shipment kills, keeping ties in shift order', () => {
@@ -836,19 +862,24 @@ describe('the night edition', () => {
     if (!base) throw new Error('Missing outcome fixture');
     const known = 'https://example.test/pull/32';
     const related = 'https://example.test/pull/33';
-    facts.knownIssues = [{ function: 'same', url: known, note: 'The same failure.' },
-      { function: 'related', url: related, note: 'Another report about the function.' }];
+    facts.knownIssues = [{ function: 'eachHourOfInterval', url: known, note: 'The same failure.' },
+      { function: 'eachHourOfInterval', url: related, note: 'Another report about the function.' },
+      { function: 'anotherFunction', url: known, note: 'A different function in the same report.' }];
     facts.outcomes = Array.from({ length: 3 }, (_, i) => {
       const id = `${String(i + 1).repeat(64)}-1`;
       const upstreamStatus = i === 0 ? 'checked' : 'upstream not checked';
-      return { ...base, key: `finding-${String(i)}`, label: i === 0 ? 'same' : 'related',
+      return { ...base, key: `finding-${String(i)}`, label: i === 0 ? 'eachHourOfInterval' : 'related',
         ...(i === 0 ? { verdict: 'known-upstream' as const, upstream: known } : { verdict: 'bug' as const }),
         receiptId: id, receipts: [{ id, command: 'vitest', result: 'reproduced', exitCode: 1, output: 'Assertion failed', upstreamStatus }] };
     });
     const html = renderPage(facts);
     const bugs = region(html, '<section id="possible-bugs">', '</section>');
-    expect(bugs).toContain(`href="${related}">Related upstream report</a>`);
-    expect(bugs).toContain(`href="${known}">Known bug, reported upstream</a>`);
+    const upstream = region(bugs, '<h3>Known upstream</h3><ul>', '</ul>');
+    expect(upstream.match(/<li>/g)).toHaveLength(1);
+    expect(upstream).toContain(`<li>eachHourOfInterval — <a href="${known}">Known bug, reported upstream</a>`);
+    const reports = region(bugs, '<h3>Related reports</h3><ul>', '</ul>');
+    expect(reports).toContain(`eachHourOfInterval — <a href="${related}">Related upstream report</a>`);
+    expect(reports).toContain('anotherFunction — Related upstream report. A different function in the same report.');
     expect(bugs.split(`href="${known}"`)).toHaveLength(2);
     expect(bugs).not.toContain(`href="${related}">Known bug`);
     const note = 'The upstream check did not finish for 2 of 3 findings.';

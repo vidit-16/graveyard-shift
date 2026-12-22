@@ -7,7 +7,7 @@ import { isNightShift } from './edition.js';
 import type { Facts } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
 import { css } from './page-style.js';
-import { assertionValue, assertionValues, inlineCode, plainRows, prose, period, tableCells } from './page-text.js';
+import { assertionValue, assertionValues, functionHeading, inlineCode, plainRows, prose, period, tableCells } from './page-text.js';
 import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
@@ -166,7 +166,7 @@ function deaths(facts: Facts, night: boolean) {
       : index % 3 === 2 ? `On ${dated}${where ? `,${where},` : ','} a small bug.` : opening;
     const others = killCount(item) - 1;
     const burial = others > 0 ? ` Buried with ${counted(others, 'other')}.` : '';
-    return `<article class="notice"><h3>${prose(name)}</h3><p>${obituary} Survived every existing test.${burial}</p><p class="mutation">${text}</p><code class="notice-source" tabindex="0">${code}</code>
+    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>${obituary} Survived every existing test.${burial}</p><p class="mutation">${text}</p><code class="notice-source" tabindex="0">${code}</code>
 <p class="proof">${remembrance}${index === 0 ? '' : `${prLink(item)} · `}SonarQube ${gate}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}${index === 0 ? `. In lieu of flowers, review ${prLink(item)}.` : ''}</p></article>`;
   });
   const next = whatsNext(facts, night);
@@ -253,7 +253,7 @@ const verdictLabels = {
 } satisfies Record<Facts['outcomes'][number]['verdict'], string>;
 
 const plainVerdicts = {
-  approved: 'new test written and approved', covered: 'caught by another new test', equivalent: 'harmless, no difference',
+  approved: 'new test written', covered: 'caught by another new test', equivalent: 'harmless, no difference',
   unrealistic: 'no realistic use', 'possible-bug': 'possible bug, not settled', bug: 'possible bug',
   'known-upstream': 'known bug, reported upstream', 'not-a-bug': 'not a bug', 'needs-maintainer': 'needs a maintainer to decide',
   'not-reproduced': 'reported bug did not reproduce', disputed: 'still disputed', stubborn: 'no test passed verification',
@@ -486,14 +486,11 @@ function possibleBugs(facts: Facts) {
   for (const issue of published) {
     const settled = facts.outcomes.some((outcome) => outcome.verdict === 'known-upstream' &&
       outcome.upstream === issue.url && bugName(outcome) === issue.function && hasBugProof(outcome));
+    if (settled) continue;
     const label = 'Related upstream report';
     const note = prose(period(plainRows(issue.note)));
-    if (settled) {
-      upstream.push(`${prose(issue.function)} — ${note}`);
-    } else {
-      related.push(`${prose(issue.function)} — ${linked.has(issue.url) ? label : link(issue.url, label)}. ${note}`);
-      linked.add(issue.url);
-    }
+    related.push(`${prose(issue.function)} — ${linked.has(issue.url) ? label : link(issue.url, label)}. ${note}`);
+    linked.add(issue.url);
   }
   const briefs = bugsNeedingAttention(facts).map(({ outcome, index }) => {
     const { key, verdict, when, promise, reviewerReason, reason } = outcome;
@@ -508,7 +505,7 @@ function possibleBugs(facts: Facts) {
     const expected = promise ?? legacyPromise;
     const fromTable = expected && tableCells(expected);
     const docsSay = fromTable ? 'The docs&#39; table says:' : 'The docs say:';
-    return `<article aria-describedby="bug-confirmation"><h3>${prose(bugName(outcome))}</h3>${status ? `<p>${status}.</p>` : ''}${context ? `<p>When: ${prose(period(plainRows(context)))}</p>` : ''}${short ? `<p>${prose(short)}</p>` : ''}
+    return `<article aria-describedby="bug-confirmation"><h3>${functionHeading(bugName(outcome))}</h3>${status ? `<p>${status}.</p>` : ''}${context ? `<p>When: ${prose(period(plainRows(context)))}</p>` : ''}${short ? `<p>${prose(short)}</p>` : ''}
 ${values ? `<p>Expected ${assertionValue(values.expected)}, got ${assertionValue(values.received)}.</p>` : ''}${expected ? `<p>${docsSay} ${prose(period(plainRows(expected)))}</p>` : ''}
 <p>${proof.link || (older ? `<a href="#older-claim-${String(index)}">Archived claim</a> (no run receipt).` : 'No run receipt recorded.')}</p></article>`;
   });
@@ -532,7 +529,7 @@ function newTests(facts: Facts) {
   const size = Math.ceil(rows.length / Math.min(3, Math.ceil(rows.length / 4)));
   const tables = [];
   for (let i = 0; i < rows.length; i += size) {
-    tables.push(`<table aria-label="New tests, part ${String(tables.length + 1)}"><thead><tr><th scope="col">Function and test</th><th scope="col">Pull request</th></tr></thead><tbody>${rows.slice(i, i + size).join('\n')}</tbody></table>`);
+    tables.push(`<table aria-label="New tests, part ${String(tables.length + 1)}"><thead><tr><th scope="col">Function and test</th><th scope="col">PR</th></tr></thead><tbody>${rows.slice(i, i + size).join('\n')}</tbody></table>`);
   }
   return `<section><h2>The new tests</h2><p>${String(shipped.filter(({ gate }) => gate === 'passed').length)} of ${String(shipped.length)} passed SonarQube.</p><div class="test-tables">${tables.join('\n')}</div></section>`;
 }
