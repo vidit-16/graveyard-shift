@@ -27,11 +27,18 @@ The crew ran from 00:16:10 to 06:39:15 on 22 December 2026, with nobody touching
 
 Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2026-12-21.md). Files are named after the evening the shift belongs to.
 
+**A real rejection from the log:** `eachDayOfInterval`
+
+- **01:24:** the Reviewer rejected a test. It only worked with a contrived input that no real caller would use.
+- **01:25:** the Writer tried again and came back with a possible bug: when the clocks go back over midnight, the function can return one day too many. It included a failing run.
+- **01:27:** the Reviewer accepted it as a possible bug. date-fns maintainers haven't confirmed it.
+
 **What went wrong that night**
 
 - **Not everything was reached.** The scan found 276 missed changes. 196 were never started.
 - **Two were left unfinished**, in `startOfISOWeekYear` and `getISOWeekYear`. The Writer used all its model requests searching for a date that would tell the two versions apart. It gets more requests now; that night it had 12.
 - **The upstream check failed all night.** Before calling something a bug, the crew looks for existing reports on GitHub. GitHub rejected the search, so the report says "upstream not checked". Checked by hand the next day, some findings were already known. The search is fixed now.
+- **The Reviewer was inconsistent.** At 05:20 it approved a test for `isThisMonth` that shifts the clock by 6 hours. It had rejected the same trick in `isThisISOWeek` at 05:10, and rejected it again in `isThisYear` at 05:45 and `isToday` at 05:51.
 - **GitHub returned HTTP 503 twice** at 03:33 and 03:34. The crew waited, retried, and opened the PRs.
 - **The network dropped for 6 seconds** at 05:42. The crew waited for it to come back.
 
