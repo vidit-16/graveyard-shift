@@ -220,7 +220,8 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
           '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
           ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual',
             '--deny-tool', 'shell', '--deny-tool', 'cargo_verify', '--deny-tool', 'cargo_refresh_facts']),
-          '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : '12', '--no-subagents', '--ephemeral', '-C', cwd],
+          '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : role === 'writer' ? '20' : '12',
+          '--no-subagents', '--ephemeral', '-C', cwd],
         cwd,
       });
     } catch (error) {

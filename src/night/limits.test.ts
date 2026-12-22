@@ -268,7 +268,9 @@ describe('provider pauses', () => {
     } finally { journal.close(); }
   });
 
-  it.each(['reviewer', 'reporter', 'health', 'writer'] as const)('sets tool permissions for %s', async (role) => {
+  it.each([
+    ['reviewer', '12'], ['reporter', '12'], ['health', '1'], ['writer', '20'],
+  ] as const)('sets tool permissions and model-request limits for %s', async (role, maxRequests) => {
     let hooks = '';
     const capture = vi.fn<CaptureRunner['capture']>(({ args }) => {
       hooks = readFileSync(args[args.indexOf('--hooks-config') + 1] ?? '', 'utf8');
@@ -284,6 +286,7 @@ describe('provider pauses', () => {
     expect(args.flatMap((flag, i) => flag === '--deny-tool' ? [args[i + 1]] : [])).toEqual(
       role === 'writer' ? [] : ['shell', 'cargo_verify', 'cargo_refresh_facts']);
     expect(args[args.indexOf('--timeout') + 1]).toBe(role === 'health' ? '15' : '180');
+    expect(args[args.indexOf('--max-model-requests') + 1]).toBe(maxRequests);
     expect(args[1]).toContain('read-only copies of related packages in .graveyard-reference/ when present. Use relative paths and never search outside this folder.');
     if (role !== 'writer') expect(args[args.indexOf('--mode') + 1]).toBe('ask');
     else expect(args).not.toContain('--mode');

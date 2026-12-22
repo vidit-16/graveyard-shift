@@ -79,7 +79,7 @@ describe('Writer', () => {
         '-p', expect.stringContaining('the prompt\n\nEverything you need is in this folder'),
         '--hooks-config', expect.stringMatching(/hooks\.json$/), '--build-provider-profile', 'test-profile', '--build-base-model', 'test-model',
         '--reasoning-effort', 'high', '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
-        '--access', 'workspace', '--timeout', '180', '--max-model-requests', '12', '--no-subagents', '--ephemeral', '-C', dir,
+        '--access', 'workspace', '--timeout', '180', '--max-model-requests', '20', '--no-subagents', '--ephemeral', '-C', dir,
       ] });
       expect(readFileSync(join(attemptDir, 'stdout.json'), 'utf8')).toBe(stdout);
       expect(readFileSync(join(attemptDir, 'stderr.log'), 'utf8')).toBe('progress\n');
