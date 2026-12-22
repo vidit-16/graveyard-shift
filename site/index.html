@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Graveyard Shift — Your tests pass. Would they catch a bug?</title>
+  <title>Graveyard Shift: Your tests pass. Would they catch a bug?</title>
   <meta name="description" content="Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Your tests pass. Would they catch a bug?">
@@ -29,7 +29,7 @@
         <h1>Your tests pass. Would they catch a bug?</h1>
         <p class="standfirst">Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them.</p>
         <div class="links intro-links">
-          <a class="primary" href="official/report-2026-12-21.html">Read the morning report</a>
+          <a class="primary" href="official/report-2026-12-21-newspaper.html">Read the morning report</a>
           <a href="https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-21">See the 19 pull requests</a>
         </div>
       </div>
@@ -37,8 +37,8 @@
       <section class="example">
         <h2>One changed sign, and nobody noticed</h2>
         <p>date-fns has a function, <code>differenceInDays</code>, that counts full days between two dates. The crew changed one minus to a plus:</p>
-        <pre class="diff" tabindex="0"><code><span>- laterDate.getMinutes() - earlierDate.getMinutes() ||</span>
-<span>+ laterDate.getMinutes() + earlierDate.getMinutes() ||</span></code></pre>
+        <pre class="diff" tabindex="0"><code><span class="code-line">- laterDate.getMinutes() <span class="diff-tail"><strong>-</strong> earlierDate.getMinutes() ||</span></span>
+<span class="code-line">+ laterDate.getMinutes() <span class="diff-tail"><strong>+</strong> earlierDate.getMinutes() ||</span></span></code></pre>
         <div class="results">
           <div>
             <h3>The existing tests</h3>
@@ -47,7 +47,7 @@
           </div>
           <div>
             <h3>The new test, on the broken code</h3>
-            <p class="verdict">Fails</p>
+            <p class="verdict fails">Fails</p>
             <p><code>expected 1 to be +0</code></p>
           </div>
           <div>
@@ -57,21 +57,26 @@
           </div>
         </div>
         <p><strong>The new test:</strong></p>
-        <pre tabindex="0"><code>it("does not count a day one minute short", () =&gt; {
-  const result = differenceInDays(
-    new Date(2014, 8 /* Sep */, 5, 12, 29),
-    new Date(2014, 8 /* Sep */, 4, 12, 30),
-  );
-  expect(result).toBe(0);
-});</code></pre>
-        <p>The crew wrote it at night and opened it as <a href="https://github.com/vidit-16/date-fns/pull/35">pull request #35</a>. I merged it the next day.</p>
+        <div class="test-layout">
+          <pre tabindex="0"><code><span class="code-line">it("does not count a day one minute short", () =&gt; {</span>
+<span class="code-line">  const result = differenceInDays(</span>
+<span class="code-line">    new Date(2014, 8 /* Sep */, 5, 12, 29),</span>
+<span class="code-line">    new Date(2014, 8 /* Sep */, 4, 12, 30),</span>
+<span class="code-line">  );</span>
+<span class="code-line">  expect(result).toBe(0);</span>
+<span class="code-line">});</span></code></pre>
+          <p>The crew wrote it at night and opened it as <a href="https://github.com/vidit-16/date-fns/pull/35">pull request #35</a>. I merged it the next day.</p>
+        </div>
       </section>
 
       <section class="report" aria-labelledby="report">
         <h2 id="report">What you wake up to</h2>
         <div class="report-layout">
           <p>A one-page report of the night: what was caught, what needs you, and what went wrong. Next to it, one pull request per file, and they only add tests.</p>
-          <a class="report-picture" href="official/report-2026-12-21.html"><img src="report-top.png" alt="Top of the morning report for the night of 21 December 2026"></a>
+          <figure class="report-picture">
+            <a href="official/report-2026-12-21-newspaper.html"><img src="report-top.png" alt="Top of the morning report for the night of 21 December 2026"></a>
+            <figcaption>Laid out again on 22 December from the same saved data.</figcaption>
+          </figure>
           <div class="report-links">
             <a href="official/report-2026-12-21.html">The official report, exactly as the crew wrote it</a>
             <a href="bug-findings-2026-12-22.html">My notes on the possible bugs, checked 22 December</a>
@@ -121,10 +126,10 @@
         <h2 id="run">Run it</h2>
         <p>Try it in 3 minutes, with no keys or accounts:</p>
         <div class="run-layout">
-          <pre tabindex="0"><code>git clone https://github.com/vidit-16/graveyard-shift.git
-cd graveyard-shift
-npm ci
-npm run demo</code></pre>
+          <pre tabindex="0"><code><span class="code-line">git clone https://github.com/vidit-16/graveyard-shift.git</span>
+<span class="code-line">cd graveyard-shift</span>
+<span class="code-line">npm ci</span>
+<span class="code-line">npm run demo</span></code></pre>
           <div>
             <p>You need Git and Node.js 22.18 or newer. The demo uses recorded model replies and opens no pull requests.</p>
             <p><strong>On your own repo.</strong> It supports TypeScript with Vitest today. Sign Tirion in to two model providers, add a file for your repo in <code>targets/</code>, then run <code>npm run night -- --for 30m</code>. <a href="https://github.com/vidit-16/graveyard-shift#run-the-real-crew">The README has the full steps</a>.</p>

@@ -51,14 +51,17 @@ h3 { font-size: clamp(1.18rem, 2vw, 1.4rem); }
 
 section { margin-block-start: clamp(1.75rem, 4vw, 2.8rem); }
 
-/* Give prose links a full-height target without splitting short labels. */
 a {
+  color: inherit;
+  text-underline-offset: .16em;
+}
+
+/* Keep standalone targets large without changing the line height in prose. */
+.skip, .edition-nav a, .links a, .report-links a, .report-picture a {
   display: inline-block;
   max-inline-size: 100%;
   min-block-size: 44px;
   padding-block: .625rem;
-  color: inherit;
-  text-underline-offset: .16em;
 }
 
 a:hover { color: var(--red); }
@@ -142,21 +145,28 @@ code { font-family: Consolas, Menlo, "Liberation Mono", monospace; font-size: 1r
 pre {
   min-inline-size: 0;
   max-inline-size: 100%;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  white-space: normal;
   padding: .65rem .8rem;
   margin-block: .55rem;
   background: var(--wash);
   border-inline-start: 3px solid var(--hair);
 }
 
-.diff {
-  border-inline-start-color: var(--red);
-  font-weight: bold;
+pre code { font-size: clamp(13px, 1.8vw, 1rem); }
+
+.code-line {
+  display: block;
+  padding-inline-start: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
 }
 
-.diff code { font-size: clamp(1rem, 2.2vw, 1.45rem); }
-.diff span:first-child, .verdict { color: var(--red); }
+.diff { border-inline-start-color: var(--red); }
+.diff code { font-size: 13px; }
+.diff .code-line { max-inline-size: 35ch; white-space: normal; }
+/* Wrap the operation as one unit without adding a break to the code text. */
+.diff-tail { display: inline-block; text-indent: 0; white-space: nowrap; }
+.diff strong { color: var(--red); text-decoration: underline; }
 
 .results {
   display: grid;
@@ -169,6 +179,7 @@ pre {
 
 .results > div + div { border-inline-start: 1px solid var(--hair); padding-inline-start: .85rem; }
 .verdict { font-weight: bold; margin-block: .25rem; }
+.verdict.fails { color: var(--red); }
 
 .report-layout {
   display: grid;
@@ -179,8 +190,10 @@ pre {
 }
 
 .report-layout > p { grid-area: copy; }
-.report-picture { grid-area: picture; align-self: start; justify-self: start; padding: 0; }
+.report-picture { grid-area: picture; align-self: start; justify-self: start; margin: 0; }
+.report-picture a { padding: 0; vertical-align: top; }
 .report-picture img { display: block; max-inline-size: 100%; max-block-size: 24rem; border: 1px solid var(--hair); }
+.report-picture figcaption { margin-block-start: .25rem; color: var(--soft); }
 .report-links { grid-area: links; align-self: start; display: grid; justify-items: start; }
 
 .trust-layout {
@@ -200,7 +213,8 @@ pre {
   font-weight: bold;
   font-size: 3.55rem;
   line-height: .8;
-  padding: .08em .09em 0 0;
+  padding-block-start: .08em;
+  margin-inline-end: -.04em;
 }
 
 .trust-layout ul { border-inline-start: 1px solid var(--hair); padding-inline-start: 1.6rem; }
@@ -240,8 +254,13 @@ footer {
 .notes th:first-child { inline-size: 25%; }
 .notes th:nth-child(2) { inline-size: 19%; }
 
+@media (min-width: 768px) {
+  .diff code { font-size: clamp(1rem, 2.2vw, 1.45rem); }
+  .diff .code-line { max-inline-size: none; padding-inline-start: 0; text-indent: 0; }
+}
+
 @media (min-width: 64rem) {
-  .run-layout {
+  .run-layout, .test-layout {
     display: grid;
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     align-items: start;
@@ -249,7 +268,8 @@ footer {
     margin-block-start: .55rem;
   }
 
-  .run-layout pre { margin: 0; }
+  .test-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .run-layout pre, .test-layout pre { margin: 0; }
 }
 
 @media (max-width: 40rem) {

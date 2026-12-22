@@ -2,7 +2,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const site = new URL('../site/', import.meta.url);
-const pages = readdirSync(site).filter((name) => name.endsWith('.html'));
+const newspaper = 'official/report-2026-12-21-newspaper.html';
+const pages = [...readdirSync(site).filter((name) => name.endsWith('.html')), newspaper];
 
 // Scan the authored static markup, ignoring comments and keeping quoted attribute values intact.
 function tags(html: string) {
@@ -30,8 +31,17 @@ describe('static site', () => {
     const markup = tags(html);
     expectNoWindowsPath(html);
 
+    const styles = markup.filter((tag) => tag.name === 'style');
+    if (name === newspaper) {
+      const blocks = Array.from(html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<style\b(?:"[^"]*"|'[^']*'|[^'"<>])*>([\s\S]*?)<\/style\s*>/gi));
+      expect(blocks).toHaveLength(styles.length);
+      for (const [, css = ''] of blocks) expectSelfContainedCss(css);
+    } else {
+      expect(styles).toHaveLength(0);
+    }
+
     for (const tag of markup) {
-      expect(['base', 'script', 'style', 'iframe', 'embed', 'object']).not.toContain(tag.name);
+      expect(['base', 'script', 'iframe', 'embed', 'object']).not.toContain(tag.name);
       expect(tag.attrs.get('http-equiv')?.toLowerCase()).not.toBe('refresh');
       for (const [attr, raw] of tag.attrs) {
         expect(attr).not.toMatch(/^(?:on|ping$|srcset$|imagesrcset$|xlink:href$)/i);
