@@ -12,6 +12,7 @@ import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
 import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
 import { admissionMarker, resultMarker, type SurvivorResult } from '../night/queue.js';
+import { settledBreakdown, settledStep, type SettledSurvivors } from '../night/settled.js';
 import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import type { ShipResult } from '../shipper/index.js';
 import type { KnownIssue } from '../scout/target.js';
@@ -443,9 +444,13 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const unknown = new Set(prior?.unknown);
   const closedKeys = new Set(prior?.closedSurvivors);
   const leftAlone = [...closedKeys].filter((key) => keys.has(key) && !priorKeys.has(key) && !unknown.has(key) && !seen.has(key) && !admitted.has(key));
-  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key));
-  const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   const shippedMutants = new Set(resolvedShips.flatMap(({ base, survivors: items }) => items.map((key) => JSON.stringify([base, key]))));
+  const settled = find(childSteps, settledStep) as SettledSurvivors | undefined;
+  // Credit actual work and PR coverage first if the same key appears in both records.
+  const skipped = new Map(settled?.skipped.filter(({ key }) => keys.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key) &&
+    !admitted.has(key) && !judged.has(key) && !shippedMutants.has(JSON.stringify([sha, key]))).map((entry) => [entry.key, entry]));
+  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key) && !skipped.has(key));
+  const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   const testCounts = shipping.flatMap(({ detail }) => detail.addedTests === null ? [] : [detail.addedTests]);
   const lineCounts = shipping.flatMap(({ detail }) => detail.addedLines === null ? [] : [detail.addedLines]);
   const ranking = savedRanking(stateDir, target, sha);
@@ -465,5 +470,6 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       addedLines: lineCounts.length === shipping.length ? lineCounts.reduce((sum, n) => sum + n, 0) : null,
       judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
       coveredByPriorPR: priorKeys.size, ...(prior?.closedSurvivors ? { leftAloneByClosedPR: leftAlone.length } : {}),
+      ...(settled ? { settledEarlier: skipped.size, settledEarlierByVerdict: settledBreakdown([...skipped.values()]) } : {}),
       unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

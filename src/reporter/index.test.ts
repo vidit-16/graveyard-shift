@@ -8,6 +8,7 @@ import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { chatgptSignOut } from '../night/login.test-support.js';
 import { parseNightSettings } from '../night/settings.js';
+import { settledStep } from '../night/settled.js';
 import { nightDate, nightLabel } from '../scout/log.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { CaptureRunner } from '../scout/runner.js';
@@ -414,32 +415,51 @@ describe('morning report', () => {
     const child = await openScoutJournal(stateDir, 'night-phase:demo', shift.date);
     const scout = await openScoutJournal(stateDir, 'scout:demo', 'base');
     try {
-      const items: Survivor[] = ['open', 'merged', 'closedA', 'closedB', 'unknown', 'unreached'].map((name) => ({
+      const items: Survivor[] = ['open', 'merged', 'closedA', 'closedB', 'unknown', 'unreached', 'settledA', 'settledB'].map((name) => ({
         file: `src/${name}/index.ts`, line: 1, column: 1, endLine: 1, endColumn: 2, mutatorName: 'ArithmeticOperator',
         replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived',
       }));
-      const [open, merged, closedA, closedB, unknown, unreached] = items.map(survivorKey);
-      if (!open || !merged || !closedA || !closedB || !unknown || !unreached) throw new Error('Missing coverage fixtures');
+      const [open, merged, closedA, closedB, unknown, unreached, settledA, settledB] = items.map(survivorKey);
+      if (!open || !merged || !closedA || !closedB || !unknown || !unreached || !settledA || !settledB) throw new Error('Missing coverage fixtures');
       await nightStep(scout, 'batch:one', () => items);
       await nightStep(child, 'scout', () => ({ sha: 'base', batchIds: ['batch:one'] }));
       const legacy = { open: [open], merged: [merged], closed: ['https://github.com/owner/fork/pull/1'], unknown: [unknown] };
       await nightStep(child, 'prior-coverage', () => legacy);
       const old = await collectEvidence(stateDir, 'demo', shift);
-      expect(old.counts).toMatchObject({ coveredByPriorPR: 2, neverReached: 3 });
+      expect(old.counts).toMatchObject({ coveredByPriorPR: 2, neverReached: 5 });
       expect(old.counts).not.toHaveProperty('leftAloneByClosedPR');
       const oldFacts: Facts = { ...old, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
       expect(renderReport(oldFacts)).not.toContain('left alone because you closed');
 
       await nightStep(child, 'prior-coverage-v2', () => ({ ...legacy, closed: [], closedSurvivors: [closedA, closedB, closedA, open, unknown, 'not-in-scan'] }));
+      writeFileSync(join(stateDir, 'analysis.json'), JSON.stringify({ target: 'demo', sha: 'base', source: 'churn-and-mutation', survivors: { [settledA]: 100 } }));
+      const legacyEvidence = await collectEvidence(stateDir, 'demo', shift);
+      const legacyFacts = { ...oldFacts, ...legacyEvidence };
+      expect(legacyEvidence.counts).not.toHaveProperty('settledEarlier');
+      expect(legacyEvidence.counts).not.toHaveProperty('settledEarlierByVerdict');
+      expect(legacyEvidence.next?.file).toBe('src/settledA/index.ts');
+      expect(renderReport(legacyFacts)).toContain('2 survivors left alone because you closed their pull requests.');
+      expect(renderReport(legacyFacts)).not.toContain('earlier night had already settled');
+      expect(renderPage(legacyFacts)).not.toMatch(/earlier night had already settled|left alone because you closed/);
+      await nightStep(child, settledStep, () => ({ skipped: [
+        { key: settledA, verdict: 'equivalent' }, { key: settledB, verdict: 'disputed' },
+        { key: closedA, verdict: 'equivalent' }, { key: open, verdict: 'equivalent' }, { key: unknown, verdict: 'equivalent' },
+      ], changed: [unreached] }));
       const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
       await runReporter(cwd, settings, child, shift, runner);
       const path = join(cwd, 'runs', `report-${nightLabel(shift.date, 'demo')}`);
       const facts = JSON.parse(readFileSync(`${path}.json`, 'utf8')) as Facts;
-      expect(facts.counts).toMatchObject({ coveredByPriorPR: 2, leftAloneByClosedPR: 2, neverReached: 1, started: 0 });
+      expect(facts.counts).toMatchObject({ coveredByPriorPR: 2, leftAloneByClosedPR: 2, neverReached: 1, started: 0, judged: 0, killed: 0,
+        settledEarlier: 2, settledEarlierByVerdict: { equivalent: 1, disputed: 1 } });
+      expect(facts.outcomes).toEqual([]);
       expect(facts.outstanding).toEqual([unreached]);
+      expect(facts.next?.file).toBe('src/unreached/index.ts');
       const markdown = readFileSync(`${path}.md`, 'utf8');
       expect(markdown).toContain('2 survivors already covered by an open PR');
-      expect(markdown).toContain('2 survivors left alone because you closed their pull requests.');
+      const closed = '2 survivors left alone because you closed their pull requests.';
+      const settled = '2 survivors skipped because the earlier night had already settled them (1 equivalent, 1 disputed).';
+      expect(markdown).toContain(`${closed}\n\n${settled}`);
+      expect(readFileSync(`${path}.html`, 'utf8')).toContain(`${closed}</td></tr>\n<tr><th scope="row">Settled earlier</th><td>${settled}`);
     } finally { child.close(); scout.close(); }
   }, 30_000);
 

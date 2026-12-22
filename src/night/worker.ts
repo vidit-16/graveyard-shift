@@ -20,6 +20,7 @@ import { pauseHistory, planCalls, signInDeferred } from './limits.js';
 import { networkInterval, probeNetwork, trackNetwork } from './network.js';
 import { checkModelHealth, ModelInterruption } from '../tirion.js';
 import { roundQueue } from './queue.js';
+import { settledSurvivors } from './settled.js';
 import { prepareNightFacts, type Timing } from './time.js';
 import { accountTracker, modelAttention, remoteAttention, remoteAttentionMarker, type AccountSignal, type RemoteAccount } from './attention.js';
 
@@ -88,9 +89,11 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const queue = await roundQueue(journal, job, Date.now, plan);
   // Replay Hunt before waiting: its journal identifies the pending review, if any.
   const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs, undefined, job.earlierCopies);
+  const settled = await settledSurvivors(cwd, settings, journal, job, sha, prior.excluded);
+  const excluded = new Set([...prior.excluded, ...(settled?.skipped.map(({ key }) => key) ?? [])]);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
-    { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority,
+    { night: job.shift.date, sha, excluded, admit: queue.admit, priority: queue.priority,
       earlierCopies: job.earlierCopies ?? [], onResult: queue.onResult, queuedPermission: queue.queuedPermission, recordTime: plan.recordTime });
   const remaining = unfinished.filter(({ key }) => queue.eligible(key)).length;
   if (!remaining || Date.now() >= job.shift.deadline) {

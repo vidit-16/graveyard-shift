@@ -8,7 +8,7 @@ import type { Facts, RejectionTime } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
 import { css, demoCss } from './page-style.js';
 import { assertionValue, assertionValues, functionHeading, inlineCode, noticeCode, operatorChange, plainRows, prose, period, storyTypography, tableCells } from './page-text.js';
-import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
+import { accountActions, clockFor, closedPRLine, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, settledEarlierLine, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
 const ist = 'Asia/Kolkata';
@@ -445,6 +445,12 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
   if (summary.leftAlone.length) rows.push(markupRow('Left alone', `${counted(summary.leftAlone.length, 'survivor')} left alone because no realistic use would show the difference.${more(summary.leftAlone.map((item) =>
     `${display(lineLocations(item.label))}: ${display(shortReason(item))}`), 3)}`));
   if (summary.disputed) rows.push(row('Disputed or waiting for review', `${counted(summary.disputed, 'survivor')} still needed a review or a decision.`));
+  const settled = settledEarlierLine(facts.counts);
+  if (settled) {
+    const closedPRs = closedPRLine(facts.counts.leftAloneByClosedPR);
+    if (closedPRs) rows.push(row('Closed pull requests', closedPRs));
+    rows.push(row('Settled earlier', settled));
+  }
   const shipped = facts.shipping.filter(closed);
   const player = playerOfTheMatch(shipped);
   if (player) rows.push(markupRow('Player of the match',

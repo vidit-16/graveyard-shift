@@ -1,6 +1,7 @@
 import { redactLocalPaths } from '../local-paths.js';
 import { redactSignInFile } from '../tirion.js';
 import { humanFix } from '../night/attention.js';
+import { settledDetail } from '../night/settled.js';
 import { counted, oneLine, previewedPRs } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
@@ -24,6 +25,15 @@ export const percent = (value: Score | null) => value?.percent === null || value
 export const clockFor = ({ timeZone }: Facts) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
 export const gateLabel = (gate: Gate) => gate.replaceAll('-', ' ');
 export const numberOrUnknown = (count: number | null | undefined) => count == null ? 'not recorded' : String(count);
+
+export function closedPRLine(count: number | undefined) {
+  return count ? `${counted(count, 'survivor')} left alone because you closed ${count === 1 ? 'its pull request' : 'their pull requests'}.` : '';
+}
+
+export function settledEarlierLine({ settledEarlier, settledEarlierByVerdict }: Facts['counts']) {
+  return settledEarlier === undefined ? ''
+    : `${counted(settledEarlier, 'survivor')} skipped because the earlier night had already settled ${settledEarlier === 1 ? 'it' : 'them'}${settledDetail(settledEarlierByVerdict ?? {})}.`;
+}
 
 function duration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -372,7 +382,7 @@ export function renderReport(facts: Facts): string {
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
-    counts.leftAloneByClosedPR ? `${counted(counts.leftAloneByClosedPR, 'survivor')} left alone because you closed ${counts.leftAloneByClosedPR === 1 ? 'its pull request' : 'their pull requests'}.` : '',
+    closedPRLine(counts.leftAloneByClosedPR), settledEarlierLine(counts),
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     `${demo ? `Mutants killed by approved tests: ${String(demo.killedKeys.length)}` :
       `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}`}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
