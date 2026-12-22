@@ -1,12 +1,12 @@
 import { humanFix } from '../night/attention.js';
 import { timedRoles } from '../night/time.js';
-import { counted, oneLine, previewedPRs } from '../scout/log.js';
+import { counted, oneLine } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import { bugVerdicts } from '../reviewer/bug.js';
 import { isNightShift } from './edition.js';
 import type { Facts, RejectionTime } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
-import { css } from './page-style.js';
+import { css, demoCss } from './page-style.js';
 import { assertionValue, assertionValues, functionHeading, inlineCode, plainRows, prose, period, tableCells } from './page-text.js';
 import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
@@ -126,7 +126,29 @@ function showSome(items: string[], first: number, format: (rows: string[]) => st
     ? `<details><summary>and ${String(items.length - first)} more${label ? ` ${label}` : ''}</summary>${format(items.slice(first))}</details>` : '');
 }
 
+function noticeSource(hole: Facts['holes'][number]) {
+  const { source, start, end } = mutationSpan(hole);
+  const prefix = hole.line === undefined ? '' : `${String(hole.line)} │ `;
+  const span = source.slice(start, end).trimEnd();
+  return `<code class="notice-source" tabindex="0">${prefix}${e(source.slice(0, start).trimStart())}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(end).trimEnd())}</code>`;
+}
+
+function demoDeaths(facts: Facts, night: boolean) {
+  const cards = facts.demo?.approvals?.flatMap(({ preview, holes }) => holes.map((hole) => {
+    const { functionName, file, line, testTitle } = hole;
+    const name = functionName ?? (file ? fileLabel(file) : hole.label);
+    const where = line === undefined ? '' : ` at line ${String(line)}`;
+    const test = testTitle ? `Caught by the test “${prose(oneLine(testTitle))}”.` : 'Caught by an approved test; the individual test name was not recorded.';
+    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>A small bug${where}, caught by an approved test.</p><p class="mutation">${test}</p>${noticeSource(hole)}
+<p class="proof">Preview only, no PR opened · ${inlineCode(preview)}</p></article>`;
+  })) ?? [];
+  const next = whatsNext(facts, night);
+  return cards.length ? `<section class="deaths"><h2>Deaths</h2><p>Before the demo, no test would notice if ${cards.length === 1 ? 'this line broke' : 'any of these lines broke'}.</p>${more(cards, 3, true)}${next}</section>`
+    : next ? `<div class="deaths">${next}</div>` : '';
+}
+
 function deaths(facts: Facts, night: boolean) {
+  if (facts.demo) return demoDeaths(facts, night);
   const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: facts.timeZone });
   const used = new Set<string>();
   const seen = new Set<string>();
@@ -150,10 +172,6 @@ function deaths(facts: Facts, night: boolean) {
     if (used.has(text) && hole.line !== undefined) text = sentenceFor(` at line ${String(hole.line)}`);
     for (let n = used.size + 1; used.has(text); n++) text = sentenceFor(` (notice ${String(n)})`);
     used.add(text);
-    const { source, start, end } = mutationSpan(hole);
-    const prefix = hole.line === undefined ? '' : `${String(hole.line)} │ `;
-    const span = source.slice(start, end).trimEnd();
-    const code = `${prefix}${e(source.slice(0, start).trimStart())}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(end).trimEnd())}`;
     const remembrance = notice === oldest ? `This line has been here since ${String(oldest.hole.year)}. ` : '';
     const gate = item.gate === 'failed' ? 'failed, see Needs you' : e(gateLabel(item.gate));
     const test = oneLine(hole.testTitle ?? '');
@@ -168,7 +186,7 @@ function deaths(facts: Facts, night: boolean) {
     const others = killCount(item) - 1;
     const burial = others > 0 ? ` Buried with ${counted(others, 'other')}.` : '';
     const pr = index === 0 ? `In lieu of flowers, review ${prLink(item)}.` : prLink(item);
-    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>${obituary} Survived every existing test.${burial}</p><p class="mutation">${text}${testName}</p><code class="notice-source" tabindex="0">${code}</code>
+    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>${obituary} Survived every existing test.${burial}</p><p class="mutation">${text}${testName}</p>${noticeSource(hole)}
 <p class="proof">${remembrance}${pr}${item.gate === 'passed' ? '' : ` · SonarQube ${gate}`}</p></article>`;
   });
   const proof = notices.map(({ item }) => {
@@ -181,7 +199,10 @@ function deaths(facts: Facts, night: boolean) {
 }
 
 export function frontStory(facts: Facts) {
-  if (facts.demo) return { headline: `${previewedPRs(facts.demo.previews.length)}.` };
+  if (facts.demo) {
+    const killed = facts.demo.killedKeys.length;
+    return { headline: killed ? `${counted(killed, 'mutant')} caught.` : 'No mutants caught.' };
+  }
   const n = facts.shipping.length;
   if (facts.counts.killed) return { headline: `${counted(facts.counts.killed, 'mutant')} buried.` };
   if (n) return { headline: `${counted(n, 'test PR')} opened.` };
@@ -306,6 +327,7 @@ function interruptions(facts: Facts) {
 }
 
 export function standfirst(facts: Facts, night = isNightShift(facts)) {
+  if (facts.demo) return `Demo: ${counted(facts.demo.previews.length, 'pull request')} previewed, none opened.`;
   const wickets = survivorScorecard(facts).notKilled;
   const escaped = wickets === 1 ? 'One got away' : wickets > 1 ? `${String(wickets)} got away` : '';
   const { neverReached } = facts.counts;
@@ -430,7 +452,7 @@ function whatsNext(facts: Facts, night: boolean) {
   const remaining = facts.outstanding.length;
   if (!remaining) return '';
   const next = facts.next;
-  return `<p class="next"><strong>What's next:</strong> ${counted(remaining, 'survivor')} left.${next ? ` The next ${night ? 'night' : 'shift'} starts with <code>${e(next.file)}</code>, ranked by ${prose(next.rankedBy)}.` : ''}</p>`;
+  return `<p class="next"><strong>What's next:</strong> ${counted(remaining, 'survivor')} left.${next ? ` The next ${night ? 'night' : 'shift'} starts with <code>${e(next.file)}</code>${facts.demo ? '' : `, ranked by ${prose(next.rankedBy)}`}.` : ''}</p>`;
 }
 
 function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: readonly RejectionTime[]) {
@@ -444,7 +466,7 @@ function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: re
     const reason = first.slice('Attempt 1: Reviewer rejected:'.length).trim();
     return [{ outcome, rank, reason, time: recordedTime(outcome.time) }];
   }).sort((a, b) => a.rank - b.rank || a.time - b.time)[0];
-  if (!candidate) return '';
+  if (!candidate) return [];
   const { outcome, reason, time } = candidate;
   const name = outcome.key.startsWith('src/') ? fileLabel(outcome.key.split(':')[0] ?? '') : lineLocations(outcome.label);
   const proposal = outcome.reviewRejections?.some((text) => text.trim() === reason) ? 'a test' : 'the first proposal';
@@ -459,8 +481,10 @@ function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: re
   const story = [`${reviewerAt(rejectedAt)} turned down ${proposal} for ${name}.`,
     `The Writer went back and returned with ${returned}.`, `${reviewerAt(time)} ${verdict}.`];
   if (outcome.verdict === 'bug') story.push('The maintainers have not confirmed it.');
-  return `<p class="best-moment">${story.map(prose).join(' ')}</p>`;
+  return story;
 }
+
+const words = new Intl.Segmenter('en', { granularity: 'word' });
 
 function leadStory(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: readonly RejectionTime[]) {
   const { shift, counts, demo, calls } = facts;
@@ -477,8 +501,11 @@ function leadStory(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: rea
   const work = [Number.isFinite(counts.judged) ? `judged ${counted(counts.judged, 'survivor')}` : '', demo
     ? `previewed ${counted(demo.previews.length, 'pull request')} without opening ${demo.previews.length === 1 ? 'it' : 'them'}`
     : `opened ${opened ? counted(opened, 'pull request') : 'no pull requests'}`].filter(Boolean).join(' and ');
-  return `<div class="story"><p>${[startSentence, workflow, work ? `${demo ? 'The demo' : 'The crew'} ${work}.` : '',
-    demo ? 'Nothing was merged.' : 'The crew merged nothing.'].filter(Boolean).map(prose).join(' ')}</p>${bestMoment(facts, clock, rejectionTimes)}</div>
+  const lead = [startSentence, workflow, work ? `${demo ? 'The demo' : 'The crew'} ${work}.` : '',
+    demo ? 'Nothing was merged.' : 'The crew merged nothing.'].filter(Boolean);
+  const moment = bestMoment(facts, clock, rejectionTimes);
+  const short = demo && [...words.segment([...lead, ...moment].join(' '))].filter(({ isWordLike }) => isWordLike).length < 60;
+  return `<div class="story${short ? ' story--short' : ''}"><p>${lead.map(prose).join(' ')}</p>${moment.length ? `<p class="best-moment">${moment.map(prose).join(' ')}</p>` : ''}</div>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p>`;
 }
 
@@ -557,7 +584,9 @@ ${upstream.length ? `<div class="known-bugs"><h3>Known upstream</h3><ul>${list(u
 
 function newTests(facts: Facts) {
   const shipped = facts.shipping.filter((item) => !item.pending && (closed(item) || (item.detail?.addedTests ?? 0) > 0));
-  const rows = shipped.flatMap((item) => {
+  const demo = facts.demo;
+  const rows = demo ? demo.approvals?.flatMap(({ preview, titles }) => (titles.length ? titles : ['Test title not recorded']).map((title) =>
+    `<tr><td>${prose(title)}</td><td>${inlineCode(preview)}</td></tr>`)) ?? [] : shipped.flatMap((item) => {
     const { tests, addedTests } = item.detail ?? {};
     const titles = tests?.map(({ title }) => title) ?? [];
     if (addedTests == null || titles.length < addedTests) titles.push(undefined);
@@ -567,9 +596,29 @@ function newTests(facts: Facts) {
   const size = Math.ceil(rows.length / Math.min(3, Math.ceil(rows.length / 4)));
   const tables = [];
   for (let i = 0; i < rows.length; i += size) {
-    tables.push(`<table aria-label="New tests, part ${String(tables.length + 1)}"><thead><tr><th scope="col">Function and test</th><th scope="col">PR</th></tr></thead><tbody>${rows.slice(i, i + size).join('\n')}</tbody></table>`);
+    tables.push(`<table aria-label="New tests, part ${String(tables.length + 1)}"><thead><tr><th scope="col">${demo ? 'Approved test' : 'Function and test'}</th><th scope="col">${demo ? 'Preview' : 'PR'}</th></tr></thead><tbody>${rows.slice(i, i + size).join('\n')}</tbody></table>`);
   }
-  return `<section><h2>The new tests</h2><p>${String(shipped.filter(({ gate }) => gate === 'passed').length)} of ${String(shipped.length)} passed SonarQube.</p><div class="test-tables">${tables.join('\n')}</div></section>`;
+  const gate = demo ? '' : `<p>${String(shipped.filter(({ gate }) => gate === 'passed').length)} of ${String(shipped.length)} passed SonarQube.</p>`;
+  return `<section><h2>The new tests</h2>${gate}<div class="test-tables">${tables.join('\n')}</div></section>`;
+}
+
+function aboutDemo(demo: NonNullable<Facts['demo']>) {
+  const byDate = new Map<string, Map<string, number>>();
+  for (const label of demo.replies) {
+    const match = /^(?:writer: |reviewer: )?recorded reply from (.+) on (\d{4}-\d{2}-\d{2})$/.exec(label);
+    const model = match?.[1];
+    const date = match?.[2];
+    if (!model || !date || !Number.isFinite(Date.parse(date))) continue;
+    const models = byDate.get(date) ?? new Map<string, number>();
+    models.set(model, (models.get(model) ?? 0) + 1);
+    byDate.set(date, models);
+  }
+  const dateLabel = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const conjunction = new Intl.ListFormat('en-GB');
+  const replies = [...byDate].map(([date, models]) => `${conjunction.format([...models].map(([model, count], index) =>
+    `${index === 0 ? counted(count, 'reply', 'replies') : String(count)} from ${model}`))}, on ${dateLabel.format(Date.parse(date))}`);
+  const previews = demo.previews.map((preview) => inlineCode(preview.split('; patch saved at ').at(-1) ?? preview));
+  return `<section><h2>About the demo</h2><p>Recorded: the scan results${replies.length ? `, ${e(replies.join('; '))}` : ''}. Live: the test checks, the restart, the proof ledger and this report.</p>${previews.length ? `<ul>${list(previews)}</ul>` : ''}</section>`;
 }
 
 export type NewspaperEdition = { original: string; laidOutOn: number };
@@ -599,9 +648,9 @@ export function renderPage(input: Facts, edition?: NewspaperEdition, rejectionTi
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${masthead} — ${e(target)} · ${e(shift.date)}</title>
-<style>${css}</style>
+<style>${css}${facts.demo ? demoCss : ''}</style>
 </head>
-<body><main>
+<body${facts.demo ? ' class="demo"' : ''}><main>
 ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
 <header><p class="masthead">${masthead}</p>
 <p class="edition"><strong>${night ? 'Night' : 'Day'} Edition · ${e(zone)} · ₹0</strong><time datetime="${e(shift.date)}">${e(dateline)}</time><span>${prose(target)}</span><span>${shiftRange(clock, shift.start, facts.finished)}</span></p></header>
@@ -611,9 +660,9 @@ ${figures(facts, totals, night)}
 ${deaths(facts, night)}</div>
 ${bugs.html}
 ${newTests(facts)}
-${facts.demo ? `<section><h2>About the demo</h2><p>Demo — recorded replies, sample library; ${prose(facts.demo.scout)}.</p><ul>${list([...facts.demo.replies, ...facts.demo.previews].map(prose))}</ul></section>` : ''}
+${facts.demo ? aboutDemo(facts.demo) : ''}
 ${scorecard(facts, totals.line, night, clock)}
-${!shift.rehearsal && facts.rankingOffReason ? `<p>SonarQube ranking was off: ${display(facts.rankingOffReason)}; survivors were ranked by Git churn and mutation kind.</p>` : ''}
+${!facts.demo && !shift.rehearsal && facts.rankingOffReason ? `<p>SonarQube ranking was off: ${display(facts.rankingOffReason)}; survivors were ranked by Git churn and mutation kind.</p>` : ''}
 ${harmless(facts, display)}
 ${bugRecords(facts, prose, true)}
 <footer>${reprint}${log ? `<p>${log}</p>` : ''}<p>Proof ledger before sealing: ${counted(ledger.count, 'entry', 'entries')}. Latest hash: ${ledger.latestHash ? displayHash(ledger.latestHash) : '<code>none</code>'}.</p>

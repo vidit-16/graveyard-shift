@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,92 @@ function fixture(name: 'good' | 'bad' | 'rough'): Facts {
 }
 
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
+
+describe('the demo edition', () => {
+  function demoFacts() {
+    const facts = fixture('rough');
+    const title = 'uses the singular for one item';
+    const preview = 'pr-previews/labels-index.ts.patch';
+    const otherPreview = 'pr-previews/strings-index.ts.patch';
+    const demo = {
+      scout: 'recorded Stryker results', killedKeys: ['one', 'two', 'three'],
+      previews: [preview, otherPreview].map((file) => `PR preview (not opened): Add tests; patch saved at ${file}`),
+      replies: Array.from({ length: 3 }, () => [
+        'writer: recorded reply from gpt-6.2-sol on 2026-12-21',
+        'reviewer: recorded reply from claude-opus-5-5 on 2026-12-21',
+      ]).flat(),
+      approvals: [
+        { preview, titles: [title], holes: [{ key: 'one', functionName: 'itemLabel', line: 3, label: 'labels', testTitle: title,
+          original: "  return count === 1 ? 'item' : 'items';", mutation: "  return false ? 'item' : 'items';" }] },
+        { preview: otherPreview, titles: ['leaves an existing prefix alone'], holes: [] },
+      ],
+    } satisfies NonNullable<Facts['demo']>;
+    return { ...facts, shift: { ...facts.shift, rehearsal: true }, analysis: 'Scout found 4 survivors in the sample library.',
+      outcomes: [], holes: [], shipping: [], failedShipments: [], calls: [], demo };
+  }
+
+  it('keeps a brief lead in one column without a drop cap and protects the long lead’s first paragraph', () => {
+    const facts = demoFacts();
+    const html = renderPage(facts);
+    expect(html).toContain('<div class="story story--short"><p>');
+    const css = region(html, '<style>', '</style>');
+    expect(css).toContain('.demo .story--short{columns:1;');
+    expect(css).toContain('.demo .story--short p:first-child::first-letter{float:none;font:inherit;padding:0}');
+    expect(css).toContain('.demo .story>p:first-child{break-inside:avoid}');
+    const [outcome] = fixture('rough').outcomes;
+    if (!outcome) throw new Error('Missing outcome fixture');
+    const long = renderPage({ ...facts, outcomes: [{ ...outcome, verdict: 'approved',
+      label: 'case '.repeat(60), key: 'example', rejections: ['Attempt 1: Reviewer rejected: Expand the example.'] }] });
+    expect(long).toContain('<div class="story"><p>');
+    expect(long).toContain('<p class="best-moment">');
+    expect(css).toContain('.story{columns:2;');
+  });
+
+  it('heads the demo with the recorded kills and separates the preview count', () => {
+    const facts = demoFacts();
+    expect(renderPage(facts)).toContain('<h1>3 mutants caught.</h1><p class="standfirst">Demo: 2 pull requests previewed, none opened.</p>');
+    expect(renderPage({ ...facts, demo: { ...facts.demo, killedKeys: ['one'], previews: ['one.patch'] } }))
+      .toContain('<h1>1 mutant caught.</h1><p class="standfirst">Demo: 1 pull request previewed, none opened.</p>');
+    expect(renderPage({ ...facts, demo: { ...facts.demo, killedKeys: [] } })).toContain('<h1>No mutants caught.</h1>');
+  });
+
+  it('prints approved test titles and mutation evidence without a PR link or a gate claim', () => {
+    const html = renderPage(demoFacts());
+    const notices = region(html, '<section class="deaths">', '</section>');
+    expect(notices).toContain('<h2>Deaths</h2>');
+    expect(notices).toContain('<h3>item<wbr>Label</h3><p>A small bug at line 3, caught by an approved test.');
+    expect(notices).toContain('Caught by the test “uses the singular for one item”.');
+    expect(notices).toContain('3 │ return <u>count === 1</u> ?');
+    expect(notices).toContain('Preview only, no PR opened · <code>pr-previews/labels-index.ts.patch</code>');
+    const tests = region(html, '<h2>The new tests</h2>', '</section>');
+    expect(tests).toContain('<td>uses the singular for one item</td>');
+    expect(tests).toContain('<td>leaves an existing prefix alone</td>');
+    expect(`${notices}${tests}`).not.toMatch(/<a |SonarQube|shipped/);
+    expect(region(html, '<style>', '</style>')).toContain('.demo .test-tables th:last-child,.demo .test-tables td:last-child{width:50%}');
+  });
+
+  it('retains the front-page grid for notices and spans the numbers only when there are none', () => {
+    const facts = demoFacts();
+    const withNotices = renderPage(facts);
+    const withoutNotices = renderPage({ ...facts, demo: { ...facts.demo, killedKeys: [], approvals: [], previews: [] } });
+    expect(withNotices).toContain("grid-template-areas:'numbers story desk' 'numbers deaths desk'");
+    expect(withNotices).toContain('<article class="notice">');
+    expect(withNotices).toContain('<div class="desk">');
+    expect(withoutNotices).not.toMatch(/<h2>(?:Deaths|The new tests)<\/h2>|<article class="notice">/);
+    const css = region(withoutNotices, '<style>', '</style>');
+    expect(css).toContain('.demo .front:not(:has(.notice))>*{grid-area:auto;');
+    expect(css).toContain('.demo .front:not(:has(.notice)) .numbers{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))');
+    expect(css).toContain('@media(max-width: 40rem){\n.demo .front:not(:has(.notice)) .numbers{grid-template-columns:repeat(2,minmax(0,1fr))}');
+  });
+
+  it('condenses the recorded models and dates but keeps the preview paths', () => {
+    const facts = demoFacts();
+    const about = (input: Facts) => region(renderPage(input), '<h2>About the demo</h2>', '</section>');
+    expect(about(facts)).toBe('<p>Recorded: the scan results, 3 replies from gpt-6.2-sol and 3 from claude-opus-5-5, on 21 December 2026. Live: the test checks, the restart, the proof ledger and this report.</p><ul><li><code>pr-previews/labels-index.ts.patch</code></li><li><code>pr-previews/strings-index.ts.patch</code></li></ul>');
+    expect(about({ ...facts, demo: { ...facts.demo, replies: ['recorded reply from other-model on 2027-01-02'] } }))
+      .toContain('1 reply from other-model, on 2 January 2027.');
+  });
+});
 
 describe('the night edition', () => {
   it('keeps complete afternoon prose, including abbreviations and case-sensitive names', () => {
@@ -791,7 +878,7 @@ describe('the night edition', () => {
     if (!item) throw new Error('Missing shipment fixture');
     const one = { ...facts, shipping: [{ ...item, pr: { ...item.pr, number: 1 } }], analysis: 'ranked 1 survivor with SonarQube',
       counts: { ...facts.counts, judged: 1 } };
-    const story = (data: Facts) => region(renderPage(data), '<div class="story"><p>', '</p>');
+    const story = (data: Facts) => /<div class="story(?: story--short)?"><p>(.*?)<\/p>/.exec(renderPage(data))?.[1];
     expect(story(one)).toBe('When work started at 00:30, 1 survivor was waiting. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
     const quiet = { ...one, shipping: [], analysis: 'No analysis was recorded.', counts: { ...one.counts, judged: 0 } };
     expect(story(quiet)).toBe('Work started at 00:30. The crew judged 0 survivors and opened no pull requests. The crew merged nothing.');
@@ -1015,6 +1102,20 @@ describe('the night edition', () => {
     expect(harmless(reason)).toContain('Example: The change gives users the same result.');
     expect(harmless(`The pattern ${regex} matches the input. The second sentence stays hidden.`))
       .toContain(`Example: The pattern ${regex.replaceAll("'", '&#39;')} matches the input.</li>`);
+  });
+
+  it('preserves the bytes rendered from the tracked saved night shape', () => {
+    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"3d0bf97e833d1eda1d3ccd829a40065abac6c555647a6047b1ba5f461f5f09d0"`);
+  });
+
+  it.runIf(existsSync(new URL('../../brief-data/report.json', import.meta.url)))('preserves the bytes rendered from the saved official night', () => {
+    const saved = new URL('../../brief-data/report.json', import.meta.url);
+    const cwd = mkdtempSync(join(tmpdir(), 'gs-official-page-'));
+    try {
+      const copy = join(cwd, 'report.json');
+      copyFileSync(saved, copy);
+      expect(createHash('sha256').update(readFileSync(renderSavedReport(copy))).digest('hex')).toMatchInlineSnapshot(`"0061126c6134742ce3210c31f0fa112424c19c67239c03ffe2d2bc9a5a75317f"`);
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
   });
 
   it('renders the saved night from brief 44 when the local evidence is available', () => {

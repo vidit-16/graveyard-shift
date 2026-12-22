@@ -96,3 +96,18 @@ footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 .receipt-index:not([open])+#receipt-list{display:none}
 }
 `;
+
+export const demoCss = `
+.demo .story>p:first-child{break-inside:avoid}
+.demo .story--short{columns:1;hyphens:manual;text-align:left}
+.demo .story--short p:first-child::first-letter{float:none;font:inherit;padding:0}
+.demo .test-tables table{table-layout:fixed}
+.demo .test-tables th:last-child,.demo .test-tables td:last-child{width:50%}
+.demo .front:not(:has(.notice)){grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:none;row-gap:1rem}
+.demo .front:not(:has(.notice))>*{grid-area:auto;padding:0;border:0}
+.demo .front:not(:has(.notice)) .numbers{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0 1rem}
+.demo .front:not(:has(.notice)) .verdicts{display:flex;flex-wrap:wrap;gap:0 1rem}
+@media(max-width: 40rem){
+.demo .front:not(:has(.notice)) .numbers{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+`;

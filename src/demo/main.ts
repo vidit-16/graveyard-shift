@@ -21,6 +21,7 @@ import { loadReplies, recordCapture, recordedModels, replayBin, replayCapture, r
 import { demoCommands, loadScan, scoutFile, scoutLabel } from './scanner.js';
 import { huntLimit, isolate, name, paths, prepare, recordingTools, type Paths } from './workspace.js';
 import { demoRedactor } from './paths.js';
+import { demoApprovals } from './report.js';
 
 const neverFetch: typeof fetch = () => { throw new Error('The demo does not use the network.'); };
 const labelFile = (p: Paths) => join(p.stateDir, 'recorded-replies.log');
@@ -198,17 +199,19 @@ async function demo(p: Paths, recordings: string) {
   if (settings.ship.mode !== 'local') throw new Error('The demo only previews local patches.');
   const previews = await previewShip(p.project, settings.ship, date);
   const scanned = new Set(survivors.map(survivorKey));
-  const killedKeys = [...new Set(outcomesIn(p.stateDir).flatMap(({ key, verdict, attempts }) => {
+  const outcomes = outcomesIn(p.stateDir);
+  const killedKeys = [...new Set(outcomes.flatMap(({ key, verdict, attempts }) => {
     const verification = attempts.at(-1)?.verification;
     return verdict === 'approved' && verification?.verdict === 'accepted' ? [key, ...(verification.killed ?? [])] : [];
   }))].filter((key) => scanned.has(key));
+  const approvals = demoApprovals(p.stateDir, name, previews, outcomes, recorded.report, killedKeys);
   for (const text of previews) console.log(`Shipper: ${text}`);
   const journal = await openScoutJournal(p.stateDir, `night-phase:${name}`, date);
   try {
     await nightStep(journal, 'scout', () => ({ sha, batchIds }));
     await nightStep(journal, 'analyst', () => ({ note: `Scout found ${counted(survivors.length, 'survivor')} in the sample library.` }));
     await runReporter(p.project, settings, journal, shift, runner, neverFetch, {
-      facts: { scout: scoutLabel, previews, killedKeys, replies: readFileSync(labelFile(p), 'utf8').trimEnd().split('\n') },
+      facts: { scout: scoutLabel, previews, killedKeys, approvals, replies: readFileSync(labelFile(p), 'utf8').trimEnd().split('\n') },
       measurement: projectDemoScore(recorded.report, killedKeys), redact: demoRedactor(p.work, p.root),
     });
   } finally { journal.close(); }

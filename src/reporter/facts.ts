@@ -261,15 +261,17 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
+type ReportHole = Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
+  Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string };
+export type DemoApproval = { preview: string; titles: string[]; holes: (ReportHole & { functionName?: string })[] };
 export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes' | 'firstRejectionTimes'> & {
   outcomes: (Omit<Evidence['outcomes'][number], 'reviewRejections'> & { reviewRejections?: string[] })[];
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
-  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
-    Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string })[];
+  holes: ReportHole[];
   waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
   timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; pushRemote?: string;
-  demo?: { scout: string; replies: string[]; previews: string[]; killedKeys: string[] };
+  demo?: { scout: string; replies: string[]; previews: string[]; killedKeys: string[]; approvals?: DemoApproval[] };
 };
 export type Incident = { time: number; text: string };
 
