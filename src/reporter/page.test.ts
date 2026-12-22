@@ -1128,16 +1128,17 @@ describe('the night edition', () => {
     expect(ambiguous).not.toContain('The same test caught');
   });
 
-  it('adds break opportunities without changing notice source or splitting a multi-character operator', () => {
+  it('strips only notice indentation and adds break opportunities without splitting a multi-character operator', () => {
     const name = 'longIdentifier'.repeat(20);
-    const source = `  obj.${name}(left,right<=limit, "a & b")  `;
+    const shown = `obj.${name}(left,right<=limit, "a & b")  `;
+    const source = ` \t ${shown}`;
     const index = source.indexOf('<=');
     const code = noticeCode(source, index, index + 2, 18);
-    expect(code).toContain('data-line="18">  <span class="notice-piece">obj.</span><wbr>');
+    expect(code).toContain('data-line="18"><span class="notice-piece">obj.</span><wbr>');
     expect(code).toContain(`<span class="notice-piece">${name}(</span><wbr>`);
     expect(code).toContain('left,</span><wbr><span class="notice-piece">right<u>&lt;=</u></span><wbr>');
     expect(region(code, 'data-line="18">', '</code>').replace(/<[^>]+>/g, '')
-      .replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&amp;', '&')).toBe(source);
+      .replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&amp;', '&')).toBe(shown);
     const signIn = '"No ChatGPT sign-in at private/session.json"';
     const redacted = noticeCode(signIn, 1, signIn.length - 1).replace(/<[^>]+>/g, '');
     expect(redacted).toBe('&quot;No ChatGPT sign-in at &lt;sign-in file&gt;&quot;');
@@ -1263,7 +1264,7 @@ describe('the night edition', () => {
   });
 
   it('preserves the bytes rendered from the tracked saved night shape', () => {
-    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"9be4fcddda627391db80200b92ec652e1e0dafa139fec33d57519bd6ee585541"`);
+    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"a76dcbb140d038a6c479a7e8b9c6a76df828653e9bc49427ce3002645498a14b"`);
   });
 
   it('preserves the bytes rendered from the saved official night', () => {

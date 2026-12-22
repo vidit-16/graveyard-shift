@@ -58,12 +58,12 @@ export function noticeCode(raw: string, start: number, end: number, line?: numbe
       : escapeHtml(source.slice(from, to));
   };
   const parts: string[] = [];
-  let from = 0;
+  let from = source.length - source.trimStart().length;
   const piece = (to: number) => {
     if (to > from) parts.push(`<span class="notice-piece">${marked(from, to)}</span>`);
     from = to;
   };
-  for (let at = 0; at < source.length; at++) {
+  for (let at = from; at < source.length; at++) {
     if (source[at] === ' ' || source[at] === '\t') {
       piece(at);
       parts.push(marked(at, at + 1));
