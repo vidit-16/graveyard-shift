@@ -11,7 +11,9 @@ import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.j
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
 import { planCalls } from '../night/limits.js';
-import { openScoutJournal } from '../journal.js';
+import { activity, openScoutJournal } from '../journal.js';
+import { reviewerPrompt } from '../reviewer/index.js';
+import type { JournaledAttempt } from './attempt.js';
 import { roundQueue } from '../night/queue.js';
 import { runHunt, type Unfinished } from './index.js';
 import { attemptDirectory, huntIdentity, publishOutcome, type Outcome } from './results.js';
@@ -545,6 +547,45 @@ describe('Hunt', { timeout: 30_000 }, () => {
     expect(calls.filter(({ args }) => args.includes('stryker'))).toHaveLength(1);
     expect(outcomeLines()).toHaveLength(1);
     expect(verifyLedger(settings.stateDir).count).toBe(1);
+  });
+
+  it.each([false, true])('freezes earlier rulings across a restart (legacy call: %s)', async (legacy) => {
+    const prior = { ...survivor, file: 'src/previous/index.ts' };
+    prior.key = survivorKey(prior);
+    const hunt = () => runHunt(root, settings, 1, runner, undefined, { excluded: new Set([prior.key]) });
+    writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ sha, survivors: [survivor, prior] }));
+    const path = join(settings.stateDir, 'outcomes.jsonl');
+    const addPrior = (reason: string) => {
+      const previous = existsSync(path) ? readFileSync(path, 'utf8') : '';
+      writeFileSync(path, previous + JSON.stringify({ key: prior.key, target: settings.target, sha,
+        attempts: [{ verification: null, review: { decision: 'reject', reason } }] }) + '\n');
+    };
+    if (legacy) {
+      crashAfterAttempt = true;
+      expect(await hunt()).toEqual([]);
+      crashAfterAttempt = false;
+      const journal = await openScoutJournal(settings.stateDir, `hunt:${settings.target}`, sha);
+      try {
+        const ids = await journal.completedSteps();
+        const id = ids.find((item) => item.startsWith('attempt:1:')) ?? '';
+        const recorded = await journal.completedResult(id) as JournaledAttempt;
+        const prompt = reviewerPrompt(readFileSync(join(root, 'templates', 'reviewer-prompt.md'), 'utf8'), settings.target, survivor,
+          recorded.diff ?? '', recorded.attempt.verification?.evidence ?? '');
+        const stepId = `review:1:${shortHash(prompt)}:${shortHash(settings.reviewer.model)}:1:${identity()}`;
+        await journal.run([activity(stepId, () => { throw new Error('Old Reviewer interrupted'); })]);
+        expect(await journal.hasStep(stepId)).toBe(true);
+      } finally { journal.close(); }
+    }
+    addPrior('Earlier clock ruling.');
+    reviewOverride = () => response({}, 75);
+    expect(await hunt()).toEqual([]);
+    const prompt = reviews()[0]?.args[1];
+    expect(prompt?.includes('Earlier clock ruling.')).toBe(!legacy);
+    addPrior('New ruling written during the pause.');
+    reviewOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(reviews()[1]?.args[1]).toBe(prompt);
+    expect(prompts()).toHaveLength(1);
   });
 
   it('stops after three consecutive Reviewer outages and resumes at review', async () => {

@@ -384,6 +384,46 @@ describe('morning report', () => {
     expect(readFileSync(`${report}.md`, 'utf8')).not.toContain('the Reviewer turned down');
   });
 
+  it('counts closed PR exclusions separately in Markdown and JSON without changing legacy reports', async () => {
+    const start = Date.now() - 1000;
+    const shift = { date: nightDate(start), start, deadline: start + 60_000, roundSize: 8, max: null };
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' }, cwd);
+    const { stateDir } = settings;
+    const child = await openScoutJournal(stateDir, 'night-phase:demo', shift.date);
+    const scout = await openScoutJournal(stateDir, 'scout:demo', 'base');
+    try {
+      const items: Survivor[] = ['open', 'merged', 'closedA', 'closedB', 'unknown', 'unreached'].map((name) => ({
+        file: `src/${name}/index.ts`, line: 1, column: 1, endLine: 1, endColumn: 2, mutatorName: 'ArithmeticOperator',
+        replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived',
+      }));
+      const [open, merged, closedA, closedB, unknown, unreached] = items.map(survivorKey);
+      if (!open || !merged || !closedA || !closedB || !unknown || !unreached) throw new Error('Missing coverage fixtures');
+      await nightStep(scout, 'batch:one', () => items);
+      await nightStep(child, 'scout', () => ({ sha: 'base', batchIds: ['batch:one'] }));
+      const legacy = { open: [open], merged: [merged], closed: ['https://github.com/owner/fork/pull/1'], unknown: [unknown] };
+      await nightStep(child, 'prior-coverage', () => legacy);
+      const old = await collectEvidence(stateDir, 'demo', shift);
+      expect(old.counts).toMatchObject({ coveredByPriorPR: 2, neverReached: 3 });
+      expect(old.counts).not.toHaveProperty('leftAloneByClosedPR');
+      const oldFacts: Facts = { ...old, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
+      expect(renderReport(oldFacts)).not.toContain('left alone because you closed');
+
+      await nightStep(child, 'prior-coverage-v2', () => ({ ...legacy, closed: [], closedSurvivors: [closedA, closedB, closedA, open, unknown, 'not-in-scan'] }));
+      const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
+      await runReporter(cwd, settings, child, shift, runner);
+      const path = join(cwd, 'runs', `report-${nightLabel(shift.date, 'demo')}`);
+      const facts = JSON.parse(readFileSync(`${path}.json`, 'utf8')) as Facts;
+      expect(facts.counts).toMatchObject({ coveredByPriorPR: 2, leftAloneByClosedPR: 2, neverReached: 1, started: 0 });
+      expect(facts.outstanding).toEqual([unreached]);
+      const markdown = readFileSync(`${path}.md`, 'utf8');
+      expect(markdown).toContain('2 survivors already covered by an open PR');
+      expect(markdown).toContain('2 survivors left alone because you closed their pull requests.');
+    } finally { child.close(); scout.close(); }
+  }, 30_000);
+
   it('keeps shipment proof and reads the age of the recorded line at the scanned commit', async () => {
     const state = join(cwd, 'state');
     const shift = { date: 'fixture', start: Date.now() - 1000, deadline: Date.now() + 60_000, roundSize: 3, max: null };

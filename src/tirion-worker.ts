@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox } from '@future-agi/omega-core';
 import { parseTirionEnvNames } from './config.js';
 import { crew, isTirionRole, tirionTimeout, tirionEnvironment } from './crew.js';
@@ -6,7 +8,17 @@ import { waitForLock } from './scout/lock.js';
 const [lockPath, parentPid, role, command, extraEnv, ...args] = process.argv.slice(2);
 if (!lockPath || !parentPid || !isTirionRole(role) || !command) throw new Error('Missing Tirion worker arguments.');
 const release = await waitForLock(lockPath);
+const spawn = childProcess.spawn;
 try {
+  // Omega's LocalSandbox uses the built-in spawn but exposes no windowsHide option.
+  // Set it in this dedicated worker without bypassing Omega's command lifecycle or checks.
+  if (process.platform === 'win32') {
+    childProcess.spawn = ((file: string, args?: string[] | childProcess.SpawnOptions, options?: childProcess.SpawnOptions) => {
+      if (args === undefined || Array.isArray(args)) return spawn(file, args ?? [], { ...options, windowsHide: true });
+      return spawn(file, { ...args, windowsHide: true });
+    }) as typeof spawn;
+    syncBuiltinESMExports();
+  }
   // The worker, not Hunt, owns the lock until Omega and its command have stopped.
   process.kill(Number(parentPid), 0);
   const cwd = process.cwd();
@@ -27,5 +39,9 @@ try {
     await sandbox.dispose();
   }
 } finally {
+  if (process.platform === 'win32') {
+    childProcess.spawn = spawn;
+    syncBuiltinESMExports();
+  }
   release();
 }

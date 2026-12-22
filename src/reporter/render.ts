@@ -372,6 +372,7 @@ export function renderReport(facts: Facts): string {
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
+    counts.leftAloneByClosedPR ? `${counted(counts.leftAloneByClosedPR, 'survivor')} left alone because you closed ${counts.leftAloneByClosedPR === 1 ? 'its pull request' : 'their pull requests'}.` : '',
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
     `${demo ? `Mutants killed by approved tests: ${String(demo.killedKeys.length)}` :
       `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}`}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,

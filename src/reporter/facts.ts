@@ -433,11 +433,14 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
   const keys = new Set(survivors.map(survivorKey));
-  const prior = find(childSteps, 'prior-coverage') as PriorCoverage | undefined;
+  const prior = (find(childSteps, 'prior-coverage-v2') ?? find(childSteps, 'prior-coverage')) as PriorCoverage | undefined;
   const priorKeys = new Set([...(prior?.open ?? []), ...(prior?.merged ?? [])].filter((key) => keys.has(key)));
   const seen = new Set(successful(hunt).filter(({ epochId, stepId }) => epochId === sha && stepId.startsWith('src/'))
     .map(({ result }) => (result as Outcome).key));
-  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
+  const unknown = new Set(prior?.unknown);
+  const closedKeys = new Set(prior?.closedSurvivors);
+  const leftAlone = [...closedKeys].filter((key) => keys.has(key) && !priorKeys.has(key) && !unknown.has(key) && !seen.has(key) && !admitted.has(key));
+  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key));
   const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   const shippedMutants = new Set(resolvedShips.flatMap(({ base, survivors: items }) => items.map((key) => JSON.stringify([base, key]))));
   const testCounts = shipping.flatMap(({ detail }) => detail.addedTests === null ? [] : [detail.addedTests]);
@@ -458,5 +461,6 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       newTests: testCounts.length === shipping.length ? testCounts.reduce((sum, n) => sum + n, 0) : null,
       addedLines: lineCounts.length === shipping.length ? lineCounts.reduce((sum, n) => sum + n, 0) : null,
       judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
-      coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
+      coveredByPriorPR: priorKeys.size, ...(prior?.closedSurvivors ? { leftAloneByClosedPR: leftAlone.length } : {}),
+      unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }
