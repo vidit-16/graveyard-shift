@@ -18,6 +18,7 @@
     "ship": "npm run build --silent && node dist/shipper/cli.js",
     "night": "npm run build --silent && node dist/night/cli.js",
     "report-page": "npm run build --silent && node dist/reporter/cli.js",
+    "discord-test": "npm run build --silent && node dist/reporter/discord-test.js",
     "verify-ledger": "npm run build --silent && node dist/verify-ledger.js",
     "parity": "npm run build --silent && node dist/parity/cli.js",
     "test": "vitest run",
