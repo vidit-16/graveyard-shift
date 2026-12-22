@@ -62,6 +62,16 @@ it.each([
   expect(failure).toMatchObject({ name: 'ConfigError', message: 'GS_DISCORD_WEBHOOK must be a Discord HTTPS webhook URL.' });
 });
 
+it.each([undefined, '0', '1', ' 1 '])('validates the closed PR retry setting (%s)', (value) => {
+  const settings = parseNightSettings({ GS_TARGET: 'date-fns', GS_SHIP: 'local', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+    GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_RETRY_CLOSED_PRS: value }, join(import.meta.dirname, '..', '..'));
+  expect(settings.retryClosedPRs).toBe(value?.trim() === '1');
+});
+
+it.each(['', 'true', '2', '-1', '1.0'])('rejects an invalid closed PR retry setting (%#)', (value) => {
+  expect(() => parseNightSettings({ GS_RETRY_CLOSED_PRS: value }, '.')).toThrow('GS_RETRY_CLOSED_PRS must be 0 or 1.');
+});
+
 it('opts in to Discord only through the crew .env', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'gs-discord-settings-'));
   const file = join(cwd, '.env');

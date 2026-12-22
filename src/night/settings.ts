@@ -43,6 +43,10 @@ function executable(command: string, cwd: string, path = process.env.PATH) {
 
 export function parseNightSettings(env: Env, cwd: string, args: readonly string[] = []) {
   const discordWebhook = parseDiscordWebhook(env[discordWebhookSetting]);
+  const retryClosed = env.GS_RETRY_CLOSED_PRS?.trim();
+  if (retryClosed !== undefined && retryClosed !== '0' && retryClosed !== '1') {
+    throw new ConfigError('GS_RETRY_CLOSED_PRS must be 0 or 1.');
+  }
   const hunt = parseHuntSettings(env, cwd);
   const rehearsalTarget = hunt.target.toLowerCase() === 'rehearsal';
   if (env.GS_SHIP?.trim() === 'github' && rehearsalTarget) throw new ConfigError('Rehearsal targets cannot ship to GitHub.');
@@ -67,7 +71,7 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
   const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
   return { hunt, ship, target, rehearsal, plans, reportModel, reportEffort, sonarProject, discordWebhook, stateDir: hunt.stateDir, name: hunt.target,
-    duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
+    retryClosedPRs: retryClosed === '1', duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }
 

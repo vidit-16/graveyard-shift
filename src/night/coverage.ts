@@ -8,7 +8,8 @@ import { jsonClient, type Fetch, type PullRequest } from '../shipper/remote.js';
 import type { ShipSettings } from '../shipper/settings.js';
 import { nightStep, type Shift } from './index.js';
 
-export type PriorCoverage = { open: string[]; merged: string[]; unknown: string[]; closed: string[] };
+// `closed` contains URLs eligible to retry; legacy snapshots have no closed survivor keys.
+export type PriorCoverage = { open: string[]; merged: string[]; unknown: string[]; closed: string[]; closedSurvivors?: string[] };
 type Ref = { url: string; survivors: string[] };
 type Status = 'open' | 'merged' | 'closed' | 'unknown';
 
@@ -50,28 +51,34 @@ async function incompleteShipments(settings: ShipSettings, shift: Shift, known: 
   });
 }
 
-export async function checkPriorCoverage(settings: ShipSettings, shift: Shift, fetcher: Fetch = fetch): Promise<PriorCoverage> {
+export async function checkPriorCoverage(settings: ShipSettings, shift: Shift, fetcher: Fetch = fetch, retryClosedPRs = false): Promise<PriorCoverage> {
   const prior = shipmentReferences(settings.stateDir, settings.target, shipDestination(settings));
   const known = new Set(prior.map(({ url }) => url));
   const refs = [...prior, ...await incompleteShipments(settings, shift, known)];
   const check = checker(settings, fetcher);
   const statuses = new Map<string, Status>();
   const groups = { open: new Set<string>(), merged: new Set<string>(), unknown: new Set<string>(), closed: new Set<string>() };
+  const closedSurvivors = new Set<string>();
   for (const { url, survivors } of refs) {
     const state = statuses.get(url) ?? await check(url);
     statuses.set(url, state);
-    if (state === 'closed') groups.closed.add(url);
-    else for (const survivor of survivors) groups[state].add(survivor);
+    const group = state === 'closed' ? closedSurvivors : groups[state];
+    if (state === 'closed' && (retryClosedPRs || settings.mode === 'local')) groups.closed.add(url);
+    else for (const survivor of survivors) group.add(survivor);
   }
-  return { open: [...groups.open], merged: [...groups.merged], unknown: [...groups.unknown], closed: [...groups.closed] };
+  return { open: [...groups.open], merged: [...groups.merged], unknown: [...groups.unknown], closed: [...groups.closed],
+    closedSurvivors: [...closedSurvivors] };
 }
 
-export async function priorCoverage(cwd: string, settings: ShipSettings, shift: Shift, journal: ScoutJournal) {
-  const snapshot = await nightStep(journal, 'prior-coverage', () => checkPriorCoverage(settings, shift));
+export async function priorCoverage(cwd: string, settings: ShipSettings, shift: Shift, journal: ScoutJournal, retryClosedPRs: boolean,
+  fetcher: Fetch = fetch) {
+  // Refresh once when resuming a legacy shift: its old snapshot only stored the closed URLs.
+  const snapshot = await nightStep(journal, 'prior-coverage-v2', () => checkPriorCoverage(settings, shift, fetcher, retryClosedPRs));
   if (snapshot.unknown.length) await nightStep(journal, 'prior-coverage-warning', () => {
     const message = 'Some earlier PR states could not be confirmed; retaining their survivor exclusions.';
     createNightLog(cwd, shift.date, settings.target).write('system', message);
     return message;
   });
-  return { excluded: new Set([...snapshot.open, ...snapshot.merged, ...snapshot.unknown]), closed: new Set(snapshot.closed) };
+  return { excluded: new Set([...snapshot.open, ...snapshot.merged, ...snapshot.unknown, ...(snapshot.closedSurvivors ?? [])]),
+    closed: new Set(snapshot.closed) };
 }

@@ -87,7 +87,7 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const plan = await configurePlan(cwd, settings, journal, job);
   const queue = await roundQueue(journal, job, Date.now, plan);
   // Replay Hunt before waiting: its journal identifies the pending review, if any.
-  const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
+  const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
     { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority,
@@ -115,7 +115,7 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
     }
     case 'ship': {
       const { onAccess, recordTime } = await configurePlan(cwd, settings, journal, job);
-      const prior = await priorCoverage(cwd, settings.ship, job.shift, journal);
+      const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs);
       const deferred = new Set<string>();
       for (;;) {
         const before = deferred.size;
