@@ -4,6 +4,10 @@
 
 A test can run a line of code without noticing when that line is wrong. Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them. You wake up to a one-page report and separate pull requests that only add tests.
 
+[![Front page of the morning report from the official night: 35 mutants buried, 19 pull requests, 196 never reached](docs/images/morning-report.png)](site/official/report-2026-12-21-newspaper.html)
+
+*The front page from the official night.*
+
 **Before you trust it with a repo:**
 
 - **It worked on a real library.** The official night ran on a fork of [date-fns](https://github.com/vidit-16/date-fns).
