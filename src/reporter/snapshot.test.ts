@@ -150,6 +150,9 @@ describe('Discord snapshots', () => {
       expect.objectContaining({ method: 'Network.setBlockedURLs', params: { urls: ['*'] } }),
       expect.objectContaining({ method: 'Emulation.setScriptExecutionDisabled', params: { value: true } }),
     ]));
+    const metricsIndex = calls.findIndex(({ method }) => method === 'Emulation.setDeviceMetricsOverride');
+    expect(metricsIndex + 1).toBeLessThan(documentIndex);
+    expect(calls[metricsIndex + 1]).toMatchObject({ method: 'Emulation.setScrollbarsHidden', params: { hidden: true } });
     const rendering = calls.filter(({ method }) => /^Page\.(setDocumentContent|captureScreenshot|printToPDF)$/.test(method));
     expect(rendering.map(({ method }) => method)).toEqual([
       'Page.setDocumentContent', 'Page.captureScreenshot', 'Page.setDocumentContent', 'Page.printToPDF',

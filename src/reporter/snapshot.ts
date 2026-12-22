@@ -222,6 +222,7 @@ async function capture(url: string, copies: ReturnType<typeof phoneCopies>, date
     await send('Network.setBlockedURLs', { urls: ['*'] });
     await send('Emulation.setScriptExecutionDisabled', { value: true });
     await send('Emulation.setDeviceMetricsOverride', dimensions);
+    await send('Emulation.setScrollbarsHidden', { hidden: true });
     const { frameTree } = await send('Page.getFrameTree');
     if (!frameTree?.frame.id) throw new Error('Missing report frame');
     const frameId = frameTree.frame.id;
