@@ -130,7 +130,7 @@ describe('Discord snapshots', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it('isolates the browser and renders a phone copy without changing the published report', async () => {
+  it('isolates the browser and renders separate phone and A3 copies without changing the published report', async () => {
     vi.stubEnv('GS_DISCORD_WEBHOOK', 'private-webhook');
     vi.stubEnv('GITHUB_TOKEN', 'private-token');
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'private-key');
@@ -144,7 +144,6 @@ describe('Discord snapshots', () => {
     expect(JSON.stringify(options?.env)).not.toMatch(/private-|GS_|TOKEN|KEY/i);
     expect(args).toEqual(expect.arrayContaining(['--headless', '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-bypass-list=<-loopback>',
       '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']));
-    const params = (method: string) => calls.find((call) => call.method === method)?.params;
     const documentIndex = calls.findIndex(({ method }) => method === 'Page.setDocumentContent');
     expect(calls.slice(0, documentIndex)).toEqual(expect.arrayContaining([
       expect.objectContaining({ method: 'Network.setBlockedURLs', params: { urls: ['*'] } }),
@@ -153,20 +152,28 @@ describe('Discord snapshots', () => {
     const metricsIndex = calls.findIndex(({ method }) => method === 'Emulation.setDeviceMetricsOverride');
     expect(metricsIndex + 1).toBeLessThan(documentIndex);
     expect(calls[metricsIndex + 1]).toMatchObject({ method: 'Emulation.setScrollbarsHidden', params: { hidden: true } });
-    const rendering = calls.filter(({ method }) => /^Page\.(setDocumentContent|captureScreenshot|printToPDF)$/.test(method));
-    expect(rendering.map(({ method }) => method)).toEqual([
-      'Page.setDocumentContent', 'Page.captureScreenshot', 'Page.setDocumentContent', 'Page.printToPDF',
+    const rendering = calls.filter(({ method }) => /^(?:Page\.(setDocumentContent|captureScreenshot|printToPDF)|Emulation\.(setDeviceMetricsOverride|setEmulatedMedia))$/.test(method));
+    expect(rendering).toMatchObject([
+      { method: 'Emulation.setDeviceMetricsOverride', params: { width: 390, height: 844, deviceScaleFactor: 2, mobile: false } },
+      { method: 'Page.setDocumentContent' },
+      { method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: 390, height: 1235, scale: 1 } } },
+      { method: 'Emulation.setDeviceMetricsOverride', params: { width: 1123, height: 1587, deviceScaleFactor: 1, mobile: false } },
+      { method: 'Emulation.setEmulatedMedia', params: { media: 'print' } },
+      { method: 'Page.setDocumentContent' },
+      { method: 'Page.printToPDF', params: { printBackground: true, preferCSSPageSize: true, displayHeaderFooter: false } },
     ]);
-    const folded = String(rendering[0]?.params.html);
-    const opened = String(rendering[2]?.params.html);
+    const folded = String(rendering[1]?.params.html);
+    const opened = String(rendering[5]?.params.html);
+    expect(folded).not.toContain('@page');
+    expect(opened).toContain('@page { size: A3 portrait; margin: 8mm; background: #f4eee0; }');
+    expect(opened).toContain('background: var(--paper); print-color-adjust: exact;');
+    expect(opened).toContain("grid-template-areas: 'numbers story desk' 'numbers deaths desk';");
     expect(folded).toContain('<details><summary>Proof');
     expect(folded).toContain('<details class="receipt" title="More > less"><summary>Long');
     expect(opened).toContain('<details open><summary>Proof');
     expect(opened).toContain('<details class="receipt" title="More > less" open><summary>Long');
     for (const html of [folded, opened]) {
       expect(html).toContain("default-src 'none'");
-      expect(html).toContain('@page { size: 390px 844px; margin: 12px; background: #f4eee0; }');
-      expect(html).toContain('background: var(--paper); print-color-adjust: exact;');
       expect(html).toContain('white-space: pre-wrap; overflow-wrap: anywhere;');
       expect(html).toContain(`<pre>${short}</pre>`);
       expect(html).toContain('Full output is in the report.');
@@ -182,9 +189,6 @@ describe('Discord snapshots', () => {
     ]);
     expect(calls.filter(({ method }) => method === 'DOM.getBoxModel').map(({ params }) => params.nodeId)).toEqual([2, 3, 4]);
     expect(calls.some(({ method }) => method === 'Runtime.evaluate')).toBe(false);
-    expect(params('Emulation.setDeviceMetricsOverride')).toMatchObject({ width: 390, deviceScaleFactor: 2 });
-    expect(params('Page.captureScreenshot')).toMatchObject({ clip: { width: 390, height: 1235 } });
-    expect(params('Page.printToPDF')).toMatchObject({ printBackground: true, preferCSSPageSize: true });
     expect(readFileSync(file, 'utf8')).toBe(original);
     expectStopped();
   });
@@ -273,6 +277,15 @@ describe('Discord snapshots', () => {
     expect(existsSync(work)).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ attachments: [], warning: 'browser timed out' });
+    expectStopped();
+  });
+
+  it.each(['Emulation.setEmulatedMedia', 'Page.printToPDF'])('keeps the PNG when %s fails during PDF capture', async (method) => {
+    failedCommand = method;
+    await expect(snapshot()).resolves.toEqual({
+      attachments: [{ name: `graveyard-shift-${date}.png`, type: 'image/png', bytes: png }],
+      warning: 'incomplete browser output',
+    });
     expectStopped();
   });
 

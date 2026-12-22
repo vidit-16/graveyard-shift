@@ -11,7 +11,9 @@ const minCropHeight = 700;
 const maxBytes = 8_000_000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pdfSignature = Buffer.from('%PDF-');
-const dimensions = { width, height: 844, deviceScaleFactor: 2, mobile: false };
+const phoneDimensions = { width, height: 844, deviceScaleFactor: 2, mobile: false };
+// A3 in CSS pixels at 96 dpi, independent of the screenshot's viewport and scale.
+const pdfDimensions = { width: 1123, height: 1587, deviceScaleFactor: 1, mobile: false };
 
 export type Attachment = { name: string; type: string; bytes: Buffer };
 export type Snapshot = { attachments: Attachment[]; warning?: string };
@@ -77,28 +79,60 @@ function attribute(tag: string, name: string): string | undefined {
   }
 }
 
-function phoneCopies(html: string) {
-  const paper = '#f4eee0';
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
-  const style = `<style>
-@page { size: 390px 844px; margin: 12px; background: ${paper}; }
+const snapshotStyle = `
 html { text-size-adjust: none; }
 pre, code, .assertion-line code, .assertion-piece span { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre, .assertion-line { overflow: visible; }
+`;
+
+const paper = '#f4eee0';
+const pdfStyle = `
+@page { size: A3 portrait; margin: 8mm; background: ${paper}; }
 @media print {
   :root { --paper:${paper}; --ink:#1b1714; --soft:#5a5148; --red:#8b1a1a; --hair:#1b171455;
     background: var(--paper); print-color-adjust: exact; }
-  main { width: auto; max-width: none; padding: 0; }
-  .front, .numbers, .notices, .test-tables, .bug-briefs { display: block; }
-  .front > * + *, .notice + .notice, .bug-briefs article + article { margin-top: .75rem; }
-  .story { columns: 1; text-align: left; }
-  .desk, .lead, .deaths, .figures { padding-inline: 0; border-inline: 0; }
+  main { max-width: none; padding: 0; }
+  .masthead { font-size: 4.75rem; }
+  .front { font-size: .875rem; line-height: 1.2; }
+  /* Keep the laptop's front-page grid even if the print viewport hits a screen breakpoint. */
+  .front:has(> .desk):has(> .deaths) {
+    display: grid;
+    grid-template-columns: minmax(0,19fr) minmax(0,59fr) minmax(0,22fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'numbers story desk' 'numbers deaths desk';
+    row-gap: 0;
+  }
+  .front .story { columns: 2; text-align: justify; }
+  .front .numbers { display: block; }
+  .front .lead, .front .deaths, .front .desk { border-inline-start: 1px solid var(--hair); }
+  .front .lead, .front .deaths { padding-inline: 1rem; }
+  .front .desk { padding-inline-start: 1rem; }
+  .front .figures { padding-inline-end: 1rem; }
+  .front h1 { font-size: 3.5rem; }
+  .front :is(code, dt, .glossary, .next, .action-notes small) { font-size: inherit; }
+  /* The PDF opens the extra notices and proofs, so set them as compact newspaper columns. */
+  .deaths .notices { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4rem; }
+  .deaths details .notices { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .deaths .notice { font-size: .8125rem; }
+  .deaths .notice h3 { font-size: 1rem; }
+  .deaths .notice .proof { font-size: inherit; }
+  .deaths > details > ul { columns: 2; }
+
+  h1, h2, h3, summary, section > h2 + p { break-after: avoid; }
+  p { orphans: 2; widows: 2; }
+  tr, pre, .notice, .bug-briefs article, .deaths > details > ul > li, footer { break-inside: avoid; }
+  .bug-briefs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .test-tables { grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); }
   .test-tables table { table-layout: fixed; }
-  .test-tables th:last-child, .test-tables td:last-child { width: 4em; }
+  .test-tables th:last-child, .test-tables td:last-child { width: 28%; }
+  .demo .test-tables th:last-child, .demo .test-tables td:last-child { width: 50%; }
   .test-tables .numbered-pr { white-space: normal; }
-  .notice, .bug-briefs article, tr { break-inside: auto; }
+  th, td, .notice-source, .notice-piece { overflow-wrap: anywhere; }
 }
-</style>`;
+`;
+
+function snapshotCopies(html: string) {
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
   // Report links are emitted as ordinary HTML anchors with escaped attributes.
   const copy = html.replace(/(<a(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)<\/a\s*>/gi,
     (link: string, tag: string, label: string) => {
@@ -111,10 +145,13 @@ pre, .assertion-line { overflow: visible; }
   const protectedCopy = /<head(?:\s[^>]*)?>/i.test(document)
     ? document.replace(/<head(?:\s[^>]*)?>/i, (head) => head + policy)
     : document.replace('<!doctype html>', `<!doctype html>${policy}`);
-  const folded = /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
-  const opened = folded.replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
+  const styled = (extra = '') => {
+    const style = `<style>${snapshotStyle}${extra}</style>`;
+    return /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
+  };
+  const pdf = styled(pdfStyle).replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
     attribute(tag, 'open') === undefined ? tag.replace(/>$/, ' open>') : tag);
-  return { folded, opened };
+  return { phone: styled(), pdf };
 }
 
 async function endpoint(folder: string, signal: AbortSignal) {
@@ -216,7 +253,7 @@ async function screenshotHeight(send: (method: string, params?: object) => Promi
   } catch { return maxHeight; }
 }
 
-async function capture(url: string, copies: ReturnType<typeof phoneCopies>, date: string, signal: AbortSignal): Promise<Snapshot> {
+async function capture(url: string, copies: ReturnType<typeof snapshotCopies>, date: string, signal: AbortSignal): Promise<Snapshot> {
   const tools = devTools(url, signal);
   try {
     await tools.open;
@@ -228,12 +265,12 @@ async function capture(url: string, copies: ReturnType<typeof phoneCopies>, date
     await send('Network.enable');
     await send('Network.setBlockedURLs', { urls: ['*'] });
     await send('Emulation.setScriptExecutionDisabled', { value: true });
-    await send('Emulation.setDeviceMetricsOverride', dimensions);
+    await send('Emulation.setDeviceMetricsOverride', phoneDimensions);
     await send('Emulation.setScrollbarsHidden', { hidden: true });
     const { frameTree } = await send('Page.getFrameTree');
     if (!frameTree?.frame.id) throw new Error('Missing report frame');
     const frameId = frameTree.frame.id;
-    await send('Page.setDocumentContent', { frameId, html: copies.folded });
+    await send('Page.setDocumentContent', { frameId, html: copies.phone });
 
     const attachments: Attachment[] = [];
     let used = 0;
@@ -254,7 +291,9 @@ async function capture(url: string, copies: ReturnType<typeof phoneCopies>, date
       }
     } catch { /* The PDF may still work. */ }
     try {
-      await send('Page.setDocumentContent', { frameId, html: copies.opened });
+      await send('Emulation.setDeviceMetricsOverride', pdfDimensions);
+      await send('Emulation.setEmulatedMedia', { media: 'print' });
+      await send('Page.setDocumentContent', { frameId, html: copies.pdf });
       const { data } = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, displayHeaderFooter: false });
       save('pdf', 'application/pdf', pdfSignature, data);
     } catch { /* Keep a good PNG. */ }
@@ -278,7 +317,7 @@ export async function makeSnapshot(reportFile: string, date: string, browser = f
     signal.throwIfAborted();
     if (!executable) return { attachments: [], warning: 'no browser found' };
     folder = await mkdtemp(join(tmpdir(), 'gs-discord-'));
-    const copies = phoneCopies(await readFile(reportFile, { encoding: 'utf8', signal }));
+    const copies = snapshotCopies(await readFile(reportFile, { encoding: 'utf8', signal }));
     signal.throwIfAborted();
     child = startBrowser(executable, folder);
     child.once('error', () => { failed.abort(); });
