@@ -1,0 +1,509 @@
+{
+  "date": "2026-12-21",
+  "target": "date-fns",
+  "rehearsal": false,
+  "timeSpent": {
+    "roles": {
+      "writer": {
+        "minutes": 102.16,
+        "count": 85
+      },
+      "verifier": {
+        "minutes": 82.52,
+        "count": 164
+      },
+      "reviewer": {
+        "minutes": 57.05,
+        "count": 76
+      },
+      "shipping": {
+        "minutes": 97.99,
+        "count": 19
+      }
+    },
+    "survivors": {
+      "src/parseISO/index.ts:67:7:67:28:ConditionalExpression:fcbcf165908d": {
+        "writer": 3.4,
+        "verifier": 2.26,
+        "reviewer": 1.53,
+        "shipping": 0
+      },
+      "src/parse/index.ts:420:7:421:38:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.02,
+        "verifier": 2.82,
+        "reviewer": 0.7,
+        "shipping": 5.7
+      },
+      "src/formatDistance/index.ts:120:9:120:23:EqualityOperator:3a0ffd38d888": {
+        "writer": 1.78,
+        "verifier": 0.69,
+        "reviewer": 0.8,
+        "shipping": 0
+      },
+      "src/intlFormatDistance/index.ts:167:7:167:45:ConditionalExpression:b5bea41b6c62": {
+        "writer": 1.32,
+        "verifier": 0.63,
+        "reviewer": 0.89,
+        "shipping": 0
+      },
+      "src/format/index.ts:447:17:449:4:BlockStatement:44136fa355b3": {
+        "writer": 0.8,
+        "verifier": 0.06,
+        "reviewer": 0.52,
+        "shipping": 0
+      },
+      "src/formatDistanceStrict/index.ts:144:9:144:23:EqualityOperator:3a0ffd38d888": {
+        "writer": 1.77,
+        "verifier": 0.62,
+        "reviewer": 0.78,
+        "shipping": 0
+      },
+      "src/addBusinessDays/index.ts:54:7:54:20:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.12,
+        "verifier": 0.63,
+        "reviewer": 0.79,
+        "shipping": 0
+      },
+      "src/formatISO/index.ts:85:20:85:30:EqualityOperator:0df5dddbcf22": {
+        "writer": 0.8,
+        "verifier": 0.05,
+        "reviewer": 0.48,
+        "shipping": 0
+      },
+      "src/parse/index.ts:422:7:424:6:BlockStatement:44136fa355b3": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.7
+      },
+      "src/parse/index.ts:423:7:423:60:CallExpression:41b805ea7ac0": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.7
+      },
+      "src/lightFormat/index.ts:136:7:136:15:ConditionalExpression:fcbcf165908d": {
+        "writer": 0.77,
+        "verifier": 0.05,
+        "reviewer": 0.52,
+        "shipping": 0
+      },
+      "src/eachDayOfInterval/index.ts:75:18:75:31:EqualityOperator:33691606361a": {
+        "writer": 3.31,
+        "verifier": 3.22,
+        "reviewer": 1.56,
+        "shipping": 0
+      },
+      "src/eachHourOfInterval/index.ts:72:18:72:31:EqualityOperator:33691606361a": {
+        "writer": 1.73,
+        "verifier": 0.67,
+        "reviewer": 0.87,
+        "shipping": 0
+      },
+      "src/eachMinuteOfInterval/index.ts:77:18:77:31:EqualityOperator:33691606361a": {
+        "writer": 1.43,
+        "verifier": 0.62,
+        "reviewer": 0.71,
+        "shipping": 0
+      },
+      "src/eachMonthOfInterval/index.ts:74:18:74:31:EqualityOperator:33691606361a": {
+        "writer": 2.03,
+        "verifier": 2.52,
+        "reviewer": 1.49,
+        "shipping": 0
+      },
+      "src/eachQuarterOfInterval/index.ts:75:18:75:31:EqualityOperator:33691606361a": {
+        "writer": 2.62,
+        "verifier": 2.35,
+        "reviewer": 1.69,
+        "shipping": 0
+      },
+      "src/eachWeekOfInterval/index.ts:86:18:86:31:EqualityOperator:33691606361a": {
+        "writer": 2.53,
+        "verifier": 2.53,
+        "reviewer": 1.63,
+        "shipping": 0
+      },
+      "src/eachYearOfInterval/index.ts:74:18:74:31:EqualityOperator:33691606361a": {
+        "writer": 2.98,
+        "verifier": 2.11,
+        "reviewer": 1.44,
+        "shipping": 0
+      },
+      "src/formatRelative/index.ts:67:5:69:32:LogicalOperator:3bf1d3e40119": {
+        "writer": 0.86,
+        "verifier": 2.19,
+        "reviewer": 0.74,
+        "shipping": 5.41
+      },
+      "src/setDefaultOptions/index.ts:57:9:57:71:ConditionalExpression:b5bea41b6c62": {
+        "writer": 0.86,
+        "verifier": 0.06,
+        "reviewer": 0.69,
+        "shipping": 0
+      },
+      "src/set/index.ts:55:13:55:19:UnaryOperator:35c192da9e09": {
+        "writer": 0.68,
+        "verifier": 0.05,
+        "reviewer": 0.64,
+        "shipping": 0
+      },
+      "src/addMonths/index.ts:65:7:65:14:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.28,
+        "verifier": 2.12,
+        "reviewer": 0.62,
+        "shipping": 5.02
+      },
+      "src/differenceInBusinessDays/index.ts:84:16:84:24:EqualityOperator:887388b2737b": {
+        "writer": 1.65,
+        "verifier": 0.05,
+        "reviewer": 0.86,
+        "shipping": 0
+      },
+      "src/differenceInMonths/index.ts:53:7:53:40:ConditionalExpression:b5bea41b6c62": {
+        "writer": 0.73,
+        "verifier": 2.1,
+        "reviewer": 0.64,
+        "shipping": 4.98
+      },
+      "src/formatDuration/index.ts:96:31:98:4:BlockStatement:44136fa355b3": {
+        "writer": 0.91,
+        "verifier": 0.05,
+        "reviewer": 0.75,
+        "shipping": 0
+      },
+      "src/roundToNearestHours/index.ts:73:26:73:45:ConditionalExpression:b5bea41b6c62": {
+        "writer": 1.95,
+        "verifier": 0.11,
+        "reviewer": 0.89,
+        "shipping": 0
+      },
+      "src/addMonths/index.ts:65:16:68:4:BlockStatement:44136fa355b3": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.02
+      },
+      "src/differenceInMonths/index.ts:53:7:53:75:LogicalOperator:bc5b04d60db1": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 4.98
+      },
+      "src/formatRelative/index.ts:67:5:70:49:LogicalOperator:4be0bd5efc74": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.41
+      },
+      "src/formatRelative/index.ts:67:5:71:6:LogicalOperator:694098dac176": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.41
+      },
+      "src/formatRelative/index.ts:96:68:99:4:ObjectLiteral:44136fa355b3": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.41
+      },
+      "src/closestTo/index.ts:88:7:88:26:ConditionalExpression:b5bea41b6c62": {
+        "writer": 0.78,
+        "verifier": 0.06,
+        "reviewer": 0.66,
+        "shipping": 0
+      },
+      "src/eachWeekendOfInterval/index.ts:76:10:76:37:EqualityOperator:da147e1774c0": {
+        "writer": 0.83,
+        "verifier": 0.05,
+        "reviewer": 0.95,
+        "shipping": 0
+      },
+      "src/formatRFC3339/index.ts:78:18:78:30:EqualityOperator:a9130922b37d": {
+        "writer": 0.4,
+        "verifier": 0.05,
+        "reviewer": 0.59,
+        "shipping": 0
+      },
+      "src/areIntervalsOverlapping/index.ts:80:12:80:41:EqualityOperator:8b4f52d6e5b6": {
+        "writer": 0.66,
+        "verifier": 2.03,
+        "reviewer": 0.66,
+        "shipping": 4.79
+      },
+      "src/max/index.ts:50:20:50:34:EqualityOperator:cf7a600543bc": {
+        "writer": 1.91,
+        "verifier": 2.07,
+        "reviewer": 1.45,
+        "shipping": 0
+      },
+      "src/min/index.ts:50:20:50:34:EqualityOperator:966aefd1c454": {
+        "writer": 2.21,
+        "verifier": 2.07,
+        "reviewer": 1.51,
+        "shipping": 0
+      },
+      "src/closestIndexTo/index.ts:50:15:50:21:UnaryOperator:6e9a8fb05173": {
+        "writer": 0.72,
+        "verifier": 0.05,
+        "reviewer": 0.57,
+        "shipping": 0
+      },
+      "src/formatISO9075/index.ts:58:53:58:63:StringLiteral:12ae32cb1ec0": {
+        "writer": 0.54,
+        "verifier": 0.05,
+        "reviewer": 0.52,
+        "shipping": 0
+      },
+      "src/getOverlappingDaysInIntervals/index.ts:56:25:56:45:EqualityOperator:fe9f9554ce4b": {
+        "writer": 0.97,
+        "verifier": 0.05,
+        "reviewer": 0.71,
+        "shipping": 0
+      },
+      "src/getWeekOfMonth/index.ts:50:7:50:31:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.47,
+        "verifier": 0.05,
+        "reviewer": 0.67,
+        "shipping": 0
+      },
+      "src/setMonth/index.ts:53:34:53:53:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.09,
+        "verifier": 0.73,
+        "reviewer": 0.87,
+        "shipping": 0
+      },
+      "src/interval/index.ts:67:13:67:20:UnaryOperator:458c372e3578": {
+        "writer": 0.5,
+        "verifier": 0.07,
+        "reviewer": 0.66,
+        "shipping": 0
+      },
+      "src/roundToNearestMinutes/index.ts:67:7:67:20:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.98,
+        "verifier": 2.08,
+        "reviewer": 0.75,
+        "shipping": 4.91
+      },
+      "src/add/index.ts:91:5:91:20:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.98,
+        "verifier": 2.12,
+        "reviewer": 1.49,
+        "shipping": 0
+      },
+      "src/addDays/index.ts:65:7:65:14:ConditionalExpression:fcbcf165908d": {
+        "writer": 1.58,
+        "verifier": 2.39,
+        "reviewer": 0.65,
+        "shipping": 5.68
+      },
+      "src/differenceInDays/index.ts:108:5:108:54:ArithmeticOperator:2db8f466766d": {
+        "writer": 0.81,
+        "verifier": 2.03,
+        "reviewer": 0.75,
+        "shipping": 4.88
+      },
+      "src/roundToNearestMinutes/index.ts:67:7:67:38:ConditionalExpression:fcbcf165908d": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 4.91
+      },
+      "src/roundToNearestMinutes/index.ts:67:7:67:38:LogicalOperator:384163fbd840": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 4.91
+      },
+      "src/endOfWeek/index.ts:59:5:59:49:OptionalChaining:a6ebb36582a9": {
+        "writer": 1.03,
+        "verifier": 2.07,
+        "reviewer": 0.79,
+        "shipping": 4.97
+      },
+      "src/getWeekYear/index.ts:67:5:67:52:OptionalChaining:726b6b0f0166": {
+        "writer": 0.79,
+        "verifier": 2.18,
+        "reviewer": 0.77,
+        "shipping": 5.28
+      },
+      "src/isThisWeek/index.ts:48:18:48:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.82,
+        "verifier": 2.06,
+        "reviewer": 1.55,
+        "shipping": 0
+      },
+      "src/parseJSON/index.ts:48:5:48:100:Regex:9009a2d3e060": {
+        "writer": 0.98,
+        "verifier": 2.19,
+        "reviewer": 0.64,
+        "shipping": 5.16
+      },
+      "src/startOfWeek/index.ts:61:5:61:49:OptionalChaining:a6ebb36582a9": {
+        "writer": 1,
+        "verifier": 2.29,
+        "reviewer": 0.73,
+        "shipping": 5.5
+      },
+      "src/transpose/index.ts:56:5:56:38:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.05,
+        "verifier": 0.11,
+        "reviewer": 0.96,
+        "shipping": 0
+      },
+      "src/differenceInCalendarISOWeeks/index.ts:59:5:59:80:ArithmeticOperator:e6d982690cb5": {
+        "writer": 0.88,
+        "verifier": 1.99,
+        "reviewer": 0.94,
+        "shipping": 5.09
+      },
+      "src/endOfISOWeekYear/index.ts:55:3:55:49:MethodExpression:ffa4e6f8337a": {
+        "writer": 1.7,
+        "verifier": 0.68,
+        "reviewer": 0.98,
+        "shipping": 0
+      },
+      "src/parseJSON/index.ts:48:5:48:100:Regex:f0118fa76d27": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.16
+      },
+      "src/isDate/index.ts:35:5:37:65:LogicalOperator:dd9afc1362f9": {
+        "writer": 2.09,
+        "verifier": 0.12,
+        "reviewer": 0,
+        "shipping": 0
+      },
+      "src/isExists/index.ts:29:5:29:30:ConditionalExpression:b5bea41b6c62": {
+        "writer": 0.71,
+        "verifier": 1.9,
+        "reviewer": 0.66,
+        "shipping": 4.77
+      },
+      "src/startOfISOWeekYear/index.ts:54:3:54:39:MethodExpression:a2177a53c5bd": {
+        "writer": 4.02,
+        "verifier": 0.05,
+        "reviewer": 0,
+        "shipping": 0
+      },
+      "src/getISOWeekYear/index.ts:40:3:40:49:MethodExpression:ffa4e6f8337a": {
+        "writer": 4.06,
+        "verifier": 0.05,
+        "reviewer": 0,
+        "shipping": 0
+      },
+      "src/isThisHour/index.ts:37:18:37:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 3.07,
+        "verifier": 2.06,
+        "reviewer": 1.57,
+        "shipping": 0
+      },
+      "src/isThisISOWeek/index.ts:38:18:38:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.86,
+        "verifier": 3.94,
+        "reviewer": 1.68,
+        "shipping": 0
+      },
+      "src/isThisMonth/index.ts:36:18:36:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.06,
+        "verifier": 1.99,
+        "reviewer": 0.93,
+        "shipping": 4.87
+      },
+      "src/isThisQuarter/index.ts:36:18:36:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.93,
+        "verifier": 2.04,
+        "reviewer": 1.6,
+        "shipping": 0
+      },
+      "src/isThisMonth/index.ts:36:18:36:37:ConditionalExpression:fcbcf165908d": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 4.87
+      },
+      "src/isThisMonth/index.ts:36:18:36:37:LogicalOperator:e7b74c2eb3b9": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 4.87
+      },
+      "src/isThisYear/index.ts:36:18:36:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.3,
+        "verifier": 2.04,
+        "reviewer": 1.66,
+        "shipping": 0
+      },
+      "src/isToday/index.ts:36:18:36:37:ConditionalExpression:b5bea41b6c62": {
+        "writer": 2.52,
+        "verifier": 2.01,
+        "reviewer": 1.59,
+        "shipping": 0
+      },
+      "src/isTomorrow/index.ts:36:26:36:45:ConditionalExpression:b5bea41b6c62": {
+        "writer": 1.02,
+        "verifier": 2,
+        "reviewer": 0.86,
+        "shipping": 5.28
+      },
+      "src/isYesterday/index.ts:37:26:37:45:ConditionalExpression:b5bea41b6c62": {
+        "writer": 1.11,
+        "verifier": 2,
+        "reviewer": 0.86,
+        "shipping": 5.16
+      },
+      "src/lastDayOfWeek/index.ts:43:5:43:43:OptionalChaining:355bd55e90e5": {
+        "writer": 0.82,
+        "verifier": 2.05,
+        "reviewer": 0.71,
+        "shipping": 5.42
+      },
+      "src/setDay/index.ts:55:5:55:43:OptionalChaining:355bd55e90e5": {
+        "writer": 0.8,
+        "verifier": 2.08,
+        "reviewer": 0.68,
+        "shipping": 5.1
+      },
+      "src/setYear/index.ts:45:13:45:19:UnaryOperator:6e9a8fb05173": {
+        "writer": 0.93,
+        "verifier": 0.05,
+        "reviewer": 0.64,
+        "shipping": 0
+      },
+      "src/getDaysInYear/index.ts:33:20:33:26:UnaryOperator:35c192da9e09": {
+        "writer": 0.85,
+        "verifier": 0.05,
+        "reviewer": 0.59,
+        "shipping": 0
+      },
+      "src/isTomorrow/index.ts:36:26:36:45:ConditionalExpression:fcbcf165908d": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.28
+      },
+      "src/isTomorrow/index.ts:36:26:36:45:LogicalOperator:e7b74c2eb3b9": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.28
+      },
+      "src/isYesterday/index.ts:37:26:37:45:ConditionalExpression:fcbcf165908d": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.16
+      },
+      "src/isYesterday/index.ts:37:26:37:45:LogicalOperator:e7b74c2eb3b9": {
+        "writer": 0,
+        "verifier": 0,
+        "reviewer": 0,
+        "shipping": 5.16
+      }
+    },
+    "pausedMinutes": 0,
+    "networkWaitMinutes": 0
+  }
+}
