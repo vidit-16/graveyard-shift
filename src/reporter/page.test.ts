@@ -206,6 +206,8 @@ describe('the night edition', () => {
     const proof = region(notices, proofStart, '</details>');
     expect(proof.match(/<li>/g)).toHaveLength(12);
     expect(notices).toMatch(/<\/ul><\/details>$/);
+    const withNext = region(renderPage({ ...facts, outstanding: ['still waiting'] }), '<h2>Deaths</h2>', '</section>');
+    expect(withNext).toMatch(/<summary>and 9 more<\/summary>.*<\/div><\/details><details><summary>Proof for every notice<\/summary><ul>.*<\/ul><\/details><p class="next">/s);
     expect(proof).toContain('SonarQube passed on <code>4f2a91c</code>');
     expect(proof).toContain('Receipt <code title="6130779f09f230caf8b64da9c209eb6cc02c0b94ee57fd875a0d3e80956f3427">6130779f09f2</code>');
     expect(notices.split(proofStart)[0]).not.toMatch(/4f2a91c|6130779f09f2/);
@@ -304,7 +306,7 @@ describe('the night edition', () => {
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
     expect(html).toContain('<th scope="row">Not out</th><td>1 survivor unfinished when the shift ended (not included in the judged total).');
     expect(html).toContain('3 survivors left. The next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
-    expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key.</p>');
+    expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key. 2 were never reached.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
     expect(html).not.toMatch(/<h2>(Deaths|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);
     expect(html.match(/claude auth login/g)).toHaveLength(1);
@@ -465,9 +467,10 @@ describe('the night edition', () => {
   });
 
   it('uses the wickets in the standfirst alongside sign-ins or rain delays', () => {
-    const bad = fixture('bad');
+    const withoutUnreached = (facts: Facts) => ({ ...facts, counts: { ...facts.counts, neverReached: 0 } });
+    const bad = withoutUnreached(fixture('bad'));
     const good = fixture('good');
-    const rough = fixture('rough');
+    const rough = withoutUnreached(fixture('rough'));
     const [issue] = bad.accountIssues;
     if (!issue) throw new Error('Missing signed-out fixture');
     expect(standfirst(bad)).toBe('The crew waited at the gate all night. You have the key.');
@@ -492,6 +495,16 @@ describe('the night edition', () => {
     expect(standfirst({ ...clean, outcomes: wickets })).toBe('Rain stopped play for 4 hours. The crew still buried 3. 10 got away.');
     expect(renderPage({ ...rough, pauses: [] })).toContain('<p class="standfirst">2 got away.</p>');
     expect(renderPage({ ...bad, shift: { ...bad.shift, rehearsal: true } })).not.toContain('SonarQube ranking was off');
+  });
+
+  it('shows the number never reached even when none got away', () => {
+    const rough = fixture('rough');
+    const bad = fixture('bad');
+    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3. 2 got away, and 2 were never reached.');
+    expect(renderPage({ ...rough, pauses: [], counts: { ...rough.counts, neverReached: 196 } }))
+      .toContain('<p class="standfirst">2 got away, and 196 were never reached.</p>');
+    expect(standfirst({ ...bad, accountIssues: [], counts: { ...bad.counts, neverReached: 196 } })).toBe('196 were never reached.');
+    expect(standfirst({ ...bad, accountIssues: [], counts: { ...bad.counts, neverReached: 1 } })).toBe('1 was never reached.');
   });
 
   it('chooses an individual test, not a PR total, with ties broken by shipment time', () => {
@@ -620,7 +633,7 @@ describe('the night edition', () => {
     expect(html).toContain('11 survivors tried but not killed');
     const decisions = region(html, '</tbody></table><details><summary>7 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(decisions.match(/<li>/g)).toHaveLength(7);
-    expect(html).toContain('<p class="standfirst">11 got away.</p>');
+    expect(html).toContain('<p class="standfirst">11 got away, and 2 were never reached.</p>');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     expect(wrong.split('<details>')[0]?.match(/<li>/g)).toHaveLength(4);
     expect(wrong).toContain('<details><summary>and ');
@@ -820,7 +833,7 @@ describe('the night edition', () => {
         receipts: [{ id, command: 'vitest', output: 'Assertion failed', result: 'reproduced', exitCode: 1, upstreamStatus: null }] }];
     const html = renderPage(facts);
     expect(html).toContain('The crew merged nothing.</p><p class="best-moment">');
-    expect(moment(html)).toBe('The Reviewer turned down a test for earliestBug. The Reviewer explained: The assertion checks an internal callback. The Writer went back and returned with a possible bug and a failing run. The Reviewer accepted the finding. The verdict was recorded at 01:27. The maintainers have not confirmed it.');
+    expect(moment(html)).toBe('The Reviewer turned down a test for earliestBug. The Writer went back and returned with a possible bug and a failing run. At 01:27 the Reviewer accepted it as a possible bug. The maintainers have not confirmed it.');
     const recorded = renderPage(facts, undefined, [{ key: 'src/earliestBug/index.ts:5:1', time: Date.parse('2026-12-22T01:24:00+05:30') }]);
     expect(moment(recorded)).toMatch(/^At 01:24 the Reviewer turned down a test for earliestBug\./);
   });
@@ -829,8 +842,10 @@ describe('the night edition', () => {
     const { facts, outcome, time } = momentFixture();
     const approved = outcome('newTest', 'approved', time);
     const known = outcome('knownIssue', 'known-upstream', time + 1000);
-    expect(moment(renderPage({ ...facts, outcomes: [approved, known] }))).toContain('The Reviewer marked it as already reported upstream.');
-    expect(moment(renderPage({ ...facts, outcomes: [approved] }))).toContain('The Writer returned with a test. The Reviewer approved it.');
+    expect(moment(renderPage({ ...facts, outcomes: [approved, known] })))
+      .toBe('The Reviewer turned down a test for knownIssue. The Writer went back and returned with a bug claim. At 01:27 the Reviewer marked it as already reported upstream.');
+    expect(moment(renderPage({ ...facts, outcomes: [approved] })))
+      .toBe('The Reviewer turned down a test for newTest. The Writer went back and returned with a test. At 01:27 the Reviewer approved it.');
   });
 
   it('omits the moment when no first proposal was rejected by the Reviewer and later settled', () => {
@@ -844,17 +859,15 @@ describe('the night edition', () => {
   it('leaves out unrecorded times and does not claim a failing run without a receipt', () => {
     const { facts, outcome } = momentFixture();
     facts.outcomes = [{ ...outcome('untimed', 'bug', 0), time: NaN }];
-    expect(moment(renderPage(facts))).toContain('returned with a possible bug.');
-    expect(moment(renderPage(facts))).not.toMatch(/\d{2}:\d{2}|failing run/);
+    expect(moment(renderPage(facts))).toBe('The Reviewer turned down a test for untimed. The Writer went back and returned with a possible bug. The Reviewer accepted it as a possible bug. The maintainers have not confirmed it.');
   });
 
-  it.each(['<script>bad</script>.', 'An `unfinished reference.', '| not | a sentence |', `${'long '.repeat(26)}reason.`])(
-    'does not promote an unsafe or lengthy first sentence (%s) or substitute a later sentence', (reason) => {
-      const { facts, outcome, time } = momentFixture();
-      const html = renderPage({ ...facts, outcomes: [outcome('safeName', 'approved', time, `${reason}\nAnother sentence.`)] });
-      expect(moment(html)).toContain('The Reviewer turned down a test for safeName. The Writer returned with a test.');
-      expect(moment(html)).not.toMatch(/Reviewer explained|Another sentence/);
-    });
+  it('leaves rejection reasons in the Scorecard rather than the lead story', () => {
+    const { facts, outcome, time } = momentFixture();
+    const html = renderPage({ ...facts, outcomes: [outcome('newTest', 'approved', time)] });
+    expect(moment(html)).not.toContain('The assertion checks an internal callback.');
+    expect(region(html, '<h2>Scorecard', '</section>')).toContain('The assertion checks an internal callback.');
+  });
 
   it('keeps the Scorecard and Harmless content behind count summaries after the new tests', () => {
     const html = renderPage(fixture('rough'));
@@ -1015,8 +1028,7 @@ describe('the night edition', () => {
       html = readFileSync(renderSavedReport(copy), 'utf8');
     } finally { rmSync(cwd, { recursive: true, force: true }); }
     expect(region(html, '<div class="story"><p>', '</p>')).toMatch(/^When work started at 00:16, 276 survivors were waiting\./);
-    expect(moment(html)).toContain('The Reviewer turned down a test for eachDayOfInterval.');
-    expect(moment(html)).toContain('The verdict was recorded at 01:27. The maintainers have not confirmed it.');
+    expect(moment(html)).toBe('The Reviewer turned down a test for eachDayOfInterval. The Writer went back and returned with a possible bug and a failing run. At 01:27 the Reviewer accepted it as a possible bug. The maintainers have not confirmed it.');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     const upstream = 'The upstream check did not finish for 9 of 9 findings.';
     expect(wrong).toContain(upstream);

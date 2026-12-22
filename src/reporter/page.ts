@@ -176,7 +176,7 @@ function deaths(facts: Facts, night: boolean) {
     return `${prose(nameOf(item))} (${prose(prText(item))}) · SonarQube ${e(gateLabel(item.gate))}${commit}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}`;
   });
   const next = whatsNext(facts, night);
-  return cards.length ? `<section class="deaths"><h2>Deaths</h2><p>${night ? 'Until tonight' : 'Before this shift'}, no test would notice if ${cards.length === 1 ? 'this line broke' : 'any of these lines broke'}.</p>${more(cards, 3, true)}${next}<details><summary>Proof for every notice</summary><ul>${list(proof)}</ul></details></section>`
+  return cards.length ? `<section class="deaths"><h2>Deaths</h2><p>${night ? 'Until tonight' : 'Before this shift'}, no test would notice if ${cards.length === 1 ? 'this line broke' : 'any of these lines broke'}.</p>${more(cards, 3, true)}<details><summary>Proof for every notice</summary><ul>${list(proof)}</ul></details>${next}</section>`
     : next ? `<div class="deaths">${next}</div>` : '';
 }
 
@@ -307,14 +307,17 @@ function interruptions(facts: Facts) {
 
 export function standfirst(facts: Facts, night = isNightShift(facts)) {
   const wickets = survivorScorecard(facts).notKilled;
-  const escaped = wickets === 1 ? 'One got away.' : wickets > 1 ? `${String(wickets)} got away.` : '';
+  const escaped = wickets === 1 ? 'One got away' : wickets > 1 ? `${String(wickets)} got away` : '';
+  const { neverReached } = facts.counts;
+  const unreached = neverReached > 0 ? `${String(neverReached)} ${neverReached === 1 ? 'was' : 'were'} never reached` : '';
+  const survivors = [escaped, unreached].filter(Boolean).join(', and ');
   const blocked = facts.accountIssues.some(({ state, end, reviews, writer }) => end === null &&
     (state === 'Signed out' || state === 'Sign-in expired') && (reviews.length > 0 || writer));
   const longest = Math.max(0, ...interruptions(facts).map(({ start, end }) => end - start));
   const context = blocked ? (night ? 'The crew waited at the gate all night. You have the key.' : 'The crew is waiting at the gate. You have the key.')
     : longest >= 2 * hourMs && facts.counts.killed > 0
       ? `Rain stopped play for ${counted(Math.floor(longest / hourMs), 'hour')}. The crew still buried ${String(facts.counts.killed)}.` : '';
-  return [context, escaped].filter(Boolean).join(' ');
+  return [context, survivors ? `${survivors}.` : ''].filter(Boolean).join(' ');
 }
 
 function playerOfTheMatch(shipping: Shipment[]) {
@@ -430,17 +433,6 @@ function whatsNext(facts: Facts, night: boolean) {
   return `<p class="next"><strong>What's next:</strong> ${counted(remaining, 'survivor')} left.${next ? ` The next ${night ? 'night' : 'shift'} starts with <code>${e(next.file)}</code>, ranked by ${prose(next.rankedBy)}.` : ''}</p>`;
 }
 
-function firstPlainSentence(reason: string) {
-  const line = reason.trim().split(/\r?\n/, 1)[0] ?? '';
-  const text = oneLine(line);
-  const first = sentences.segment(sentenceInput(text)).containing(0)?.segment ?? '';
-  const original = text.slice(0, first.length).trim();
-  if (!original || /[\p{Cc}\p{Cf}\p{Surrogate}]|<\/?[a-z!]|```/iu.test(original) || tableCells(line) ||
-    original.split('`').length % 2 === 0 || original.replaceAll('`', '').split(' ').length > 25 ||
-    (!/[.!?…]$/.test(original) && line !== reason.trim())) return '';
-  return period(original);
-}
-
 function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: readonly RejectionTime[]) {
   const priority = ['bug', 'known-upstream', 'approved'];
   const recordedTime = (time: number | undefined) => Number.isFinite(time) ? time ?? Infinity : Infinity;
@@ -457,19 +449,17 @@ function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: re
   const name = outcome.key.startsWith('src/') ? fileLabel(outcome.key.split(':')[0] ?? '') : lineLocations(outcome.label);
   const proposal = outcome.reviewRejections?.some((text) => text.trim() === reason) ? 'a test' : 'the first proposal';
   const rejectedAt = recordedTime(rejectionTimes.find(({ key }) => key === outcome.key)?.time);
-  const opening = Number.isFinite(rejectedAt) ? `At ${clock.format(rejectedAt)} the Reviewer` : 'The Reviewer';
-  const short = firstPlainSentence(reason);
+  const reviewerAt = (at: number) => Number.isFinite(at) ? `At ${clock.format(at)} the Reviewer` : 'The Reviewer';
   const failingRun = hasBugProof(outcome) ? ' and a failing run' : '';
-  const ending = outcome.verdict === 'bug'
-    ? [`The Writer went back and returned with a possible bug${failingRun}.`, 'The Reviewer accepted the finding.']
+  const [returned, verdict] = outcome.verdict === 'bug'
+    ? [`a possible bug${failingRun}`, 'accepted it as a possible bug']
     : outcome.verdict === 'known-upstream'
-      ? [`The Writer returned with a bug claim${failingRun}.`, 'The Reviewer marked it as already reported upstream.']
-      : ['The Writer returned with a test.', 'The Reviewer approved it.'];
-  // The outcome has a journal timestamp; a call's start and elapsed time do not record the moment of rejection.
-  if (Number.isFinite(time)) ending.push(`The verdict was recorded at ${clock.format(time)}.`);
-  if (outcome.verdict === 'bug') ending.push('The maintainers have not confirmed it.');
-  return `<p class="best-moment">${[`${opening} turned down ${proposal} for ${name}.`, short ? `The Reviewer explained: ${short}` : '', ...ending]
-    .filter(Boolean).map(prose).join(' ')}</p>`;
+      ? [`a bug claim${failingRun}`, 'marked it as already reported upstream']
+      : ['a test', 'approved it'];
+  const story = [`${reviewerAt(rejectedAt)} turned down ${proposal} for ${name}.`,
+    `The Writer went back and returned with ${returned}.`, `${reviewerAt(time)} ${verdict}.`];
+  if (outcome.verdict === 'bug') story.push('The maintainers have not confirmed it.');
+  return `<p class="best-moment">${story.map(prose).join(' ')}</p>`;
 }
 
 function leadStory(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: readonly RejectionTime[]) {
