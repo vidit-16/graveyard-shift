@@ -2,18 +2,26 @@
 
 **Your tests pass. Would they catch a bug? Graveyard Shift finds out overnight.**
 
-A test can run a line of code without noticing when that line is wrong. Graveyard Shift breaks your code on purpose, one small change at a time, and looks for changes that no test catches. Then a crew of agents works through the night to write the missing tests, check them, and open pull requests. You wake up to a one-page report.
+A test can run a line of code without noticing when that line is wrong. Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them. You wake up to a one-page report and separate pull requests that only add tests.
 
-## One night, 22 December 2026
+**Before you trust it with a repo:**
 
-The crew ran on a [fork of date-fns](https://github.com/vidit-16/date-fns) from 00:16:10 to 06:39:15, with nobody touching it.
+- **It worked on a real library.** The official night ran on a fork of [date-fns](https://github.com/vidit-16/date-fns).
+- **One model writes, a different one tries to reject.** Plain code checks every test first: it must pass on your code and fail on the broken version.
+- **SonarQube checks every PR separately.** That night, 19 of 19 passed.
+- **Every bug finding has a saved failing run.** You get the test, the command and the output, not just a claim.
+- **It never edits your source and never merges.** You decide what goes in.
+
+## The official night
+
+The crew ran from 00:16:10 to 06:39:15 on 22 December 2026, with nobody touching it.
 
 | | |
 |---|---|
 | Time unattended | 6 h 23 min |
-| Surviving changes judged | 78 |
-| New tests, one PR each | 19 ([#29 to #47](https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-21), every SonarQube gate passed) |
-| Changes those tests now catch | 35 |
+| Missed changes judged | 78 |
+| New tests, one PR each | 19 ([see the PRs](https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-21)) |
+| Missed changes those tests now catch | 35 |
 | Mutation score, on the 19 files with new tests | 88.77% → 94.15% (577 → 612 of 650) |
 | Tests or claims the Reviewer rejected along the way | 19 |
 
@@ -21,7 +29,7 @@ Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2
 
 **What went wrong that night**
 
-- **Not everything was reached.** The scan found 276 surviving changes. 196 were never started.
+- **Not everything was reached.** The scan found 276 missed changes. 196 were never started.
 - **Two were left unfinished**, in `startOfISOWeekYear` and `getISOWeekYear`. The Writer used all its model requests searching for a date that would tell the two versions apart. It gets more requests now; that night it had 12.
 - **The upstream check failed all night.** Before calling something a bug, the crew looks for existing reports on GitHub. GitHub rejected the search, so the report says "upstream not checked". Checked by hand the next day, some findings were already known. The search is fixed now.
 - **GitHub returned HTTP 503 twice** at 03:33 and 03:34. The crew waited, retried, and opened the PRs.
