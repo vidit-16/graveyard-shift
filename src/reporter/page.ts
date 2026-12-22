@@ -22,6 +22,9 @@ const score = ({ shipping, measurement, demo }: Facts) => !demo && shipping.leng
 type Shipment = Facts['shipping'][number];
 const closed = ({ pending, survivors }: Shipment) => !pending && survivors.length > 0;
 const killCount = ({ survivors }: Shipment) => new Set(survivors).size;
+const localOnly = ({ demo, shipping }: Facts) => !demo && shipping.length > 0 && shipping.every(({ pr }) => pr.number === null);
+const localWithoutSonar = (facts: Facts) => localOnly(facts) && facts.shipping.every(({ gate }) => gate === 'not-run');
+const hasNewTests = (item: Shipment) => !item.pending && (closed(item) || (item.detail?.addedTests ?? 0) > 0);
 const lineLocations = (label: string) => label.replace(/\b(\d+):\d+(?:[–-]\d+:\d+)?(?=[:\s)]|$)/g, 'line $1');
 
 function logLink(name: string | undefined, night: boolean) {
@@ -74,12 +77,22 @@ function needs(facts: Facts, display: ReturnType<typeof displayIn>) {
   const failed = facts.pushFailures ?? [];
   const local = facts.shipping.filter(({ pr, pushError }) => pr.number === null || pushError);
   const shown = new Set<typeof failed[number]>();
+  const localReview: Shipment[] = [];
+  const groupLocal = localOnly(facts);
   for (const item of local) {
     const failure = failed.find(({ file, head }) => file === item.file && head === item.head);
     if (failure) shown.add(failure);
     const reason = item.pushError ?? failure?.reason;
-    actions.push(reason ? pushAction(display, { file: item.file, head: item.head, reason, sha: failure?.sha ?? item.sha }, facts.pushRemote, prLink(item))
-      : { text: `Open ${prLink(item)} and ${item.head ? `publish ${inlineCode(item.head)}` : 'check its branch'} if you want a remote PR — ${minutes(1)}.` });
+    if (reason) actions.push(pushAction(display, { file: item.file, head: item.head, reason, sha: failure?.sha ?? item.sha }, facts.pushRemote, prLink(item)));
+    else if (groupLocal) localReview.push(item);
+    else actions.push({ text: `Open ${prLink(item)} and ${item.head ? `publish ${inlineCode(item.head)}` : 'check its branch'} if you want a remote PR — ${minutes(1)}.` });
+  }
+  if (localReview.length) {
+    const label = `Review ${counted(localReview.length, 'local PR')}`;
+    const reviewLink = facts.shipping.some(hasNewTests) ? `<a href="#new-tests">${label}</a>` : label;
+    const branches = localReview.map((item) => `${prLink(item)}: ${item.head ? inlineCode(item.head) : 'branch name not recorded'}.`);
+    actions.push({ text: `${reviewLink} — ${minutes(localReview.length)}.`,
+      detail: `To publish, push the branches from the shipping checkout and open pull requests on GitHub.<ul>${list(branches)}</ul>` });
   }
   for (const failure of failed) if (!shown.has(failure)) actions.push(pushAction(display, failure, facts.pushRemote));
   for (const { file, error, dropped, head } of facts.failedShipments) {
@@ -207,6 +220,8 @@ function demoDeaths(facts: Facts, night: boolean) {
 
 function deaths(facts: Facts, night: boolean, notices: ReturnType<typeof shipmentNotices>['ordered']) {
   if (facts.demo) return demoDeaths(facts, night);
+  const shortLocal = localOnly(facts);
+  const noSonar = localWithoutSonar(facts);
   const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: facts.timeZone });
   const used = new Set<string>();
   const oldest = notices.reduce<(typeof notices)[number] | undefined>((first, notice) =>
@@ -238,13 +253,14 @@ function deaths(facts: Facts, night: boolean, notices: ReturnType<typeof shipmen
     const sameTest = change && title.trim() && others.every((key) => noticeTestTitle(facts, item, key) === title);
     const otherKills = !others.length ? '' : !change ? ` The shipment caught ${counted(others.length, 'other mutant')}.`
       : sameTest ? ` The same test caught ${counted(others.length, 'other mutant')}.` : ` Buried with ${counted(others.length, 'other')}.`;
-    const pr = index === 0 ? `In lieu of flowers, review ${prLink(item)}.` : prLink(item);
+    const linkedPr = prLink(item, shortLocal ? 'Local PR' : undefined);
+    const pr = index === 0 ? `In lieu of flowers, review ${linkedPr}.` : linkedPr;
     return `<article class="notice"><h3>${functionHeading(name)}</h3>${change ? operatorHeadline(change) : ''}<p>${obituary}${change ? '' : ` Survived every existing test.${otherKills}`}</p><p class="mutation">${text}${change ? otherKills : ''}</p>${noticeSource(hole, change)}
-<p class="proof">${remembrance}${pr}${item.gate === 'passed' ? '' : ` · SonarQube ${gate}`}</p></article>`;
+<p class="proof">${remembrance}${pr}${noSonar || item.gate === 'passed' ? '' : ` · SonarQube ${gate}`}</p></article>`;
   });
   const proof = notices.map(({ group: item }) => {
     const commit = item.gate === 'passed' && item.sha ? ` on ${inlineCode(item.sha.slice(0, 7))}` : '';
-    return `${prose(nameOf(item))} (${prose(prText(item))}) · SonarQube ${e(gateLabel(item.gate))}${commit}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}`;
+    return `${prose(nameOf(item))} (${prose(shortLocal ? 'Local PR' : prText(item))})${noSonar ? '' : ` · SonarQube ${e(gateLabel(item.gate))}${commit}`}${item.receiptId ? ` · Receipt ${displayHash(item.receiptId)}` : ''}`;
   });
   const next = whatsNext(facts, night);
   return cards.length ? `<section class="deaths"><h2>Deaths</h2><p>${night ? 'Until tonight' : 'Before this shift'}, no test would notice if ${cards.length === 1 ? 'this line broke' : 'any of these lines broke'}.</p>${more(cards, 3, true)}<details><summary>Proof for every notice</summary><ul>${list(proof)}</ul></details>${next}</section>`
@@ -629,16 +645,6 @@ function possibleBugs(facts: Facts) {
     linked.add(outcome.upstream);
     return [`${prose(name)} — ${report}: ${prose(period(plainRows(outcome.reason)))} ${proof.link}`];
   });
-  const related: string[] = [];
-  for (const issue of published) {
-    const settled = facts.outcomes.some((outcome) => outcome.verdict === 'known-upstream' &&
-      outcome.upstream === issue.url && bugName(outcome) === issue.function && hasBugProof(outcome));
-    if (settled) continue;
-    const label = 'Related upstream report';
-    const note = prose(period(plainRows(issue.note)));
-    related.push(`${prose(issue.function)} — ${linked.has(issue.url) ? label : link(issue.url, label)}. ${note}`);
-    linked.add(issue.url);
-  }
   const briefs = bugsNeedingAttention(facts).map(({ outcome, index }) => {
     const { key, verdict, when, promise, reviewerReason, reason } = outcome;
     const older = verdict === 'possible-bug';
@@ -656,6 +662,20 @@ function possibleBugs(facts: Facts) {
 ${values ? `<p class="assertion-line">Expected ${assertionValue(values.expected)}</p><p class="assertion-line">Got ${assertionValue(values.received)}</p>` : ''}${expected ? `<p>${docsSay} ${prose(period(plainRows(expected)))}</p>` : ''}
 <p>${proof.link || (older ? `<a href="#older-claim-${String(index)}">Archived claim</a> (no run receipt).` : 'No run receipt recorded.')}</p></article>`;
   });
+  const restrictRelated = !facts.demo && facts.shipping.every(({ pr }) => pr.number === null);
+  const judgedNames = restrictRelated ? new Set(facts.outcomes.map(bugName)) : undefined;
+  const hasFinding = briefs.length > 0 || upstream.length > 0;
+  const related: string[] = [];
+  for (const issue of published) {
+    if (judgedNames && (!hasFinding || !judgedNames.has(issue.function))) continue;
+    const settled = facts.outcomes.some((outcome) => outcome.verdict === 'known-upstream' &&
+      outcome.upstream === issue.url && bugName(outcome) === issue.function && hasBugProof(outcome));
+    if (settled) continue;
+    const label = 'Related upstream report';
+    const note = prose(period(plainRows(issue.note)));
+    related.push(`${prose(issue.function)} — ${linked.has(issue.url) ? label : link(issue.url, label)}. ${note}`);
+    linked.add(issue.url);
+  }
   // A legacy claim without a receipt does not record whether a check failed.
   const unchecked = upstreamStatuses.filter((status) => status === 'upstream not checked').length;
   const checkNote = unchecked ? `The upstream check did not finish for ${String(unchecked)} of ${counted(upstreamStatuses.length, 'finding')}.` : '';
@@ -665,14 +685,16 @@ ${upstream.length ? `<div class="known-bugs"><h3>Known upstream</h3><ul>${list(u
 }
 
 function newTests(facts: Facts) {
-  const shipped = facts.shipping.filter((item) => !item.pending && (closed(item) || (item.detail?.addedTests ?? 0) > 0));
+  const shipped = facts.shipping.filter(hasNewTests);
+  const shortLocal = localOnly(facts);
+  const noSonar = localWithoutSonar(facts);
   const demo = facts.demo;
   const rows = demo ? demo.approvals?.flatMap(({ preview, titles }) => (titles.length ? titles : ['Test title not recorded']).map((title) =>
     `<tr><td>${prose(title)}</td><td>${inlineCode(preview)}</td></tr>`)) ?? [] : shipped.flatMap((item) => {
     const { tests, addedTests } = item.detail ?? {};
     const titles = tests?.map(({ title }) => title) ?? [];
     if (addedTests == null || titles.length < addedTests) titles.push(undefined);
-    return titles.map((title) => `<tr><td>${inlineCode(nameOf(item))}<br>${title ? prose(title) : 'Test title not recorded'}</td><td>${item.pr.number === null ? prLink(item) : `<span class="numbered-pr">${prLink(item)}</span>`}${item.gate === 'passed' ? '' : `<br>SonarQube ${e(gateLabel(item.gate))}`}</td></tr>`);
+    return titles.map((title) => `<tr><td>${inlineCode(nameOf(item))}<br>${title ? prose(title) : 'Test title not recorded'}</td><td>${item.pr.number === null ? prLink(item, shortLocal ? 'Local PR' : undefined) : `<span class="numbered-pr">${prLink(item)}</span>`}${noSonar || item.gate === 'passed' ? '' : `<br>SonarQube ${e(gateLabel(item.gate))}`}</td></tr>`);
   });
   if (!rows.length) return '';
   const size = Math.ceil(rows.length / Math.min(3, Math.ceil(rows.length / 4)));
@@ -680,7 +702,9 @@ function newTests(facts: Facts) {
   for (let i = 0; i < rows.length; i += size) {
     tables.push(`<table aria-label="New tests, part ${String(tables.length + 1)}"><thead><tr><th scope="col">${demo ? 'Approved test' : 'Function and test'}</th><th scope="col">${demo ? 'Preview' : 'PR'}</th></tr></thead><tbody>${rows.slice(i, i + size).join('\n')}</tbody></table>`);
   }
-  const gate = demo ? '' : `<p>${String(shipped.filter(({ gate }) => gate === 'passed').length)} of ${String(shipped.length)} passed SonarQube.</p>`;
+  const checked = shortLocal ? shipped.filter(({ gate }) => gate !== 'not-run') : shipped;
+  const gate = demo ? '' : noSonar ? '<p>SonarQube was not run: these PRs stayed on this computer.</p>'
+    : `<p>${String(checked.filter(({ gate }) => gate === 'passed').length)} of ${String(checked.length)} passed SonarQube.</p>`;
   return `<section id="new-tests"><h2>The new tests</h2>${gate}<div class="test-tables">${tables.join('\n')}</div></section>`;
 }
 

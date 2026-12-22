@@ -1071,6 +1071,78 @@ describe('the night edition', () => {
     expect(table).toContain('<th scope="col">PR</th>');
   });
 
+  function localReportFixture() {
+    const facts = fixture('good');
+    facts.shipping = facts.shipping.slice(0, 2).map((item, i) => ({ ...item, head: `local/test-${String(i + 1)}`,
+      gate: 'not-run', pr: { ...item.pr, number: null, url: `file:///local/pr-${String(i + 1)}.json` } }));
+    facts.outcomes = [];
+    return facts;
+  }
+
+  it('keeps the local PR links but shortens their labels in the new tests and notices', () => {
+    const html = renderPage(localReportFixture());
+    const tests = region(html, '<h2>The new tests</h2>', '</section>');
+    const notices = region(html, '<h2>Deaths</h2>', '</section>');
+    for (const n of ['1', '2']) {
+      const link = `<a href="file:///local/pr-${n}.json">Local PR</a>`;
+      expect(tests).toContain(link);
+      expect(notices).toContain(link);
+    }
+    expect(`${tests}${notices}`).not.toContain('Local PR for');
+  });
+
+  it('explains once above the table why local PRs did not run SonarQube', () => {
+    const html = renderPage(localReportFixture());
+    const summary = 'SonarQube was not run: these PRs stayed on this computer.';
+    expect(region(html, '<h2>The new tests</h2>', '</section>')).toContain(`<p>${summary}</p><div class="test-tables">`);
+    expect(html.split(summary)).toHaveLength(2);
+    expect(html).not.toMatch(/0 of 2 passed SonarQube|SonarQube not run/);
+  });
+
+  it('counts only the local PRs that ran SonarQube and keeps the note on the others', () => {
+    const facts = localReportFixture();
+    const checked = facts.shipping[0];
+    if (!checked) throw new Error('Missing shipment fixture');
+    checked.gate = 'passed';
+    const html = renderPage(facts);
+    const tests = region(html, '<h2>The new tests</h2>', '</section>');
+    expect(tests).toContain('1 of 1 passed SonarQube.');
+    expect(tests).toContain('<a href="file:///local/pr-2.json">Local PR</a><br>SonarQube not run');
+    expect(tests).not.toContain('<a href="file:///local/pr-1.json">Local PR</a><br>SonarQube not run');
+    expect(region(html, '<h2>Deaths</h2>', '</section>')).toContain('<a href="file:///local/pr-2.json">Local PR</a> · SonarQube not run');
+  });
+
+  it('groups local reviews in Needs you and moves branch and publishing details below', () => {
+    const html = renderPage(localReportFixture());
+    const needs = region(html, '<h2>Needs you</h2>', '</aside>');
+    expect(needs).toMatch(/^<ol><li><a href="#new-tests">Review 2 local PRs<\/a> — about 2 minutes\.<\/li><\/ol>/);
+    expect(html).toContain('<section id="new-tests">');
+    const details = region(needs, '<summary>Action details</summary>', '</details>');
+    expect(details).toContain('push the branches from the shipping checkout and open pull requests on GitHub');
+    expect(details).toContain('<code>local/test-1</code>');
+    expect(details).toContain('<code>local/test-2</code>');
+  });
+
+  it('omits Possible bugs without a finding and keeps related reports about judged functions otherwise', () => {
+    const facts = localReportFixture();
+    facts.knownIssues = [{ function: 'add', url: 'https://example.test/issues/1', note: 'Related to add' },
+      { function: 'sub', url: 'https://example.test/issues/2', note: 'Sub was also judged this shift' },
+      { function: 'unjudged', url: 'https://example.test/issues/3', note: 'Not judged this shift' }];
+    const [base] = fixture('rough').outcomes;
+    if (!base) throw new Error('Missing outcome fixture');
+    const add = { ...base, key: 'src/add/index.ts:1:1', verdict: 'approved' as const };
+    const sub = { ...base, key: 'src/sub/index.ts:1:1', verdict: 'approved' as const };
+    facts.outcomes = [add, sub];
+    const quiet = renderPage(facts);
+    expect(quiet).not.toMatch(/<h2>Possible bugs|<h3>Related reports/);
+    facts.outcomes = [{ ...add, verdict: 'bug' }, sub];
+    const bugs = region(renderPage(facts), '<h2>Possible bugs</h2>', '</section>');
+    expect(bugs).toContain('<h3>Related reports</h3>');
+    expect(bugs).toContain('https://example.test/issues/1');
+    expect(bugs).toContain('https://example.test/issues/2');
+    expect(bugs).not.toContain('https://example.test/issues/3');
+  });
+
   it('orders unpromoted deaths by shipment kills, keeping ties in shift order', () => {
     const facts = fixture('good');
     const [first, second, third] = facts.shipping;
