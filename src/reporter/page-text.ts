@@ -18,12 +18,32 @@ export function functionHeading(text: string) {
   return /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(text) ? html.replace(/(?!^)(?=\p{Lu})/gu, '<wbr>') : html;
 }
 
+function assertionPieces(text: string) {
+  if (!text.startsWith('[') || !text.endsWith(']')) return [text];
+  const pieces: string[] = [];
+  let depth = 0;
+  let start = 0;
+  // Split only on outer list commas, keeping each comma with the preceding item.
+  for (const { 0: token, index } of text.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()[\]{},]/g)) {
+    if (token === '[' || token === '(' || token === '{') depth++;
+    if (token === ']' || token === ')' || token === '}') depth--;
+    if (depth === 1 && token === ',' && text.slice(index + 1, -1).trim()) {
+      pieces.push(text.slice(start, index + 1));
+      start = index + 1;
+    }
+  }
+  return [...pieces, text.slice(start)];
+}
+
 export function assertionValue(text: string) {
-  // Compact the outer brackets of the displayed list, not punctuation in a quoted value.
-  const value = text.replace(/^\[\s*([\s\S]*?)\s*\]$/, (_, contents: string) => `[${contents.replace(/,\s*$/, '')}]`);
-  // Work on escaped text so a quoted string, including its closing punctuation, is one piece.
-  return inlineCode(value).replace(/(&quot;|&#39;)(?:\\.|(?!\1)[^\\])*\1(?:\s*[,}\]])*|\d{4}-\d{2}-\d{2}(?:T|(?: at)? )\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g,
-    '<span class="assertion-piece">$&</span>');
+  const escape = (piece: string) => escapeHtml(piece).replaceAll('`', '&#96;');
+  const pieces = assertionPieces(text).map((piece) => {
+    const value = piece.trimStart();
+    const spacing = piece.slice(0, piece.length - value.length);
+    const parts = value.split(/(?<=\b\d{4}-\d{2}-\d{2}T)(?=\d{2}:\d{2})/);
+    return `${escape(spacing)}<span class="assertion-piece">${parts.map((part) => `<span>${escape(part)}</span>`).join('<wbr>')}</span>`;
+  });
+  return `<code>${pieces.join('')}</code>`;
 }
 
 export function prose(text: string) {

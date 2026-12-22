@@ -506,7 +506,7 @@ function possibleBugs(facts: Facts) {
     const fromTable = expected && tableCells(expected);
     const docsSay = fromTable ? 'The docs&#39; table says:' : 'The docs say:';
     return `<article aria-describedby="bug-confirmation"><h3>${functionHeading(bugName(outcome))}</h3>${status ? `<p>${status}.</p>` : ''}${context ? `<p>When: ${prose(period(plainRows(context)))}</p>` : ''}${short ? `<p>${prose(short)}</p>` : ''}
-${values ? `<p>Expected ${assertionValue(values.expected)}, got ${assertionValue(values.received)}.</p>` : ''}${expected ? `<p>${docsSay} ${prose(period(plainRows(expected)))}</p>` : ''}
+${values ? `<p class="assertion-line">Expected ${assertionValue(values.expected)}</p><p class="assertion-line">Got ${assertionValue(values.received)}</p>` : ''}${expected ? `<p>${docsSay} ${prose(period(plainRows(expected)))}</p>` : ''}
 <p>${proof.link || (older ? `<a href="#older-claim-${String(index)}">Archived claim</a> (no run receipt).` : 'No run receipt recorded.')}</p></article>`;
   });
   // A legacy claim without a receipt does not record whether a check failed.

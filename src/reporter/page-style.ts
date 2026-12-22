@@ -54,7 +54,10 @@ tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .test-tables a{overflow-wrap:anywhere}
 .test-tables .numbered-pr{white-space:nowrap}
 .bug-briefs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.45rem}
-.assertion-piece{display:inline-block;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.assertion-line{overflow-x:auto}
+.assertion-line code{font-size:1rem;letter-spacing:-.03em;white-space:pre-wrap;overflow-wrap:normal}
+.assertion-piece{display:inline-block;max-inline-size:100%;vertical-align:top;white-space:normal}
+.assertion-piece span{white-space:pre}
 .bug-briefs article{border-inline-start:1px solid var(--hair);padding-inline-start:.7rem}
 .bug-briefs p+p,.note{margin-top:.3rem}
 .note{color:var(--soft)}

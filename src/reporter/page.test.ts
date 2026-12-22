@@ -799,8 +799,10 @@ describe('the night edition', () => {
     const renderBug = (output: string) => renderPage({ ...facts, outcomes: [{ ...base, verdict: 'bug', receiptId: id,
       receipts: [{ id, command: 'vitest', result: 'reproduced', exitCode: 1, output, upstreamStatus: 'upstream not checked' }] }] });
     const summary = (html: string) => region(html, '<section id="possible-bugs">', '</section>');
+    const piece = (...parts: string[]) => `<span class="assertion-piece">${parts.map((part) => `<span>${part}</span>`).join('<wbr>')}</span>`;
+    const lines = (expected: string, got: string) => `<p class="assertion-line">Expected <code>${expected}</code></p><p class="assertion-line">Got <code>${got}</code></p>`;
     const html = renderBug('AssertionError\n\nExpected: "<&>"\nReceived: 42\n');
-    expect(summary(html)).toContain('Expected <code><span class="assertion-piece">&quot;&lt;&amp;&gt;&quot;</span></code>, got <code>42</code>.');
+    expect(summary(html)).toContain(lines(piece('&quot;&lt;&amp;&gt;&quot;'), piece('42')));
     expect(summary(html)).toContain(`<a href="#receipt-${id}">Run receipt</a>`);
     expect(summary(html)).toContain('<h2>Possible bugs</h2><p class="note" id="bug-confirmation">Not confirmed by the maintainers.</p>');
     expect(summary(html)).toContain('The upstream check did not finish for 1 of 1 finding.');
@@ -809,13 +811,20 @@ describe('the night edition', () => {
     expect(receipts).toContain(`Run receipt ${id.slice(0, 12)}</summary>`);
     expect(receipts).toContain(`Receipt ID: <code>${id}</code>`);
     expect(receipts).not.toContain(`Run receipt ${id}</summary>`);
-    expect(summary(renderBug('AssertionError: expected 1 to be 2'))).toContain('Expected <code>2</code>, got <code>1</code>.');
-    expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain('Expected <code>[2]</code>, got <code>[1]</code>.');
+    expect(summary(renderBug('AssertionError: expected 1 to be 2'))).toContain(lines(piece('2'), piece('1')));
+    expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain(lines(piece('[ 2, ]'), piece('[ 1, ]')));
     expect(summary(renderBug('Expected: [ "1994-12-30T03:00:00Z", "1994-12-31T03:00:00Z", ]\nReceived: 1994-12-30T04:00:00Z')))
-      .toContain('Expected <code>[<span class="assertion-piece">&quot;1994-12-30T03:00:00Z&quot;,</span> <span class="assertion-piece">&quot;1994-12-31T03:00:00Z&quot;]</span></code>, got <code><span class="assertion-piece">1994-12-30T04:00:00Z</span></code>.');
-    expect(summary(renderBug(`Expected: [${String.raw`"has \"quotes\"", 'another value'`}]\nReceived: 0`)))
-      .toContain(String.raw`[<span class="assertion-piece">&quot;has \&quot;quotes\&quot;&quot;,</span> <span class="assertion-piece">&#39;another value&#39;]</span>`);
-    expect(html).toContain('.assertion-piece{display:inline-block;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}');
+      .toContain(lines(`${piece('[ &quot;1994-12-30T', '03:00:00Z&quot;,')} ${piece('&quot;1994-12-31T', '03:00:00Z&quot;, ]')}`, piece('1994-12-30T', '04:00:00Z')));
+    expect(summary(renderBug(`Expected: [${String.raw`"has \"quotes\", and a comma", 'another value'`}]\nReceived: 0`)))
+      .toContain(lines(`${piece(String.raw`[&quot;has \&quot;quotes\&quot;, and a comma&quot;,`)} ${piece('&#39;another value&#39;]')}`, piece('0')));
+    const dates = '["2009-10-31T00:00:00.000-02:30",2009-11-01T00:00:00.000-02:30,"2009-10-31T00:00:00.000-02:30"]';
+    const dateSummary = summary(renderBug(`Expected: ${dates}\nReceived: some-unquoted value`));
+    expect(dateSummary).toContain(lines(piece('[&quot;2009-10-31T', '00:00:00.000-02:30&quot;,') +
+      piece('2009-11-01T', '00:00:00.000-02:30,') + piece('&quot;2009-10-31T', '00:00:00.000-02:30&quot;]'), piece('some-unquoted value')));
+    expect(region(dateSummary, 'Expected <code>', '</code>').replace(/<[^>]*>/g, '').replaceAll('&quot;', '"')).toBe(dates);
+    expect(html).toContain('.assertion-line code{font-size:1rem;letter-spacing:-.03em;white-space:pre-wrap;overflow-wrap:normal}');
+    expect(html).toContain('.assertion-piece{display:inline-block;max-inline-size:100%;vertical-align:top;white-space:normal}');
+    expect(html).toContain('.assertion-piece span{white-space:pre}');
     for (const output of ['TypeError: something broke', 'Expected: 1', 'Expected: [ …(2) ]\nReceived: 2',
       'Expected: 1\nReceived: 2\nExpected: 3\nReceived: 4', '- Expected\n+ Received\n\n- 2\n']) {
       const unreadable = renderBug(output);
