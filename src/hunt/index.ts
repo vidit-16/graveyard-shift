@@ -20,6 +20,7 @@ import { ModelInterruption } from '../tirion.js';
 import { requireStep, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import type { ReviewCall } from '../reviewer/index.js';
 import { decide } from './decision.js';
+import { earlierRulings } from './rulings.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
 
@@ -178,11 +179,17 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
         }
         // A prompt change can reopen Writer attempts, but does not invalidate coverage at this commit.
-        const survivorKeys = new Set(summary.survivors.map(survivorKey));
+        const survivorsByKey = new Map(summary.survivors.map((item) => [survivorKey(item), item]));
+        function reviewSurvivor(key: string) {
+          const item = survivorsByKey.get(key);
+          // Old Scout summaries have correct positions but truncated excerpts and keys.
+          return !item || key === item.key ? item : { ...item, key,
+            ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+        }
         const priorCoverage = new Map<string, string>();
         for (const id of completedSteps) {
           const key = id.slice(0, id.lastIndexOf(':'));
-          if (!survivorKeys.has(key) || id === huntIdentity(key, promptHash)) continue;
+          if (!survivorsByKey.has(key) || id === huntIdentity(key, promptHash)) continue;
           const prior = await journal.completedResult(id) as Outcome | undefined;
           if (prior?.verdict === 'covered') priorCoverage.set(key, id);
         }
@@ -257,9 +264,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               continue;
             }
             if (needsReset) await resetPackage(git, packageDir, true);
-            // Old Scout summaries have correct positions but truncated excerpts and keys.
-            const survivor = key === item.key ? item : { ...item, key,
-              ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+            const survivor = reviewSurvivor(key) ?? item;
             const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {
               let interruption: ModelInterruption | undefined;
@@ -302,7 +307,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
                 projectDir, target, survivor, identity, others: candidates.filter((candidate) =>
                   candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item),
-                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog,
+                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog, hasStep: (id) => journal.hasStep(id),
+                earlierRulings: () => earlierRulings(stateDir, name, sha, survivor, reviewSurvivor),
                 callOptions(role) {
                   const previousStop = retryPermission && (!retryPermission.role || retryPermission.role === role) ? retryPermission.reason : undefined;
                   if (previousStop) retryPermission = undefined;

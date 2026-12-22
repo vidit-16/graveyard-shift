@@ -4,7 +4,7 @@ import type { PlanRole } from '../crew.js';
 import type { Handoff } from '../mailbox.js';
 import { bugInstructions, parseBugDecision } from '../reviewer/bug.js';
 import type { Target } from '../scout/target.js';
-import { reviewerPrompt, reviewCall, type Review, type ReviewCall } from '../reviewer/index.js';
+import { reviewerPrompt, reviewCall, type EarlierRuling, type Review, type ReviewCall } from '../reviewer/index.js';
 import { shortHash } from '../scout/batches.js';
 import { resetPackage, type Git } from '../scout/git.js';
 import type { CaptureRunner } from '../scout/runner.js';
@@ -23,6 +23,8 @@ type DecisionContext = {
   projectDir: string; target: Target; survivor: Survivor; identity: string; writerTemplate: string; reviewerTemplate: string;
   others: readonly Survivor[];
   step: Step; read: ReadStep; handoff: Handoff; log: RoleLog; callOptions: (role: PlanRole) => CallOptions;
+  earlierRulings: () => EarlierRuling[];
+  hasStep: (id: string) => Promise<boolean>;
 };
 
 export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['verdict']; attempts: Attempt[];
@@ -42,21 +44,28 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     if (!replayed) await resetPackage(git, packageDir, true);
     return { ...result, stepId };
   }
-  function reviewInput({ attempt, diff }: JournaledAttempt) {
+  function reviewInput({ attempt, diff }: JournaledAttempt, rulings: EarlierRuling[] = []) {
     const claim = attempt.verification === null ? attempt.claim : undefined;
     const bug = claim?.verdict === 'possible-bug-claimed';
     const prompt = reviewerPrompt(ctx.reviewerTemplate, settings.target, survivor,
       claim ? `${claim.verdict}: ${claim.explanation}` : diff ?? '',
       bug ? JSON.stringify({ runReceipt: attempt.reproduction, upstream: attempt.upstream }, null, 2)
-        : attempt.verification?.evidence ?? 'Baseline captured; no edits proposed and mutation verification not run.');
+        : attempt.verification?.evidence ?? 'Baseline captured; no edits proposed and mutation verification not run.', rulings);
     return { bug, prompt: bug ? prompt + bugInstructions(survivor.file) : prompt };
   }
   async function judge(result: JournaledAttempt & { stepId: string }): Promise<{ review: Review; stepId: string } | null> {
     const { attempt, stepId: source, readyAt } = result;
     if (attempt.verification?.verdict === 'rejected' || attempt.reproduction?.result === 'not-reproduced') return null;
-    const input = reviewInput(result);
-    const promptHash = shortHash(input.prompt);
     const model = settings.reviewer.model;
+    const reviewStepId = (hash: string, call: number) => `review:${String(attempt.number)}:${hash}:${shortHash(model)}:${String(call)}:${identity}`;
+    const { result: rulings } = await step(`review-rulings:${String(attempt.number)}:${identity}`, async () => {
+      // A pre-rulings journal may already have a started, failed or completed
+      // call under the original prompt hash. Keep that call's identity intact.
+      const legacyHash = shortHash(reviewInput(result).prompt);
+      return await ctx.hasStep(reviewStepId(legacyHash, 1)) ? [] : ctx.earlierRulings();
+    });
+    const input = reviewInput(result, rulings);
+    const promptHash = shortHash(input.prompt);
     if (!settings.plan && attempt.writerModel.trim().toLowerCase() === model.trim().toLowerCase()) {
       throw new Error('GS_REVIEWER_MODEL must differ from the model that wrote this journaled attempt.');
     }
@@ -64,10 +73,10 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
     const calls: ReviewCall[] = [];
     let stepId = '';
     for (const call of [1, 2]) {
-      stepId = `review:${String(attempt.number)}:${reviewId}:${String(call)}:${identity}`;
+      stepId = reviewStepId(promptHash, call);
       const result = await step(stepId, async () => {
         const journaled = await requireStep<JournaledAttempt>(read, await handoff('verifier', 'reviewer', source, stepId));
-        const { prompt, bug } = reviewInput(journaled);
+        const { prompt, bug } = reviewInput(journaled, rulings);
         const { reproduction, upstream } = journaled.attempt;
         const clock = settings.plan?.activeTime ?? Date.now;
         const start = clock();
