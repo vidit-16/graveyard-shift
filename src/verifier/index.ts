@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Runner } from '../scout/runner.js';
 import { gitRunner, runStryker } from '../scout/setup.js';
@@ -47,10 +49,10 @@ function testRunner(runner: Runner, cwd: string, testCommand: string) {
   return (options: string[]) => runner.run(testRequest(cwd, testCommand, options));
 }
 
-export function testReport(cwd: string, testFile?: string) {
+export function testReport(cwd: string, testFile?: string, suffix = '') {
   // Keep the command argument relative: the encoded attempt path contains %,
   // which the Windows package-command shim deliberately refuses.
-  const output = 'node_modules/.graveyard-vitest.json';
+  const output = `node_modules/.graveyard-vitest${suffix}.json`;
   const report = join(cwd, output);
   mkdirSync(dirname(report), { recursive: true });
   const clear = () => { rmSync(report, { force: true }); };
@@ -92,19 +94,51 @@ function readTestReport(report: string) {
   return { passed, filterNames, failure: failures.join('\n'), failed: failures.length, assertionErrors };
 }
 
-async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string, options: string[] = []) {
-  const report = testReport(cwd, testFile);
+export class TestInfrastructureError extends Error {}
+
+async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, testFile?: string, options: string[] = [], suffix = '') {
+  const report = testReport(cwd, testFile, suffix);
   try {
     try { await test([...report.args, ...options]); } catch (error) {
       // An interrupted runner may have left a report with some failing assertions.
       const diagnostic = error instanceof Error ? error.message : String(error);
-      if (!report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
+      if (error instanceof TestInfrastructureError || !report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
       const result = report.read();
       if (!result.failure) throw error;
       return result;
     }
     return report.read();
   } finally { report.clear(); }
+}
+
+export type RepeatResult = { passed: string[] } | { run: number; failure: string };
+
+export async function repeatTests(runner: Runner, cwd: string, testCommand: string, testFile: string): Promise<RepeatResult> {
+  const test = testRunner(runner, cwd, testCommand);
+  const batch = randomUUID();
+  const concurrency = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
+  let next = 1;
+  let failure: Extract<RepeatResult, { run: number }> | undefined;
+  let infrastructure: { error: unknown } | undefined;
+  let passed: string[] = [];
+  function recordFailure(run: number, reason: string) {
+    if (!failure || run < failure.run) failure = { run, failure: reason };
+  }
+  async function lane() {
+    while (!failure && !infrastructure && next <= 20) {
+      const run = next++;
+      try {
+        const result = await checkTests(test, cwd, testFile, [], `-${batch}-${String(run)}`);
+        if (result.failure) recordFailure(run, result.failure);
+        if (run === 20) passed = result.passed;
+      } catch (error) {
+        infrastructure ??= { error };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, lane));
+  if (infrastructure) throw infrastructure.error;
+  return failure ?? { passed };
 }
 
 export async function capturePassingTests(runner: Runner, packageDir: string, testCommand: string,
@@ -187,16 +221,13 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
 
   // Match the default UTF-16 code-unit order regardless of locale.
   const compareNames = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-  const originalNames = onPassingTests ? [...passed].sort(compareNames) : [];
-  for (let run = 1; run <= 20; run++) {
-    const repeat = await checkTests(test, cwd, testFile);
-    if (repeat.failure) return reject('repeat', `Run ${String(run)}/20 failed:\n${repeat.failure}`);
-    if (run === 20) {
-      // Reuse only a consistent passing-test list. If discovery varies, the
-      // caller still takes a fresh inventory after full verification.
-      const names = [...repeat.passed].sort(compareNames);
-      if (names.length === passed.length && names.every((name, index) => name === originalNames[index])) onPassingTests?.(repeat.passed);
-    }
+  const repeat = await (runner.repeatTests ? runner.repeatTests(cwd, testCommand, testFile) : repeatTests(runner, cwd, testCommand, testFile));
+  if ('failure' in repeat) return reject('repeat', `Run ${String(repeat.run)}/20 failed:\n${repeat.failure}`);
+  if (onPassingTests) {
+    // Compare with run 20, not whichever run happened to finish last.
+    const originalNames = [...passed].sort(compareNames);
+    const names = [...repeat.passed].sort(compareNames);
+    if (names.length === passed.length && names.every((name, index) => name === originalNames[index])) onPassingTests(repeat.passed);
   }
   const suite = await checkTests(test, cwd);
   if (suite.failure) return reject('suite', suite.failure);

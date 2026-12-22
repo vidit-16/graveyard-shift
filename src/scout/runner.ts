@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseTirionEnvNames } from '../config.js';
 import { tirionEnvironment, type TirionRole } from '../crew.js';
+import type { RepeatResult } from '../verifier/index.js';
 
 export interface Command {
   command: string;
@@ -15,6 +16,7 @@ export interface Command {
 
 export interface Runner {
   run(command: Command): Promise<string>;
+  repeatTests?(cwd: string, testCommand: string, testFile: string): Promise<RepeatResult>;
 }
 
 interface CommandResult {
@@ -33,7 +35,7 @@ export function commandLockPath(stateDir: string): string {
   return join(stateDir, 'scout-command.sqlite');
 }
 
-function collect(child: ChildProcess, fullStdout: boolean, fullStderr: boolean): Promise<CommandResult> {
+export function collect(child: ChildProcess, fullStdout: boolean, fullStderr: boolean): Promise<CommandResult> {
   let stdout = '';
   let stderr = '';
   let cutOff = false;
@@ -57,15 +59,18 @@ export function createRunner(stateDir: string): CaptureRunner {
     const worker = fileURLToPath(new URL(tirionRole ? '../tirion-worker.js' : './command-worker.js', import.meta.url));
     const extraEnv = tirionRole ? parseTirionEnvNames(process.env.GS_TIRION_ENV) : [];
     const workerArgs = tirionRole ? [tirionRole, command, extraEnv.join(','), ...args] : [command, ...args];
-    const parentEnv = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([key]) => !/^GS_(?:(?:GITHUB|SONAR)_TOKEN|DISCORD_WEBHOOK)$/i.test(key)));
-    const child = spawn(process.execPath, [worker, commandLockPath(stateDir), String(process.pid), ...workerArgs], {
-      cwd,
-      env: tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : parentEnv,
-      stdio: ['ignore', 'pipe', 'pipe', tirionRole ? 'ipc' : 'ignore'],
+    const parentEnv = tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : commandEnv(env);
+    return collect(startWorker(worker, cwd, workerArgs, parentEnv, Boolean(tirionRole)), fullStdout || fullOutput, fullOutput);
+  }
+
+  function startWorker(worker: string, cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, ipc = false) {
+    return spawn(process.execPath, [worker, commandLockPath(stateDir), String(process.pid), ...args], {
+      cwd, env,
+      stdio: ['ignore', 'pipe', 'pipe', ipc ? 'ipc' : 'ignore'],
       // Let the worker finish a command if the owner alone is killed. Recovery waits for its lock.
-      detached: process.platform !== 'win32',
+      detached: !ipc || process.platform !== 'win32',
+      windowsHide: true,
     });
-    return collect(child, fullStdout || fullOutput, fullOutput);
   }
   return {
     async run(request) {
@@ -74,5 +79,15 @@ export function createRunner(stateDir: string): CaptureRunner {
       throw new Error(`${request.command} exited with ${signal ?? String(code)}: ${(stderr || stdout.slice(-65536)).trim()}`);
     },
     capture: (request) => launch(request, true),
+    async repeatTests(cwd, testCommand, testFile) {
+      const worker = fileURLToPath(new URL('../verifier/repeat-worker.js', import.meta.url));
+      const { stdout, stderr, code, signal } = await collect(startWorker(worker, cwd, [testCommand, testFile], commandEnv()), true, false);
+      if (code !== 0) throw new Error(`Repeat worker exited with ${signal ?? String(code)}: ${stderr.trim()}`);
+      return JSON.parse(stdout) as RepeatResult;
+    },
   };
+}
+
+function commandEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([key]) => !/^GS_(?:(?:GITHUB|SONAR)_TOKEN|DISCORD_WEBHOOK)$/i.test(key)));
 }
