@@ -8,7 +8,7 @@ import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
-import { noticeCode } from './page-text.js';
+import { noticeCode, storyTypography } from './page-text.js';
 import { frontStory, renderPage, standfirst, survivorScorecard } from './page.js';
 import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
@@ -898,13 +898,35 @@ describe('the night edition', () => {
     expect(html.split('</style>')[1]).not.toMatch(/`|\| a \||\| one \||<script>/);
   });
 
+  const withoutStoryBreaks = (html: string) => html.replaceAll('&shy;', '').replaceAll('<wbr>', '');
+
+  it('adds only invisible story breaks, at the listed syllables and function boundaries', () => {
+    const words = ['sur&shy;vi&shy;vor', 'sur&shy;vi&shy;vors', 'pro&shy;pos&shy;al', 'pro&shy;pos&shy;als',
+      'dif&shy;fer&shy;ent', 're&shy;viewed', 'main&shy;tain&shy;ers', 'con&shy;firmed', 'pos&shy;si&shy;ble',
+      'ac&shy;cepted', 're&shy;turned', 'ex&shy;ist&shy;ing', 're&shy;quest', 're&shy;quests'].join(' ');
+    const protectedHtml = '276 <code>existing</code> <a href="/requests">requests</a>';
+    const previous = `<p>${withoutStoryBreaks(words)} ${protectedHtml} <code>eachDayOfInterval</code> eachDayOfInterval</p>`;
+    const decorated = storyTypography(`<p>${withoutStoryBreaks(words)} ${protectedHtml} <code data-story-function>eachDayOfInterval</code> <span data-story-function>eachDayOfInterval</span></p>`);
+    expect(decorated).toBe(`<p>${words} ${protectedHtml} <code>each<wbr>Day<wbr>Of<wbr>Interval</code> each<wbr>Day<wbr>Of<wbr>Interval</p>`);
+    expect(withoutStoryBreaks(decorated)).toBe(previous);
+
+    const { facts, outcome, time } = momentFixture();
+    const html = renderPage({ ...facts, outcomes: [outcome('eachDayOfInterval', 'bug', time)] });
+    const story = region(html, '<div class="story">', '</div>');
+    expect(story).toContain('for each<wbr>Day<wbr>Of<wbr>Interval.');
+    expect(story).toContain('ac&shy;cepted it as a pos&shy;si&shy;ble bug');
+    expect(html.replace(story, '')).not.toContain('&shy;');
+    expect(html).toMatch(/\.story\{columns:2;[^}]*hyphens:manual;text-align:justify/);
+    expect(html).toContain('.story{columns:1;text-align:left;hyphens:manual}');
+  });
+
   it('writes a factual lead for a demo, a quiet shift, a rough shift and a single PR', () => {
     const facts = fixture('good');
     const [item] = facts.shipping;
     if (!item) throw new Error('Missing shipment fixture');
     const one = { ...facts, shipping: [{ ...item, pr: { ...item.pr, number: 1 } }], analysis: 'ranked 1 survivor with SonarQube',
       counts: { ...facts.counts, judged: 1 } };
-    const story = (data: Facts) => /<div class="story(?: story--short)?">(?:<p>In .*?<\/p>)?<p>(.*?)<\/p>/.exec(renderPage(data))?.[1];
+    const story = (data: Facts) => /<div class="story(?: story--short)?">(?:<p>In .*?<\/p>)?<p>(.*?)<\/p>/.exec(withoutStoryBreaks(renderPage(data)))?.[1];
     expect(story(one)).toBe('When work started at 00:30, 1 survivor was waiting. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
     const quiet = { ...one, shipping: [], analysis: 'No analysis was recorded.', counts: { ...one.counts, judged: 0 } };
     expect(story(quiet)).toBe('Work started at 00:30. The crew judged 0 survivors and opened no pull requests. The crew merged nothing.');
@@ -924,7 +946,7 @@ describe('the night edition', () => {
     expect(story({ ...one, calls: [call('writer', 'a')] })).not.toContain('a different model');
   });
 
-  const moment = (html: string) => region(html, '<p class="best-moment">', '</p>');
+  const moment = (html: string) => withoutStoryBreaks(region(html, '<p class="best-moment">', '</p>'));
 
   function momentFixture() {
     const facts = fixture('rough');
@@ -1147,7 +1169,7 @@ describe('the night edition', () => {
   it('leads with the promoted catch only when the gate passed', () => {
     const facts = fixture('good');
     const lead = () => region(renderPage(facts), '<div class="story"><p>', '</p>');
-    const example = 'In <code>add</code>, a <code>+</code> could become a <code>-</code> and every existing test still passed.';
+    const example = 'In <code>add</code>, a <code>+</code> could become a <code>-</code> and every ex&shy;ist&shy;ing test still passed.';
     expect(lead()).toBe(`${example} A new test now catches it.`);
     expect(renderPage(facts)).toContain(`${example} A new test now catches it.</p><p>Work started at 00:30.`);
     const first = facts.shipping[0];
@@ -1264,7 +1286,7 @@ describe('the night edition', () => {
   });
 
   it('preserves the bytes rendered from the tracked saved night shape', () => {
-    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"a76dcbb140d038a6c479a7e8b9c6a76df828653e9bc49427ce3002645498a14b"`);
+    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"d9c5df1801f57c8c1d1c9fe1197e17dcc248c921c68303f0b1514df1098de4eb"`);
   });
 
   it('preserves the bytes rendered from the saved official night', () => {
@@ -1279,7 +1301,8 @@ describe('the night edition', () => {
       const output = runReportPage([copy, '--newspaper', 'report-2026-12-21.html']);
       const html = readFileSync(output, 'utf8');
       const story = region(html, '<div class="story">', '</div>');
-      expect(story).toMatch(/^<p>In <code>differenceInDays<\/code>, a <code>-<\/code> could become a <code>\+<\/code> and every existing test still passed\. A new test now catches it\.<\/p><p>When work started at 00:16, .*?<\/p><p class="best-moment">The Reviewer/);
+      expect(story).toContain('<code>difference<wbr>In<wbr>Days</code>');
+      expect(withoutStoryBreaks(story)).toMatch(/^<p>In <code>differenceInDays<\/code>, a <code>-<\/code> could become a <code>\+<\/code> and every existing test still passed\. A new test now catches it\.<\/p><p>When work started at 00:16, .*?<\/p><p class="best-moment">The Reviewer/);
       const front = region(html, '<h2>Deaths</h2>', '<details>');
       expect([...front.matchAll(/<h3>(.*?)<\/h3>/g)].map((match) => match[1]?.replaceAll('<wbr>', '')))
         .toEqual(['differenceInDays', 'areIntervalsOverlapping', 'differenceInMonths']);
@@ -1301,7 +1324,7 @@ describe('the night edition', () => {
       copyFileSync(saved, copy);
       html = readFileSync(renderSavedReport(copy), 'utf8');
     } finally { rmSync(cwd, { recursive: true, force: true }); }
-    expect(region(html, '<div class="story">', '</div>')).toMatch(/<p>When work started at 00:16, 276 survivors were waiting\./);
+    expect(region(html, '<div class="story">', '</div>')).toMatch(/<p>When work started at 00:16, 276 sur&shy;vi&shy;vors were waiting\./);
     expect(moment(html)).toBe('The Reviewer turned down a test for eachDayOfInterval. The Writer went back and returned with a possible bug and a failing run. At 01:27 the Reviewer accepted it as a possible bug. The maintainers have not confirmed it.');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     const upstream = 'The upstream check did not finish for 9 of 9 findings.';

@@ -7,7 +7,7 @@ import { isNightShift } from './edition.js';
 import type { Facts, RejectionTime } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
 import { css, demoCss } from './page-style.js';
-import { assertionValue, assertionValues, functionHeading, inlineCode, noticeCode, operatorChange, plainRows, prose, period, tableCells } from './page-text.js';
+import { assertionValue, assertionValues, functionHeading, inlineCode, noticeCode, operatorChange, plainRows, prose, period, storyTypography, tableCells } from './page-text.js';
 import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
@@ -543,7 +543,7 @@ function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: re
     const reason = first.slice('Attempt 1: Reviewer rejected:'.length).trim();
     return [{ outcome, rank, reason, time: recordedTime(outcome.time) }];
   }).sort((a, b) => a.rank - b.rank || a.time - b.time)[0];
-  if (!candidate) return [];
+  if (!candidate) return;
   const { outcome, reason, time } = candidate;
   const name = outcome.key.startsWith('src/') ? fileLabel(outcome.key.split(':')[0] ?? '') : lineLocations(outcome.label);
   const proposal = outcome.reviewRejections?.some((text) => text.trim() === reason) ? 'a test' : 'the first proposal';
@@ -555,10 +555,10 @@ function bestMoment(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: re
     : outcome.verdict === 'known-upstream'
       ? [`a bug claim${failingRun}`, 'marked it as already reported upstream']
       : ['a test', 'approved it'];
-  const story = [`${reviewerAt(rejectedAt)} turned down ${proposal} for ${name}.`,
-    `The Writer went back and returned with ${returned}.`, `${reviewerAt(time)} ${verdict}.`];
-  if (outcome.verdict === 'bug') story.push('The maintainers have not confirmed it.');
-  return story;
+  const intro = `${reviewerAt(rejectedAt)} turned down ${proposal} for `;
+  const rest = [`The Writer went back and returned with ${returned}.`, `${reviewerAt(time)} ${verdict}.`];
+  if (outcome.verdict === 'bug') rest.push('The maintainers have not confirmed it.');
+  return { intro, name, rest };
 }
 
 const words = new Intl.Segmenter('en', { granularity: 'word' });
@@ -581,11 +581,13 @@ function leadStory(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: rea
     : `opened ${opened ? counted(opened, 'pull request') : 'no pull requests'}`].filter(Boolean).join(' and ');
   const lead = [startSentence, workflow, work ? `${demo ? 'The demo' : 'The crew'} ${work}.` : '',
     demo ? 'Nothing was merged.' : 'The crew merged nothing.'].filter(Boolean);
-  const example = !demo && first ? `In ${inlineCode(nameOf(first.group))}, a ${inlineCode(first.change.before)} could become a ${inlineCode(first.change.after)} and every existing test still passed.` : '';
+  const example = !demo && first ? `In ${inlineCode(nameOf(first.group)).replace('<code>', '<code data-story-function>')}, a ${inlineCode(first.change.before)} could become a ${inlineCode(first.change.after)} and every existing test still passed.` : '';
   const caught = example && first?.group.gate === 'passed';
   const moment = bestMoment(facts, clock, rejectionTimes);
-  const short = demo && [...words.segment([...lead, ...moment].join(' '))].filter(({ isWordLike }) => isWordLike).length < 60;
-  return `<div class="story${short ? ' story--short' : ''}">${caught ? `<p>${example} A new test now catches it.</p>` : ''}<p>${lead.map(prose).join(' ')}${example && !caught ? ` ${example}` : ''}</p>${moment.length ? `<p class="best-moment">${moment.map(prose).join(' ')}</p>` : ''}</div>
+  const short = demo && [...words.segment([...lead, ...(moment ? [`${moment.intro}${moment.name}.`, ...moment.rest] : [])].join(' '))].filter(({ isWordLike }) => isWordLike).length < 60;
+  const momentHtml = moment ? `<p class="best-moment">${prose(moment.intro)}<span data-story-function>${prose(moment.name)}</span>. ${moment.rest.map(prose).join(' ')}</p>` : '';
+  const story = `${caught ? `<p>${example} A new test now catches it.</p>` : ''}<p>${lead.map(prose).join(' ')}${example && !caught ? ` ${example}` : ''}</p>${momentHtml}`;
+  return `<div class="story${short ? ' story--short' : ''}">${storyTypography(story)}</div>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p>`;
 }
 

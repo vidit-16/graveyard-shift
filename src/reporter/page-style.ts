@@ -22,7 +22,7 @@ a:focus-visible,summary:focus-visible,code:focus-visible{outline:2px solid var(-
 .figures{grid-area:numbers;padding-inline-end:clamp(.85rem,2vw,1.4rem)}
 h1{font-size:clamp(2.2rem,5.4vw,4.35rem);line-height:.98;letter-spacing:-.035em;text-align:center;text-wrap:balance}
 .standfirst{font-size:1.3rem;font-style:italic;text-align:center;text-wrap:balance;line-height:1.25;margin:.55rem auto .65rem}
-.story{columns:2;column-gap:1.5rem;column-rule:1px solid var(--hair);hyphens:auto;text-align:justify;margin-top:.7rem}
+.story{columns:2;column-gap:1.5rem;column-rule:1px solid var(--hair);hyphens:manual;text-align:justify;margin-top:.7rem}
 /* A column break needs two lines on both sides, so paragraphs up to three lines stay together. */
 .story p{orphans:2;widows:2}
 .story p+p{margin-top:.45rem}

@@ -93,6 +93,24 @@ export function functionHeading(text: string) {
   return /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(text) ? html.replace(/(?!^)(?=\p{Lu})/gu, '<wbr>') : html;
 }
 
+const storyHyphens = new Map([
+  'sur-vi-vor', 'sur-vi-vors', 'pro-pos-al', 'pro-pos-als', 'dif-fer-ent', 're-viewed', 'main-tain-ers',
+  'con-firmed', 'pos-si-ble', 'ac-cepted', 're-turned', 'ex-ist-ing', 're-quest', 're-quests',
+].map((word) => [word.replaceAll('-', ''), word.replaceAll('-', '&shy;')]));
+
+export function storyTypography(html: string) {
+  // The lead renderer marks function names explicitly; ordinary code and links are opaque.
+  return html.replace(/<(code|span) data-story-function>(.*?)<\/\1>|<(code|a)\b[^>]*>.*?<\/\3>|<[^>]*>|&[\w#]+;|[\p{L}\p{N}_$]+/gsu,
+    (token: string, tag?: string, name?: string) => {
+      if (tag && name !== undefined) {
+        const broken = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name)
+          ? name.replace(/(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, '<wbr>') : name;
+        return tag === 'code' ? `<code>${broken}</code>` : broken;
+      }
+      return storyHyphens.get(token) ?? token;
+    });
+}
+
 function assertionPieces(text: string) {
   if (!text.startsWith('[') || !text.endsWith(']')) return [text];
   const pieces: string[] = [];
