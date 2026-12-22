@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { journalRecords, type ScoutJournal } from '../journal.js';
 import { shipmentReferences } from '../ledger.js';
@@ -36,8 +37,8 @@ function checker(settings: ShipSettings, fetcher: Fetch): (url: string) => Promi
   };
 }
 
-async function incompleteShipments(settings: ShipSettings, shift: Shift, known: Set<string>): Promise<Ref[]> {
-  const rows = (await journalRecords(settings.stateDir, `ship:${settings.target}`)).filter(({ status }) => status === 'succeeded');
+async function incompleteShipments(stateDir: string, settings: ShipSettings, shift: Shift, known: Set<string>): Promise<Ref[]> {
+  const rows = (await journalRecords(stateDir, `ship:${settings.target}`)).filter(({ status }) => status === 'succeeded');
   const phases = rows.filter(({ stepId }) => stepId === 'plan');
   const plans = new Map(phases.map(({ epochId, result }) => [epochId, (result as { destination: string }).destination]));
   const combined = new Map(rows.filter(({ stepId }) => stepId.startsWith('combined:')).map(({ epochId, stepId, result }) =>
@@ -51,10 +52,16 @@ async function incompleteShipments(settings: ShipSettings, shift: Shift, known: 
   });
 }
 
-export async function checkPriorCoverage(settings: ShipSettings, shift: Shift, fetcher: Fetch = fetch, retryClosedPRs = false): Promise<PriorCoverage> {
-  const prior = shipmentReferences(settings.stateDir, settings.target, shipDestination(settings));
-  const known = new Set(prior.map(({ url }) => url));
-  const refs = [...prior, ...await incompleteShipments(settings, shift, known)];
+export async function checkPriorCoverage(settings: ShipSettings, shift: Shift, fetcher: Fetch = fetch, retryClosedPRs = false,
+  earlierCopies: readonly string[] = []): Promise<PriorCoverage> {
+  const refs: Ref[] = [];
+  for (const dir of [settings.stateDir, ...earlierCopies]) {
+    const prior = shipmentReferences(dir, settings.target, shipDestination(settings));
+    refs.push(...prior);
+    if (dir === settings.stateDir || existsSync(join(dir, 'journal.sqlite'))) {
+      refs.push(...await incompleteShipments(dir, settings, shift, new Set(prior.map(({ url }) => url))));
+    }
+  }
   const check = checker(settings, fetcher);
   const statuses = new Map<string, Status>();
   const groups = { open: new Set<string>(), merged: new Set<string>(), unknown: new Set<string>(), closed: new Set<string>() };
@@ -71,9 +78,10 @@ export async function checkPriorCoverage(settings: ShipSettings, shift: Shift, f
 }
 
 export async function priorCoverage(cwd: string, settings: ShipSettings, shift: Shift, journal: ScoutJournal, retryClosedPRs: boolean,
-  fetcher: Fetch = fetch) {
-  // Refresh once when resuming a legacy shift: its old snapshot only stored the closed URLs.
-  const snapshot = await nightStep(journal, 'prior-coverage-v2', () => checkPriorCoverage(settings, shift, fetcher, retryClosedPRs));
+  fetcher: Fetch = fetch, earlierCopies: readonly string[] = []) {
+  // A current-state-only checkpoint cannot stand in for a snapshot that includes earlier nights.
+  const step = earlierCopies.length ? 'prior-coverage-with-earlier-states' : 'prior-coverage-v2';
+  const snapshot = await nightStep(journal, step, () => checkPriorCoverage(settings, shift, fetcher, retryClosedPRs, earlierCopies));
   if (snapshot.unknown.length) await nightStep(journal, 'prior-coverage-warning', () => {
     const message = 'Some earlier PR states could not be confirmed; retaining their survivor exclusions.';
     createNightLog(cwd, shift.date, settings.target).write('system', message);

@@ -549,6 +549,30 @@ describe('Hunt', { timeout: 30_000 }, () => {
     expect(verifyLedger(settings.stateDir).count).toBe(1);
   });
 
+  it('reads an earlier night on standalone Hunt and keeps the same copy on restart', async () => {
+    const source = join(root, 'previous');
+    mkdirSync(source);
+    openProofLedger(source).close?.();
+    const priorSha = 'b'.repeat(40);
+    settings.earlierStates = [source];
+    writeFileSync(join(source, 'survivors.json'), JSON.stringify({ target: settings.target, sha: priorSha, survivors: [survivor] }));
+    const previousOutcome = (reason: string) => JSON.stringify({ key: survivor.key, target: settings.target, sha: priorSha,
+      attempts: [{ verification: { verdict: 'accepted' }, review: { decision: 'reject', reason } }] });
+    const original = join(source, 'outcomes.jsonl');
+    writeFileSync(original, previousOutcome('Prior rejection.'));
+    reviewOverride = () => response({}, 75);
+    expect(await hunt()).toEqual([]);
+    expect(reviews()[0]?.args[1]).toContain('Prior rejection.');
+    expect(reviews()[0]?.args[1]).toContain('"source":"earlier night"');
+    writeFileSync(original, previousOutcome('Do not re-copy.'));
+    reviewOverride = undefined;
+    expect(await hunt()).toMatchObject([{ verdict: 'approved' }]);
+    expect(reviews()[1]?.args[1]).toBe(reviews()[0]?.args[1]);
+    expect(readFileSync(join(settings.stateDir, 'earlier', '1', 'outcomes.jsonl'), 'utf8')).toBe(previousOutcome('Prior rejection.'));
+    expect(outcomeLines()).toHaveLength(1);
+    expect(verifyLedger(settings.stateDir).count).toBe(1);
+  });
+
   it.each([false, true])('freezes earlier rulings across a restart (legacy call: %s)', async (legacy) => {
     const prior = { ...survivor, file: 'src/previous/index.ts' };
     prior.key = survivorKey(prior);

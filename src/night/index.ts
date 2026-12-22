@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { activity, journalRecords, openScoutJournal, type ScoutJournal } from '../journal.js';
+import { prepareEarlierStates } from '../earlier-states.js';
 import { acquireLock } from '../scout/lock.js';
 import { summarizeTime, timedRoles, type TimeSpent } from './time.js';
 import { counted, nightDate, oneLine } from '../scout/log.js';
@@ -15,9 +16,10 @@ import { remoteAttentionMarker, type AccountSignal } from './attention.js';
 export const quarterHour = 15 * 60_000;
 export type Shift = { date: string; start: number; deadline: number; roundSize: number; max: number | null; rehearsal?: boolean; timeSpent?: TimeSpent };
 export type Phase = 'scout' | 'analyst' | 'hunt' | 'ship' | 'reporter';
-export type Job = { phase: Phase; id: string; shift: Shift; limit: number };
+export type Job = { phase: Phase; id: string; shift: Shift; limit: number; earlierCopies?: readonly string[] };
 export type PhaseResult = { started?: number; remaining?: number; signInRetryAt?: number; sha?: string; batchIds?: string[]; note?: string };
-export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null; rehearsal?: boolean };
+export type NightOptions = { stateDir: string; target: string; duration: number; roundSize: number; max: number | null; rehearsal?: boolean;
+  earlierStates?: readonly string[] };
 export type NightServices = {
   now(): number; sleep(ms: number): Promise<void>;
   preflight(): Promise<void>;
@@ -63,7 +65,8 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 export const nightStartError = (error: unknown) => error instanceof Error && 'errcode' in error && error.errcode === 5
   ? 'A night shift is already running in this state directory.' : oneLine(errorMessage(error));
 
-function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift, network: Awaited<ReturnType<typeof trackNetwork>>, options: NightOptions) {
+function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shift, network: Awaited<ReturnType<typeof trackNetwork>>, options: NightOptions,
+  earlierCopies: readonly string[]) {
   const save = <T extends JsonValue>(id: string, action: () => T | Promise<T>) => nightStep(journal, id, action, services.afterStep);
   const log = (message: string) => { services.log(shift.date, message); };
   const pushAttention = async (id: string, reason?: string) => {
@@ -78,7 +81,7 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
   return async (phase: Phase, id: string = phase, limit = 0): Promise<PhaseResult | null> => {
     const completed = await journal.completedResult(id);
     if (completed !== undefined) return completed;
-    const job = { phase, id, shift, limit };
+    const job = { phase, id, shift, limit, ...(earlierCopies.length ? { earlierCopies } : {}) };
     let streak = 0;
     let lastReason: string | undefined;
     for (let attempt = 1; ; attempt++) {
@@ -227,6 +230,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
     try {
       services.checkLogMode?.(date);
       if (await journal.completedResult('finished')) return 'already finished';
+      const earlierCopies = await prepareEarlierStates(options.stateDir, options.earlierStates);
       const previous = await journal.completedResult('start') as Shift | undefined;
       // A crash after the final report failure must not append a restart or heartbeat after its footer.
       if (previous && await journal.completedResult('reporter') === null) {
@@ -255,7 +259,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
         return true;
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);
-      const phase = phaseRunner(journal, services, shift, network, options);
+      const phase = phaseRunner(journal, services, shift, network, options, earlierCopies);
       if (restart) await nightStep(journal, `restart:${randomUUID()}`, () => { services.log(date, restart); return restart; });
       const heartbeat = await services.heartbeat(date);
       const monitor = services.monitor?.(date, network.sample);

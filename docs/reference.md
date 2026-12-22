@@ -15,6 +15,7 @@ Set the Hunt model settings below in the process environment and run `npm run ni
 | `GS_NIGHT_HOURS` | Shift duration, default 6.5 hours. `--for <minutes>m` overrides it on the first start. |
 | `GS_ROUND` | New survivors to start per round, default 8. Up to three carried retries have a separate budget. Ship runs after each round, not just in the morning. |
 | `GS_MAX_SURVIVORS` | Optional upper limit on new survivors started in the shift. |
+| `GS_EARLIER_STATES` | Optional list of earlier state folders (oldest first), separated like `PATH` and resolved relative to the crew folder unless absolute. Night and Hunt reuse journaled local copies for PR exclusions and Reviewer rulings. Keep the same list when restarting; the originals are not changed. |
 | `GS_RETRY_CLOSED_PRS` | Set to `1` before a shift to let Night hunt and ship survivors from GitHub PRs closed without merging. The default (`0` or unset) leaves them alone. |
 | `GS_WRITER_FALLBACK`, `GS_REVIEWER_FALLBACK` | Optional `profile/model` alternatives on provider failure. Night will not use the same model to write and review a proposal. |
 | `GS_REPORT_MODEL` | Optional `profile/model` for the morning report’s wording. The numbers always come from code; without valid wording, Night uses a template. |

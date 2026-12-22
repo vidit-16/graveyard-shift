@@ -87,11 +87,11 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
   const plan = await configurePlan(cwd, settings, journal, job);
   const queue = await roundQueue(journal, job, Date.now, plan);
   // Replay Hunt before waiting: its journal identifies the pending review, if any.
-  const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs);
+  const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs, undefined, job.earlierCopies);
   let unfinished: Unfinished[] = [];
   await runHunt(cwd, settings.hunt, job.limit, undefined, (items) => { unfinished = items; },
     { night: job.shift.date, sha, excluded: prior.excluded, admit: queue.admit, priority: queue.priority,
-      onResult: queue.onResult, queuedPermission: queue.queuedPermission, recordTime: plan.recordTime });
+      earlierCopies: job.earlierCopies ?? [], onResult: queue.onResult, queuedPermission: queue.queuedPermission, recordTime: plan.recordTime });
   const remaining = unfinished.filter(({ key }) => queue.eligible(key)).length;
   if (!remaining || Date.now() >= job.shift.deadline) {
     try { await plan.wait(); }
@@ -115,7 +115,7 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
     }
     case 'ship': {
       const { onAccess, recordTime } = await configurePlan(cwd, settings, journal, job);
-      const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs);
+      const prior = await priorCoverage(cwd, settings.ship, job.shift, journal, settings.retryClosedPRs, undefined, job.earlierCopies);
       const deferred = new Set<string>();
       for (;;) {
         const before = deferred.size;
@@ -145,7 +145,7 @@ async function execute(cwd: string, settings: NightSettings, journal: ScoutJourn
 
 try {
   const cwd = process.cwd();
-  const settings = loadNightSettings(cwd);
+  const settings = loadNightSettings(cwd, undefined, { phaseWorker: true });
   const job = JSON.parse(process.argv[2] ?? '') as Job;
   // The orphan (if any) can finish, but another child cannot touch its phase state at the same time.
   const release = await waitForLock(join(settings.stateDir, 'night-child.sqlite'));

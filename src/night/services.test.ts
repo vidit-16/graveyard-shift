@@ -58,11 +58,13 @@ const log = (root: string) => readdirSync(join(root, 'runs')).map((name) => read
 
 it('checks executable versions without passing remote tokens, and probes each configured login', async () => {
   vi.stubEnv('GS_GITHUB_TOKEN', 'fixture-token');
+  vi.stubEnv('GS_EARLIER_STATES', 'private source paths');
   await services.preflight();
   expect(spawn).toHaveBeenCalled();
   for (const [, args, options] of spawn.mock.calls as [string, string[], { env: NodeJS.ProcessEnv; timeout?: number }][]) {
     expect(args.join(' ')).toContain('--version');
     expect(options.env.GS_GITHUB_TOKEN).toBeUndefined();
+    expect(options.env.GS_EARLIER_STATES).toBeUndefined();
     expect(options.timeout).toBe(10_000);
   }
   spawn.mockImplementationOnce(() => child(1, null, 'missing tool\n'));

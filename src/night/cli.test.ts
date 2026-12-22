@@ -12,7 +12,8 @@ it.each(['finished', 'already finished', 'report unavailable', 'locked'] as cons
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const options = { stateDir: 'state', duration: 20 * 60_000, roundSize: 2, max: null, rehearsal: false };
-  load.mockReturnValue({ ...options, name: 'demo', discordWebhook: 'fixture secret' });
+  const earlierStates = status === 'finished' ? ['older', 'recent'] : undefined;
+  load.mockReturnValue({ ...options, hunt: { earlierStates }, name: 'demo', discordWebhook: 'fixture secret' });
   services.mockReturnValue({});
   if (status === 'locked') run.mockRejectedValue(Object.assign(new Error('locked database'), { errcode: 5 }));
   else run.mockResolvedValue(status);
@@ -23,7 +24,7 @@ it.each(['finished', 'already finished', 'report unavailable', 'locked'] as cons
     process.argv = [process.execPath, 'cli.js', '--for', '20m'];
     await import('./cli.js');
     expect(load).toHaveBeenLastCalledWith(process.cwd(), ['--for', '20m']);
-    expect(run).toHaveBeenLastCalledWith({ ...options, target: 'demo' }, {});
+    expect(run).toHaveBeenLastCalledWith({ ...options, target: 'demo', ...(earlierStates ? { earlierStates } : {}) }, {});
     if (status === 'already finished') expect(log).toHaveBeenCalledWith('This target already finished tonight.');
     else expect(log).not.toHaveBeenCalled();
     if (status === 'report unavailable' || status === 'locked') {

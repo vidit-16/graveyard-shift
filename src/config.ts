@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
@@ -17,6 +17,7 @@ export interface ScoutSettings {
 export interface HuntSettings extends Config {
   bugEffort: Effort;
   tirionBin: string;
+  earlierStates?: readonly string[];
   plan?: import('./tirion.js').PlanCall;
 }
 
@@ -128,10 +129,47 @@ export function parseTirionEnvNames(list: string | undefined): string[] {
   return [...names];
 }
 
+function canonicalStateDir(path: string): string {
+  if (statSync(path, { throwIfNoEntry: false })) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(canonicalStateDir(parent), basename(path));
+}
+
+function inside(parent: string, path: string): boolean {
+  const from = relative(parent, path);
+  return !isAbsolute(from) && from !== '..' && !from.startsWith(`..${sep}`);
+}
+
+function earlierStateFolders(list: string | undefined, cwd: string, stateDir: string): string[] {
+  const entries = (list ?? '').split(delimiter).map((entry) => entry.trim()).filter(Boolean);
+  if (!entries.length) return [];
+  const current = canonicalStateDir(stateDir);
+  const folders: string[] = [];
+  for (const entry of entries) {
+    const path = resolve(cwd, entry);
+    const message = `GS_EARLIER_STATES: ${path}`;
+    let folder: string;
+    try {
+      folder = realpathSync(path);
+      if (!statSync(folder).isDirectory()) throw new Error('Not a directory.');
+    } catch { throw new ConfigError(`${message} is not an accessible folder.`); }
+    if (inside(stateDir, path) || inside(current, folder)) throw new ConfigError(`${message} is the current state folder or inside it.`);
+    if (folders.some((prior) => relative(prior, folder) === '')) throw new ConfigError(`${message} is listed twice.`);
+    try {
+      if (!lstatSync(join(folder, 'proof-ledger.sqlite')).isFile()) throw new Error('Not a regular file.');
+    } catch { throw new ConfigError(`${message} must contain a plain proof-ledger.sqlite file.`); }
+    folders.push(folder);
+  }
+  return folders;
+}
+
 export function parseHuntSettings(env: Env, cwd = process.cwd()): HuntSettings {
   parseTirionEnvNames(env.GS_TIRION_ENV);
+  const config = parseConfig(env, cwd);
+  const earlierStates = earlierStateFolders(env.GS_EARLIER_STATES, cwd, config.stateDir);
   return {
-    ...parseConfig(env, cwd),
+    ...config,
+    ...(earlierStates.length ? { earlierStates } : {}),
     bugEffort: parseEffort(env, 'GS_BUG_EFFORT', 'high'),
     tirionBin: env.GS_TIRION_BIN?.trim() || 'tirion',
   };

@@ -435,7 +435,8 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
   const keys = new Set(survivors.map(survivorKey));
-  const prior = (find(childSteps, 'prior-coverage-v2') ?? find(childSteps, 'prior-coverage')) as PriorCoverage | undefined;
+  const prior = (find(childSteps, 'prior-coverage-with-earlier-states') ?? find(childSteps, 'prior-coverage-v2') ??
+    find(childSteps, 'prior-coverage')) as PriorCoverage | undefined;
   const priorKeys = new Set([...(prior?.open ?? []), ...(prior?.merged ?? [])].filter((key) => keys.has(key)));
   const seen = new Set(successful(hunt).filter(({ epochId, stepId }) => epochId === sha && stepId.startsWith('src/'))
     .map(({ result }) => (result as Outcome).key));

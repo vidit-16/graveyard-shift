@@ -75,12 +75,14 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
     max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
 }
 
-export function loadNightSettings(cwd: string, args?: readonly string[]) {
+export function loadNightSettings(cwd: string, args?: readonly string[], options?: { phaseWorker: true }) {
   loadEnv('.env', cwd);
   const file = join(cwd, '.env');
   // This opt-in is specific to the crew folder, not the launching shell.
   const discordWebhook = existsSync(file) ? parseEnv(readFileSync(file, 'utf8'))[discordWebhookSetting] : undefined;
-  return parseNightSettings({ ...process.env, [discordWebhookSetting]: discordWebhook }, cwd, args);
+  // The parent has already prepared the copies; workers never need the source paths.
+  return parseNightSettings({ ...process.env, [discordWebhookSetting]: discordWebhook,
+    ...(options?.phaseWorker ? { GS_EARLIER_STATES: undefined } : {}) }, cwd, args);
 }
 
 export type NightSettings = ReturnType<typeof parseNightSettings>;

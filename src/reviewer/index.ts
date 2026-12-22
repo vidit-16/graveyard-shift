@@ -22,7 +22,7 @@ export type Review = (Decision | BugDecision | { decision: 'unreviewed'; reason:
   calls: ReviewCall[];
 };
 
-export type EarlierRuling = { function: string; kind: 'test' | 'claim'; decision: Decision['decision']; reason: string };
+export type EarlierRuling = { function: string; kind: 'test' | 'claim'; decision: Decision['decision']; reason: string; source?: 'earlier night' };
 
 export function reviewerPrompt(template: string, project: string, survivor: Survivor, proposal: string, evidence: string,
   rulings: readonly EarlierRuling[] = []): string {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -37,6 +37,44 @@ it('takes the newest three matching attempt rulings, including superseded reject
       { function: 'revision', kind: 'test', decision: 'reject', reason: 'Clock shifted by 6 hours' },
       { function: 'older', kind: 'test', decision: 'reject', reason: 'Still relevant' },
     ]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('uses each copy’s own commit, survivor keys and exact text after the current state', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gs-copied-rulings-'));
+  const older = join(dir, 'older');
+  const newer = join(dir, 'newer');
+  const priorSha = 'b'.repeat(40);
+  const target = 'fixture';
+  const item = (label: string, overrides: Partial<Survivor> = {}) => {
+    const survivor = { ...mutation, file: `src/${label}/index.ts`, ...overrides };
+    return { ...survivor, key: survivorKey(survivor) };
+  };
+  const current = item('current');
+  const old = item('old');
+  const recent = item('recent');
+  const different = item('different', { originalLine: 'current(foo\nbaz) + 1' });
+  const mutator = item('mutator', { mutatorName: 'Other' });
+  const replacement = item('replacement', { replacement: '1' });
+  const record = (key: string, reason: string, commit = priorSha, name = target) =>
+    ({ key, target: name, sha: commit, attempts: [test('reject', reason)] });
+  const outcomes = (path: string, records: ReturnType<typeof record>[]) => { writeFileSync(join(path, 'outcomes.jsonl'), records.map((value) => JSON.stringify(value)).join('\n')); };
+  try {
+    outcomes(dir, [record(current.key, 'Current state', sha), record(current.key, 'Different current-state commit')]);
+    for (const [path, survivors] of [[older, [old]], [newer, [recent, different, mutator, replacement]]] as const) {
+      mkdirSync(path);
+      writeFileSync(join(path, 'survivors.json'), JSON.stringify({ target, sha: priorSha, survivors }));
+    }
+    outcomes(older, [record(old.key, 'Older state')]);
+    outcomes(newer, [record(recent.key, 'Newer state'), record(different.key, 'Wrong text'), record(mutator.key, 'Wrong mutator'),
+      record(replacement.key, 'Wrong replacement'), record(recent.key, 'Different saved commit', sha),
+      record(recent.key, 'Wrong target', priorSha, 'another'), record(current.key, 'Not in the copy')]);
+    const rulings = earlierRulings(dir, target, sha, mutation, (key) => key === current.key ? current : undefined, [older, newer]);
+    expect(rulings.map(({ reason, source }) => [reason, source]))
+      .toEqual([['Current state', undefined], ['Newer state', 'earlier night'], ['Older state', 'earlier night']]);
+    const prompt = reviewerPrompt('Review {{file}}', target, mutation, 'patch', 'passed', rulings);
+    expect(prompt).toContain('Judge this proposal on its own evidence.');
+    expect(prompt).toContain('"source":"earlier night"');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
