@@ -67,8 +67,8 @@ export function createRunner(stateDir: string): CaptureRunner {
     return spawn(process.execPath, [worker, commandLockPath(stateDir), String(process.pid), ...args], {
       cwd, env,
       stdio: ['ignore', 'pipe', 'pipe', ipc ? 'ipc' : 'ignore'],
-      // Let the worker finish a command if the owner alone is killed. Recovery waits for its lock.
-      detached: !ipc || process.platform !== 'win32',
+      // Unix workers can drain after owner death; on Windows keep them in the owner's process tree.
+      detached: process.platform !== 'win32',
       windowsHide: true,
     });
   }

@@ -12,7 +12,7 @@ const cwd = process.cwd();
 const result = await withCommandLock(lock, parentPid, () => repeatTests({
   async run({ command, args }) {
     const { file, args: argv, verbatim } = commandInvocation(command, [...args]);
-    const child = spawn(file, argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: verbatim });
+    const child = spawn(file, argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: verbatim });
     const { stdout, stderr, code, signal } = await collect(child, false, false);
     if (code === 0) return stdout;
     const message = `${command} exited with ${signal ?? String(code)}: ${(stderr || stdout).trim()}`;

@@ -26,7 +26,7 @@ export async function runWorker([lockPath, parentPid, command, ...args]: string[
   if (!lockPath || !parentPid || !command) throw new Error('Missing Scout command worker arguments.');
   return withCommandLock(lockPath, parentPid, async () => {
     const invocation = commandInvocation(command, args);
-    const child = spawn(invocation.file, invocation.args, { stdio: 'inherit', windowsVerbatimArguments: invocation.verbatim });
+    const child = spawn(invocation.file, invocation.args, { stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: invocation.verbatim });
     return await new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code, signal) => {
