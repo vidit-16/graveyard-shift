@@ -1,6 +1,6 @@
 import { humanFix } from '../night/attention.js';
 import { timedRoles } from '../night/time.js';
-import { counted, oneLine } from '../scout/log.js';
+import { counted, oneLine, previewedPRs } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import { bugVerdicts } from '../reviewer/bug.js';
 import { isNightShift } from './edition.js';
@@ -65,7 +65,7 @@ const prose = (text: string) => {
 const displayIn = (clock: Intl.DateTimeFormat) => (text: string) => prose(text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g,
   (stamp) => Number.isFinite(Date.parse(stamp)) ? clock.format(Date.parse(stamp)) : 'time not recorded'));
 const pct = (value: number | null | undefined) => value == null ? 'not measured' : `${String(value)}%`;
-const score = ({ shipping, measurement }: Facts) => shipping.length === 0 && measurement.before?.percent != null
+const score = ({ shipping, measurement, demo }: Facts) => !demo && shipping.length === 0 && measurement.before?.percent != null
   ? `${pct(measurement.before.percent)} · unchanged (nothing shipped)`
   : `${pct(measurement.before?.percent)} → ${pct(measurement.after?.percent)}`;
 type Shipment = Facts['shipping'][number];
@@ -203,6 +203,7 @@ function notices(facts: Facts, night: boolean) {
 }
 
 export function frontStory(facts: Facts) {
+  if (facts.demo) return { headline: `${previewedPRs(facts.demo.previews.length)}.` };
   const n = facts.shipping.length;
   if (facts.counts.killed) return { headline: `${counted(facts.counts.killed, 'mutant')} buried.` };
   if (n) return { headline: `${counted(n, 'test PR')} opened.` };
@@ -282,7 +283,7 @@ function survivorTotals(facts: Facts) {
 }
 
 export function survivorScorecard(facts: Facts) {
-  const shipped = new Set(facts.shipping.filter(closed).flatMap(({ survivors }) => survivors));
+  const shipped = new Set(facts.demo?.killedKeys ?? facts.shipping.filter(closed).flatMap(({ survivors }) => survivors));
   const outcomes = distinctOutcomes(facts);
   const unshipped = outcomes.filter(({ key }) => !shipped.has(key));
   const leftAlone = unshipped.filter(({ verdict }) => verdict === 'unrealistic');
@@ -335,14 +336,14 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
   const markupRow = (label: string, html: string) => `<tr><th scope="row">${e(label)}</th><td>${html}</td></tr>`;
   const row = (label: string, plain: string) => markupRow(label, e(plain));
   const hours = ((facts.finished - facts.shift.start) / hourMs).toFixed(1);
-  const { killed } = facts.counts;
+  const killed = facts.demo?.killedKeys.length ?? facts.counts.killed;
   const summary = survivorScorecard(facts);
   const wickets = summary.notKilled;
   const decisions = reviewDecisions(facts);
   const rejected = decisions.length ? `<details><summary>${e(reviewRejectionSummary(decisions.length))}</summary><ul>${list(decisions.map(({ label, reason }) =>
     `${display(lineLocations(label))}: ${display(period(reason))}`))}</ul></details>` : '';
   const rows = [row(`Crew ${String(killed)}${wickets >= 10 ? ' all out' : `/${String(wickets)}`} in ${hours} hours`,
-    `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by shipped tests; ${counted(wickets, 'survivor')} tried but not killed.`)];
+    `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by ${facts.demo ? 'approved' : 'shipped'} tests; ${counted(wickets, 'survivor')} tried but not killed.`)];
   if (killed !== summary.killed) rows.push(row('Killed among those judged', counted(summary.killed, 'survivor')));
   if (summary.bugClaims) rows.push(row('Bug claims', `${counted(summary.bugClaims, 'survivor')} had a bug claim recorded.`));
   if (summary.harmless) rows.push(row('Harmless', `${counted(summary.harmless, 'change')} made no difference.`));
@@ -409,27 +410,30 @@ export function renderPage(input: Facts): string {
   const { target, shift, counts, ledger, nightLogName } = facts;
   const totals = survivorTotals(facts);
   const touched = new Set(facts.shipping.filter(({ pending }) => !pending).map(({ file }) => file));
+  const scoreLabel = facts.demo ? 'Projected mutation score with approved tests' : `Mutation score · ${counted(touched.size, 'file')} touched`;
   const action = needs(facts, display);
   const log = logLink(nightLogName, night);
   const deck = standfirst(facts, night);
+  const masthead = `The Graveyard Shift${facts.demo ? ' — Demo' : ''}`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Graveyard Shift — ${e(target)} · ${e(shift.date)}</title>
+<title>${masthead} — ${e(target)} · ${e(shift.date)}</title>
 <style>${css}</style>
 </head>
 <body><main>
 ${totals.warning ? `<p>${e(totals.warning)}</p>` : ''}
-<header><p class="masthead">The Graveyard Shift</p>
+<header><p class="masthead">${masthead}</p>
+${facts.demo ? `<p>Demo — recorded replies, sample library; ${e(facts.demo.scout)}.</p><ul>${list([...facts.demo.replies, ...facts.demo.previews].map(e))}</ul>` : ''}
 <p class="edition"><strong>${night ? 'Night' : 'Day'} Edition · ${e(zone)} · ₹0</strong><span>${e(target)} · <time>${e(shift.date)}</time> · ${shiftRange(clock, shift.start, facts.finished)}</span></p>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></header>
 <div class="lead"><div><h1>${e(frontStory(facts).headline)}</h1>${deck ? `<p class="standfirst">${e(deck)}</p>` : ''}
 <dl class="numbers">
-<div><dt>Tests shipped</dt><dd>${e(numberOrUnknown(counts.newTests))}</dd></div>
-<div><dt>Mutants killed</dt><dd>${e(numberOrUnknown(counts.killed))}</dd></div>
-<div><dt>Mutation score · ${counted(touched.size, 'file')} touched</dt><dd>${e(score(facts))}</dd></div>
+<div><dt>${facts.demo ? 'Tests approved' : 'Tests shipped'}</dt><dd>${e(numberOrUnknown(facts.demo ? counts.approvedTests : counts.newTests))}</dd></div>
+<div><dt>${facts.demo ? 'Mutants killed by approved tests' : 'Mutants killed'}</dt><dd>${e(numberOrUnknown(facts.demo?.killedKeys.length ?? counts.killed))}</dd></div>
+<div><dt>${e(scoreLabel)}</dt><dd>${e(score(facts))}</dd></div>
 <div><dt>Never reached</dt><dd>${e(numberOrUnknown(counts.neverReached))}</dd></div>
 </dl></div>${action}</div>
 ${whatsNext(facts, night)}

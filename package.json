@@ -11,6 +11,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "demo": "node demo/launch.js",
+    "demo:record": "node demo/launch.js record",
     "scout": "npm run build --silent && node dist/scout/cli.js",
     "hunt": "npm run build --silent && node dist/hunt/cli.js",
     "ship": "npm run build --silent && node dist/shipper/cli.js",

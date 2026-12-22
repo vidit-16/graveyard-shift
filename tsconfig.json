@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "vitest.config.ts", "eslint.config.js"]
+  "include": ["src", "demo/sample-lib/src", "vitest.config.ts", "eslint.config.js"]
 }

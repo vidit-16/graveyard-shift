@@ -34,7 +34,10 @@ function publish(file: string, text: string) {
   return { hash, written: true };
 }
 
-async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner, fetcher: typeof fetch) {
+type DemoReport = { facts: NonNullable<Facts['demo']>; measurement: Facts['measurement']; redact: (text: string) => string };
+
+async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift, runner: CaptureRunner, fetcher: typeof fetch,
+  demo?: DemoReport) {
   const { stateDir, name } = settings;
   const history = pauseHistory(await journalRecords(stateDir, `night-phase:${name}`, shift.date));
   const active = history.at(-1);
@@ -48,7 +51,7 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
   const reviewerAccounts = [settings.plans.reviewer.primary, settings.plans.reviewer.fallback].flatMap((model) => model ? [model.profile.toLowerCase()] : []);
   const evidence = await nightStep(journal, 'report-page-evidence', () => collectEvidence(stateDir, name, shift, reviewerAccounts));
   const holes = await nightStep(journal, 'report-line-ages', () => withLineAges(evidence.holes, scoutPackage(stateDir, name, settings.target.packageDir), runner));
-  const measurement = await nightStep(journal, 'report-measurement', () => measure(cwd, settings, runner, shift.date, evidence.sha, evidence.batchIds, evidence.shipping));
+  const measurement = await nightStep(journal, 'report-measurement', () => demo?.measurement ?? measure(cwd, settings, runner, shift.date, evidence.sha, evidence.batchIds, evidence.shipping));
   for (const { id, ...call } of evidence.calls) recordModelCall(stateDir, name, shift.date, id, call);
   const handoff = huntMailbox(stateDir, name, shift.date, 'morning-report', () => {}, undefined, 'night');
   await nightStep(journal, 'report-handoff', () => handoff('shipper', 'reporter', 'report-page-evidence', 'morning-report'));
@@ -59,17 +62,23 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
       ...evidence.waits.map(({ start, end, phase }) => ({ phase, start, end })),
     ]);
     return { ...evidence, measurement, holes, finished, ledger: verifyLedger(stateDir), timeline,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      ...(demo ? { demo: demo.facts } : {}), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   });
   const release = await waitForLock(nightLogLock(stateDir, shift.date, name));
   try {
-    await nightStep(journal, 'report-log-frozen', () => true);
-    await writeReport(cwd, settings, journal, facts, fetcher);
+    await nightStep(journal, 'report-log-frozen', () => {
+      if (demo) {
+        const { file } = createNightLog(cwd, shift.date, name);
+        publish(file, demo.redact(readFileSync(file, 'utf8')));
+      }
+      return true;
+    });
+    await writeReport(cwd, settings, journal, facts, fetcher, demo?.redact);
   } finally { release(); }
 }
 
 async function writeReport(cwd: string, { stateDir, name, target, ship, discordWebhook }: NightSettings, journal: ScoutJournal, facts: Facts,
-  fetcher: typeof fetch) {
+  fetcher: typeof fetch, redact?: (text: string) => string) {
   if (await journal.completedResult('report-sealed') !== undefined) return;
   const { shift } = facts;
   const reports = join(cwd, 'runs', `report-${nightLabel(shift.date, name)}`);
@@ -91,7 +100,8 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
       return { ...item, sonarUrl: `https://sonarcloud.io/dashboard?${query.toString()}` };
     });
     const pushRemote = ship.mode === 'github' ? `https://github.com/${ship.repo}.git` : pathToFileURL(join(stateDir, 'remote', `${name}.git`)).href;
-    return { ...facts, incidents, shipping, pushRemote, knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
+    const publication = { ...facts, incidents, shipping, ...(!facts.demo ? { pushRemote } : {}), knownIssues: target.knownIssues ?? [], nightLogName: basename(night.file) };
+    return redact ? JSON.parse(JSON.stringify(publication, (_key, value: unknown) => typeof value === 'string' ? redact(value) : value)) as Facts : publication;
   });
   const reportName = basename(`${reports}.html`);
   const reportHashes = await nightStep(journal, 'report-written', () => {
@@ -99,7 +109,8 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
     const reportMarkdown = publish(`${reports}.md`, renderReport(final));
     const reportHtml = publish(`${reports}.html`, renderPage(final));
     const republished = reportJson.written || reportMarkdown.written || reportHtml.written;
-    finishNightLog(night.file, { reportName, republished }, shift.start, Math.max(final.finished, Date.now()), final.counts);
+    finishNightLog(night.file, { reportName, republished }, shift.start, Math.max(final.finished, Date.now()), final.counts,
+      final.demo && { ...final.demo, before: final.measurement.before?.percent ?? null, after: final.measurement.after?.percent ?? null });
     return { reportJson: reportJson.hash, reportMarkdown: reportMarkdown.hash, reportHtml: reportHtml.hash };
   });
   await notifyDiscord(journal, discordWebhook, () => discordMessage(name, final, reportName),
@@ -112,10 +123,10 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
 }
 
 export async function runReporter(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift,
-  runner = createRunner(settings.stateDir), fetcher = fetch): Promise<void> {
+  runner = createRunner(settings.stateDir), fetcher = fetch, demo?: DemoReport): Promise<void> {
   const release = acquireLock(join(settings.stateDir, 'hunt-owner.sqlite'));
   try {
     if (!existsSync(join(settings.stateDir, 'proof-ledger.sqlite'))) openProofLedger(settings.stateDir).close?.();
-    await sealReport(cwd, settings, journal, shift, runner, fetcher);
+    await sealReport(cwd, settings, journal, shift, runner, fetcher, demo);
   } finally { release(); }
 }
