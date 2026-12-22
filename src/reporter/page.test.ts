@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { chatgptSignOut } from '../night/login.test-support.js';
 import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
@@ -1108,14 +1108,22 @@ describe('the night edition', () => {
     expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"3d0bf97e833d1eda1d3ccd829a40065abac6c555647a6047b1ba5f461f5f09d0"`);
   });
 
-  it.runIf(existsSync(new URL('../../brief-data/report.json', import.meta.url)))('preserves the bytes rendered from the saved official night', () => {
-    const saved = new URL('../../brief-data/report.json', import.meta.url);
+  it('preserves the bytes rendered from the saved official night', () => {
+    const saved = new URL('../../runs/report-2026-12-21.json', import.meta.url);
+    const published = new URL('../../site/official/report-2026-12-21-newspaper.html', import.meta.url);
     const cwd = mkdtempSync(join(tmpdir(), 'gs-official-page-'));
+    // The CLI stamps the edition with the current date; use the published layout date.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-22T12:00:00Z'));
     try {
-      const copy = join(cwd, 'report.json');
+      const copy = join(cwd, 'report-2026-12-21.json');
       copyFileSync(saved, copy);
-      expect(createHash('sha256').update(readFileSync(renderSavedReport(copy))).digest('hex')).toMatchInlineSnapshot(`"0061126c6134742ce3210c31f0fa112424c19c67239c03ffe2d2bc9a5a75317f"`);
-    } finally { rmSync(cwd, { recursive: true, force: true }); }
+      const output = runReportPage([copy, '--newspaper', 'report-2026-12-21.html']);
+      expect(readFileSync(output, 'utf8').replaceAll('\r\n', '\n'))
+        .toBe(readFileSync(published, 'utf8').replaceAll('\r\n', '\n'));
+    } finally {
+      now.mockRestore();
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it('renders the saved night from brief 44 when the local evidence is available', () => {
