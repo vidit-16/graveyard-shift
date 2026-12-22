@@ -59,13 +59,19 @@ describe('Discord attachments', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('does not retry an ambiguous attachment timeout or expose the webhook', async () => {
+  it.each([
+    { kind: 'attachment', files: attachments, timeout: 30_000 },
+    { kind: 'text-only', files: [], timeout: 10_000 },
+  ])('bounds $kind sends without retrying or exposing the webhook', async ({ files, timeout }) => {
     vi.useFakeTimers();
+    vi.mocked(makeSnapshot).mockResolvedValue({ attachments: files });
     const fetcher = vi.fn<typeof fetch>((_url, request) => new Promise((_resolve, reject) => {
       request?.signal?.addEventListener('abort', () => { reject(new Error(webhook)); });
     }));
     const result = sendDiscord(webhook, 'Test:', 'report.html', date, fetcher);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(timeout - 1);
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toBe('timed out');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });

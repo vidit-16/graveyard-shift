@@ -20,12 +20,18 @@ let printing: () => void;
 let mode: 'ready' | 'exit' | 'hang';
 let output: { png: Buffer; pdf: Buffer | null };
 let calls: { id: number; method: string; params: Record<string, unknown>; sessionId?: string }[];
+let pageHeight: number;
+let failedCommand: string | undefined;
 let kill: ReturnType<typeof vi.spyOn>;
 const short = Array.from({ length: 12 }, () => 'short').join('\n');
 const original = '<!doctype html><html><head><title>Report</title></head><body>' +
   '<script>fetch("https://example.test/")</script><img src="https://example.test/">' +
-  `<details><summary>Proof</summary><pre>${short}</pre><details><summary>Long</summary><pre>` +
-  Array.from({ length: 13 }, (_, i) => `raw output ${String(i)}`).join('\n') + '</pre></details></details></body></html>';
+  `<main><header>Masthead</header><section><h2>Proof</h2><details><summary>Proof</summary><pre>${short}</pre>` +
+  '<details class="receipt" title="More > less"><summary>Long</summary><pre>' +
+  Array.from({ length: 13 }, (_, i) => `raw output ${String(i)}`).join('\n') + '</pre></details></details></section>' +
+  '<footer><a href="./night.log">Night log</a> <a title="Read > PDF" href=\'../original.html\'><code>Original report</code></a> ' +
+  '<a href="file:///local/pr.html">Local PR</a> <a href=#receipt>Run receipt</a> ' +
+  '<a href="https://example.test/report">External report</a></footer></main></body></html>';
 
 class FakeSocket extends EventTarget {
   static OPEN = 1;
@@ -39,12 +45,22 @@ class FakeSocket extends EventTarget {
   send(data: string) {
     const command = JSON.parse(data) as (typeof calls)[number];
     calls.push(command);
+    if (command.method === failedCommand) {
+      this.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({ id: command.id, error: 'DOM unavailable' }) }));
+      return;
+    }
     const result = (() => {
       switch (command.method) {
         case 'Target.createTarget': return { targetId: 'tab' };
         case 'Target.attachToTarget': return { sessionId: 'session' };
         case 'Page.getFrameTree': return { frameTree: { frame: { id: 'frame' } } };
-        case 'Page.getLayoutMetrics': return { cssContentSize: { height: 1900 } };
+        case 'Page.getLayoutMetrics': return { cssContentSize: { height: pageHeight } };
+        case 'DOM.getDocument': return { root: { nodeId: 1 } };
+        case 'DOM.querySelectorAll': return { nodeIds: [2, 3, 4] };
+        case 'DOM.getBoxModel': {
+          const y = ({ 2: 210, 3: 1234.25, 4: 1400.25 } as Record<number, number>)[Number(command.params.nodeId)];
+          return { model: { border: [0, 0, 390, 0, 390, y, 0, y] } };
+        }
         case 'Page.captureScreenshot': return { data: output.png.toString('base64') };
         case 'Page.printToPDF': printing(); return output.pdf && { data: output.pdf.toString('base64') };
         default: return {};
@@ -64,6 +80,8 @@ beforeEach(() => {
   started = printing = () => {};
   output = { png, pdf };
   calls = [];
+  pageHeight = 1900;
+  failedCommand = undefined;
   kill = vi.spyOn(process, 'kill').mockReturnValue(true);
   vi.mocked(execFile).mockReset().mockImplementation((...args) => {
     const done = args.at(-1) as () => void;
@@ -126,19 +144,53 @@ describe('Discord snapshots', () => {
       expect.objectContaining({ method: 'Network.setBlockedURLs', params: { urls: ['*'] } }),
       expect.objectContaining({ method: 'Emulation.setScriptExecutionDisabled', params: { value: true } }),
     ]));
-    const html = String(params('Page.setDocumentContent')?.html);
-    expect(html).toContain("default-src 'none'");
-    expect(html).toContain('@page { size: 390px 844px; margin: 12px; }');
-    expect(html).toContain('white-space: pre-wrap; overflow-wrap: anywhere;');
-    expect(html.match(/<details open>/g)).toHaveLength(2);
-    expect(html).toContain(`<pre>${short}</pre>`);
-    expect(html).toContain('Full output is in the report.');
-    expect(html).not.toContain('raw output');
+    const rendering = calls.filter(({ method }) => /^Page\.(setDocumentContent|captureScreenshot|printToPDF)$/.test(method));
+    expect(rendering.map(({ method }) => method)).toEqual([
+      'Page.setDocumentContent', 'Page.captureScreenshot', 'Page.setDocumentContent', 'Page.printToPDF',
+    ]);
+    const folded = String(rendering[0]?.params.html);
+    const opened = String(rendering[2]?.params.html);
+    expect(folded).toContain('<details><summary>Proof');
+    expect(folded).toContain('<details class="receipt" title="More > less"><summary>Long');
+    expect(opened).toContain('<details open><summary>Proof');
+    expect(opened).toContain('<details class="receipt" title="More > less" open><summary>Long');
+    for (const html of [folded, opened]) {
+      expect(html).toContain("default-src 'none'");
+      expect(html).toContain('@page { size: 390px 844px; margin: 12px; background: #f4eee0; }');
+      expect(html).toContain('background: var(--paper); print-color-adjust: exact;');
+      expect(html).toContain('white-space: pre-wrap; overflow-wrap: anywhere;');
+      expect(html).toContain(`<pre>${short}</pre>`);
+      expect(html).toContain('Full output is in the report.');
+      expect(html).not.toContain('raw output');
+      expect(html).toContain('<footer>Night log <code>Original report</code> Local PR ');
+      expect(html).toContain('<a href=#receipt>Run receipt</a>');
+      expect(html).toContain('<a href="https://example.test/report">External report</a>');
+      expect(html).not.toMatch(/night\.log|original\.html|file:\/\/\//);
+    }
+    const query = params('DOM.querySelectorAll');
+    expect(query?.nodeId).toBe(1);
+    expect(query?.selector).toContain('body > main) > :is(header, section');
+    expect(String(query?.selector)).not.toMatch(/\bh[1-6]\b/);
+    expect(calls.filter(({ method }) => method === 'DOM.getBoxModel').map(({ params }) => params.nodeId)).toEqual([2, 3, 4]);
+    expect(calls.some(({ method }) => method === 'Runtime.evaluate')).toBe(false);
     expect(params('Emulation.setDeviceMetricsOverride')).toMatchObject({ width: 390, deviceScaleFactor: 2 });
-    expect(params('Page.captureScreenshot')).toMatchObject({ clip: { width: 390, height: 1400 } });
+    expect(params('Page.captureScreenshot')).toMatchObject({ clip: { width: 390, height: 1235 } });
     expect(params('Page.printToPDF')).toMatchObject({ printBackground: true, preferCSSPageSize: true });
     expect(readFileSync(file, 'utf8')).toBe(original);
     expectStopped();
+  });
+
+  it('keeps the full picture when the report already fits', async () => {
+    pageHeight = 975.5;
+    await snapshot();
+    expect(calls.some(({ method }) => method.startsWith('DOM.'))).toBe(false);
+    expect(calls.find(({ method }) => method === 'Page.captureScreenshot')?.params).toMatchObject({ clip: { height: 976 } });
+  });
+
+  it.each(['DOM.getDocument', 'DOM.querySelectorAll', 'DOM.getBoxModel'])('falls back to 1400 px if %s fails', async (method) => {
+    failedCommand = method;
+    expect((await snapshot()).attachments).toHaveLength(2);
+    expect(calls.find(({ method }) => method === 'Page.captureScreenshot')?.params).toMatchObject({ clip: { height: 1400 } });
   });
 
   it('also bounds browser discovery', async () => {

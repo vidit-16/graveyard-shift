@@ -27,7 +27,7 @@ export function discordMessage(target: string, facts: Facts, reportFile: string)
 
 async function post(webhook: string, content: string, attachments: Attachment[], fetcher: typeof fetch): Promise<number | string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => { controller.abort(); }, 10_000);
+  const timer = setTimeout(() => { controller.abort(); }, attachments.length ? 30_000 : 10_000);
   try {
     const payload = { content, allowed_mentions: { parse: [] } };
     const form = new FormData();

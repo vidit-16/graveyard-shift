@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -63,16 +63,23 @@ async function stopBrowser(child: ReturnType<typeof startBrowser>) {
   }
 }
 
-function phoneCopy(html: string) {
+function attribute(tag: string, name: string): string | undefined {
+  for (const [, key, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+    if (key?.toLowerCase() === name) return double ?? single ?? bare ?? '';
+  }
+}
+
+function phoneCopies(html: string) {
+  const paper = '#f4eee0';
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
   const style = `<style>
-@page { size: 390px 844px; margin: 12px; }
+@page { size: 390px 844px; margin: 12px; background: ${paper}; }
 html { text-size-adjust: none; }
 pre, code, .assertion-line code, .assertion-piece span { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre, .assertion-line { overflow: visible; }
 @media print {
-  :root { --paper:#f4eee0; --ink:#1b1714; --soft:#5a5148; --red:#8b1a1a; --hair:#1b171455; }
-  body { print-color-adjust: exact; }
+  :root { --paper:${paper}; --ink:#1b1714; --soft:#5a5148; --red:#8b1a1a; --hair:#1b171455;
+    background: var(--paper); print-color-adjust: exact; }
   main { width: auto; max-width: none; padding: 0; }
   .front, .numbers, .notices, .test-tables, .bug-briefs { display: block; }
   .front > * + *, .notice + .notice, .bug-briefs article + article { margin-top: .75rem; }
@@ -84,14 +91,22 @@ pre, .assertion-line { overflow: visible; }
   .notice, .bug-briefs article, tr { break-inside: auto; }
 }
 </style>`;
-  const copy = html.replace(/<details(?=[\s>])/gi, '<details open')
+  // Report links are emitted as ordinary HTML anchors with escaped attributes.
+  const copy = html.replace(/(<a(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)<\/a\s*>/gi,
+    (link: string, tag: string, label: string) => {
+      const href = attribute(tag, 'href');
+      return href === undefined || /^(?:#|https?:\/\/)/i.test(href.trim()) ? link : label;
+    })
     .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (block: string, output: string) =>
       output.replace(/(?:\r\n?|\n)$/, '').split(/\r\n?|\n/).length > 12 ? '<p>Full output is in the report.</p>' : block);
   const document = `<!doctype html>${copy.replace(/^\s*<!doctype html>/i, '')}`;
   const protectedCopy = /<head(?:\s[^>]*)?>/i.test(document)
     ? document.replace(/<head(?:\s[^>]*)?>/i, (head) => head + policy)
     : document.replace('<!doctype html>', `<!doctype html>${policy}`);
-  return /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
+  const folded = /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
+  const opened = folded.replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
+    attribute(tag, 'open') === undefined ? tag.replace(/>$/, ' open>') : tag);
+  return { folded, opened };
 }
 
 async function endpoint(folder: string, signal: AbortSignal) {
@@ -106,7 +121,10 @@ async function endpoint(folder: string, signal: AbortSignal) {
   }
 }
 
-type Result = { targetId?: string; sessionId?: string; frameTree?: { frame: { id: string } }; cssContentSize?: { height: number }; data?: string };
+type Result = {
+  targetId?: string; sessionId?: string; frameTree?: { frame: { id: string } }; cssContentSize?: { height: number }; data?: string;
+  root?: { nodeId: number }; nodeIds?: number[]; model?: { border: number[] };
+};
 type Reply = { id?: number; result?: Result; error?: unknown };
 
 function devTools(url: string, signal: AbortSignal) {
@@ -158,7 +176,29 @@ function devTools(url: string, signal: AbortSignal) {
   };
 }
 
-async function capture(url: string, html: string, date: string, signal: AbortSignal): Promise<Snapshot> {
+async function screenshotHeight(send: (method: string, params?: object) => Promise<Result>) {
+  const { cssContentSize } = await send('Page.getLayoutMetrics');
+  const height = Math.ceil(cssContentSize?.height ?? 0);
+  if (height <= maxHeight) return height;
+  try {
+    const { root } = await send('DOM.getDocument');
+    if (!root) return maxHeight;
+    // Measure whole report blocks, not individual headings or nested content.
+    const { nodeIds } = await send('DOM.querySelectorAll', { nodeId: root.nodeId,
+      selector: ':is(body, body > main) > :is(header, section, article, aside, div, footer, p, details, table, ul, ol, dl, pre, blockquote, figure, nav)' });
+    let last = 0;
+    for (const nodeId of nodeIds ?? []) {
+      const { model } = await send('DOM.getBoxModel', { nodeId });
+      const border = model?.border;
+      if (border?.length !== 8 || !border.every(Number.isFinite)) return maxHeight;
+      const bottom = Math.ceil(Math.max(...border.filter((_coordinate, index) => index % 2 === 1)));
+      if (bottom <= maxHeight) last = Math.max(last, bottom);
+    }
+    return last || maxHeight;
+  } catch { return maxHeight; }
+}
+
+async function capture(url: string, copies: ReturnType<typeof phoneCopies>, date: string, signal: AbortSignal): Promise<Snapshot> {
   const tools = devTools(url, signal);
   try {
     await tools.open;
@@ -173,7 +213,8 @@ async function capture(url: string, html: string, date: string, signal: AbortSig
     await send('Emulation.setDeviceMetricsOverride', dimensions);
     const { frameTree } = await send('Page.getFrameTree');
     if (!frameTree?.frame.id) throw new Error('Missing report frame');
-    await send('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+    const frameId = frameTree.frame.id;
+    await send('Page.setDocumentContent', { frameId, html: copies.folded });
 
     const attachments: Attachment[] = [];
     let used = 0;
@@ -187,14 +228,14 @@ async function capture(url: string, html: string, date: string, signal: AbortSig
       attachments.push({ name: `graveyard-shift-${date}.${ext}`, type, bytes });
     };
     try {
-      const { cssContentSize } = await send('Page.getLayoutMetrics');
-      const height = Math.min(maxHeight, Math.ceil(cssContentSize?.height ?? 0));
+      const height = await screenshotHeight(send);
       if (height > 0) {
         const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
         save('png', 'image/png', pngSignature, data);
       }
     } catch { /* The PDF may still work. */ }
     try {
+      await send('Page.setDocumentContent', { frameId, html: copies.opened });
       const { data } = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, displayHeaderFooter: false });
       save('pdf', 'application/pdf', pdfSignature, data);
     } catch { /* Keep a good PNG. */ }
@@ -218,14 +259,12 @@ export async function makeSnapshot(reportFile: string, date: string, browser = f
     signal.throwIfAborted();
     if (!executable) return { attachments: [], warning: 'no browser found' };
     folder = await mkdtemp(join(tmpdir(), 'gs-discord-'));
-    const copy = join(folder, 'report.html');
-    await writeFile(copy, phoneCopy(await readFile(reportFile, { encoding: 'utf8', signal })), { signal });
-    const html = await readFile(copy, { encoding: 'utf8', signal });
+    const copies = phoneCopies(await readFile(reportFile, { encoding: 'utf8', signal }));
     signal.throwIfAborted();
     child = startBrowser(executable, folder);
     child.once('error', () => { failed.abort(); });
     child.once('exit', () => { failed.abort(); });
-    result = await capture(await endpoint(folder, signal), html, date, signal);
+    result = await capture(await endpoint(folder, signal), copies, date, signal);
   } catch {
     result = { attachments: [], warning: 'browser failed' };
   } finally {
