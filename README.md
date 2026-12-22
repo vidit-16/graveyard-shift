@@ -25,6 +25,8 @@ The crew ran from 00:16:10 to 06:39:15 on 22 December 2026, with nobody touching
 | Mutation score, on the 19 files with new tests | 88.77% → 94.15% (577 → 612 of 650) |
 | Tests or claims the Reviewer rejected along the way | 19 |
 
+**My review the next day:** I merged 16 of the 19 PRs and closed 3, which hold 7 of the 35 catches. [#36](https://github.com/vidit-16/date-fns/pull/36) and [#37](https://github.com/vidit-16/date-fns/pull/37) repeat tests I had already turned down, and [#43](https://github.com/vidit-16/date-fns/pull/43) relies on shifting the clock by 6 hours, which isn't how that option is meant to be used.
+
 Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2026-12-21.md). Files are named after the evening the shift belongs to.
 
 **A real rejection from the log:** `eachDayOfInterval`
