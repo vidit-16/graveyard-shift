@@ -37,6 +37,10 @@ Use `npm run report-page -- <report.json> --newspaper <original.html>` to write 
 
 To get a short summary after the morning report is written, go to Discord channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL. Add it to the crew’s `.env` as `GS_DISCORD_WEBHOOK=...`. The URL is a secret: keep it private and never commit it. Leave the setting unset to turn off messages.
 
+The message links to the shift’s open GitHub PRs when there are any. It also includes a phone-width PNG preview and a phone-sized PDF of the full report if Chrome, Edge, Chromium or Brave is already installed. Nothing is downloaded. If the previews fail, the shift still finishes and sends the summary.
+
+Run `npm run discord-test` to send a test using the newest report in `runs/`, or pass an HTML report with `npm run discord-test -- <report.html>`. Add `--dry-run` to skip Discord and print the folder containing the two previews. Neither form changes the journal.
+
 ### Check report parity
 
 Run `npm run parity -- [YYYY-MM-DD]` from the crew folder. By default it checks the latest dated JSON report in `runs/`, the matching night log beside it, and the ledger in `GS_STATE_DIR` (default `.graveyard/`). It compares the closing totals and shift time with the report and ledger. Use `--offline` to skip GitHub and SonarQube checks, or `--help` for the options.

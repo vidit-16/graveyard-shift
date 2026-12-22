@@ -18,12 +18,16 @@ import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 import { clockFor, renderReport } from './render.js';
+import { makeSnapshot } from './snapshot.js';
+
+vi.mock('./snapshot.js', () => ({ makeSnapshot: vi.fn() }));
 
 let cwd: string;
 let discordTest: Promise<void> | undefined;
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'gs-report-'));
   discordTest = undefined;
+  vi.mocked(makeSnapshot).mockReset().mockResolvedValue({ attachments: [], warning: 'no browser found' });
 });
 afterEach(async () => {
   // Vitest does not cancel a timed-out test; let its journal and ledger finally blocks run first.
@@ -121,6 +125,14 @@ describe('morning report', () => {
     let onStarted = () => {};
     const started = new Promise<void>((resolve) => { onStarted = resolve; });
     let publishedAtSend = false;
+    vi.mocked(makeSnapshot).mockImplementation(() => {
+      const ledger = openProofLedger(settings.stateDir);
+      try {
+        expect(ledger.list().at(-1)?.decision.metadata?.reportHtml).toBe(createHash('sha256').update(readFileSync(`${report}.html`)).digest('hex'));
+        expect(ledger.list().at(-1)?.decision.metadata?.nightLog).toBe(createHash('sha256').update(readFileSync(log)).digest('hex'));
+        return Promise.resolve({ attachments: [], warning: 'no browser found' });
+      } finally { ledger.close?.(); }
+    });
     const fetcher = vi.fn((_url: Parameters<typeof fetch>[0], request?: RequestInit): Promise<Response> => {
       publishedAtSend = ['json', 'md', 'html'].every((ext) => existsSync(`${report}.${ext}`)) &&
         readFileSync(log, 'utf8').trimEnd().split('\n').at(-1)?.includes('Night over:') === true;
@@ -174,8 +186,10 @@ describe('morning report', () => {
       }
     } finally { vi.useRealTimers(); }
     expect(fetcher).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
+    expect(makeSnapshot).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
     if (scenario !== 'off') expect(publishedAtSend).toBe(true);
     const logText = readFileSync(log, 'utf8');
+    expect(logText.match(/Discord attachments incomplete: no browser found/g) ?? []).toHaveLength(scenario === 'off' ? 0 : 1);
     expect(logText.trimEnd().split('\n').at(-1)).toContain('exit status 0');
     if (scenario === 'success' || scenario === 'off') expect(logText).not.toContain('Discord message not sent:');
     else {
@@ -206,17 +220,22 @@ describe('morning report', () => {
     const start = Date.UTC(2026, 11, 20, 23, 1);
     const item = facts.shipping[0];
     if (!item) throw new Error('Expected a shipped PR in the report fixture');
-    const content = discordMessage('date-fns', { ...facts, timeZone: 'UTC', shift: { ...facts.shift, start }, finished: Date.UTC(2026, 11, 21, 7, 12),
+    const report: Facts = { ...facts, timeZone: 'UTC', shift: { ...facts.shift, date: '2026-12-20', start }, finished: Date.UTC(2026, 11, 21, 7, 12),
       counts: { ...facts.counts, killed: 53, approvedTests: 23, prs: 23 },
       outcomes: facts.outcomes.slice(0, 2).map((outcome) => ({ ...outcome, verdict: 'needs-maintainer' })),
-      shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] },
-    '/crew/runs/report-2026-12-20.html');
+      shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] };
+    const file = '/crew/runs/report-2026-12-20.html';
+    const content = discordMessage('date-fns', { ...report, pushRemote: 'file:///crew/local.git' }, file);
     expect(content.split('\n')).toEqual([
       'Graveyard Shift — date-fns, 23:01–07:12 (8h 11m)',
       '53 mutants killed, 23 tests approved, 23 PRs opened',
       'Needs you: check 2 bugs, review 1 PR',
       'Report: report-2026-12-20.html',
     ]);
+    const remote = { ...report, pushRemote: 'https://github.com/example/fork.git' };
+    expect(discordMessage('date-fns', remote, file).split('\n')).toEqual([...content.split('\n'),
+      'PRs: https://github.com/example/fork/pulls?q=is%3Apr+is%3Aopen+head%3Agraveyard-shift%2F2026-12-20']);
+    expect(discordMessage('date-fns', { ...remote, shipping: [], counts: { ...remote.counts, prs: 0 } }, file)).not.toContain('PRs:');
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {

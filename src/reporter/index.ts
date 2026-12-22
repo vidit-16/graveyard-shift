@@ -114,13 +114,18 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
       final.demo && { ...final.demo, before: final.measurement.before?.percent ?? null, after: final.measurement.after?.percent ?? null });
     return { reportJson: reportJson.hash, reportMarkdown: reportMarkdown.hash, reportHtml: reportHtml.hash };
   });
-  await notifyDiscord(journal, discordWebhook, () => discordMessage(name, final, reportName),
-    (message) => { noteBeforeNightFooter(night.file, message); }, fetcher);
-  await nightStep(journal, 'report-sealed', () => {
+  const seal = () => {
     const hashes = { ...reportHashes, nightLog: digest(readFileSync(night.file)) };
     recordReport(stateDir, name, shift.date, hashes);
     return hashes;
-  });
+  };
+  if (discordWebhook !== undefined) {
+    // Publish a proof receipt before optional delivery. If Discord adds diagnostics, the final receipt covers the updated log.
+    await nightStep(journal, 'report-before-discord', seal);
+    await notifyDiscord(journal, discordWebhook, () => discordMessage(name, final, reportName), `${reports}.html`, shift.date,
+      (message) => { noteBeforeNightFooter(night.file, message); }, fetcher);
+  }
+  await nightStep(journal, 'report-sealed', seal);
 }
 
 export async function runReporter(cwd: string, settings: NightSettings, journal: ScoutJournal, shift: Shift,
