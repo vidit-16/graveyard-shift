@@ -21,6 +21,8 @@ let mode: 'ready' | 'exit' | 'hang';
 let output: { png: Buffer; pdf: Buffer | null };
 let calls: { id: number; method: string; params: Record<string, unknown>; sessionId?: string }[];
 let pageHeight: number;
+let boxes: [id: number, top: number, bottom: number][];
+let containers: number[];
 let failedCommand: string | undefined;
 let kill: ReturnType<typeof vi.spyOn>;
 const short = Array.from({ length: 12 }, () => 'short').join('\n');
@@ -56,10 +58,12 @@ class FakeSocket extends EventTarget {
         case 'Page.getFrameTree': return { frameTree: { frame: { id: 'frame' } } };
         case 'Page.getLayoutMetrics': return { cssContentSize: { height: pageHeight } };
         case 'DOM.getDocument': return { root: { nodeId: 1 } };
-        case 'DOM.querySelectorAll': return { nodeIds: [2, 3, 4] };
+        case 'DOM.querySelectorAll': return { nodeIds: String(command.params.selector).includes(':has(') ? containers : boxes.map(([id]) => id) };
         case 'DOM.getBoxModel': {
-          const y = ({ 2: 210, 3: 1234.25, 4: 1400.25 } as Record<number, number>)[Number(command.params.nodeId)];
-          return { model: { border: [0, 0, 390, 0, 390, y, 0, y] } };
+          const box = boxes.find(([id]) => id === command.params.nodeId);
+          if (!box) return {};
+          const [, top, bottom] = box;
+          return { model: { border: [0, top, 390, top, 390, bottom, 0, bottom] } };
         }
         case 'Page.captureScreenshot': return { data: output.png.toString('base64') };
         case 'Page.printToPDF': printing(); return output.pdf && { data: output.pdf.toString('base64') };
@@ -81,6 +85,8 @@ beforeEach(() => {
   output = { png, pdf };
   calls = [];
   pageHeight = 1900;
+  boxes = [[2, 0, 210], [3, 230, 1234.25], [4, 1250, 1400.25]];
+  containers = [];
   failedCommand = undefined;
   kill = vi.spyOn(process, 'kill').mockReturnValue(true);
   vi.mocked(execFile).mockReset().mockImplementation((...args) => {
@@ -167,10 +173,10 @@ describe('Discord snapshots', () => {
       expect(html).toContain('<a href="https://example.test/report">External report</a>');
       expect(html).not.toMatch(/night\.log|original\.html|file:\/\/\//);
     }
-    const query = params('DOM.querySelectorAll');
-    expect(query?.nodeId).toBe(1);
-    expect(query?.selector).toContain('body > main) > :is(header, section');
-    expect(String(query?.selector)).not.toMatch(/\bh[1-6]\b/);
+    expect(calls.filter(({ method }) => method === 'DOM.querySelectorAll').map(({ params }) => params)).toEqual([
+      { nodeId: 1, selector: 'main > *, main > .front > *, main > .front > .desk > section' },
+      { nodeId: 1, selector: 'main > .front:has(> *), main > .front > .desk:has(> section)' },
+    ]);
     expect(calls.filter(({ method }) => method === 'DOM.getBoxModel').map(({ params }) => params.nodeId)).toEqual([2, 3, 4]);
     expect(calls.some(({ method }) => method === 'Runtime.evaluate')).toBe(false);
     expect(params('Emulation.setDeviceMetricsOverride')).toMatchObject({ width: 390, deviceScaleFactor: 2 });
@@ -178,6 +184,34 @@ describe('Discord snapshots', () => {
     expect(params('Page.printToPDF')).toMatchObject({ printBackground: true, preferCSSPageSize: true });
     expect(readFileSync(file, 'utf8')).toBe(original);
     expectStopped();
+  });
+
+  it.each([
+    { figuresTop: 1310, height: 1290 },
+    { figuresTop: 1200, height: 830 },
+  ])('crops the phone layout at $height px with figures starting at $figuresTop px', async ({ figuresTop, height }) => {
+    pageHeight = 4000;
+    boxes = [
+      [2, 0, 130], // Title and edition
+      [3, 146, 3800], // Front
+      [4, figuresTop, 2150], // Figures
+      [5, 575, 1290], // Desk
+      [6, 575, 830], // Needs you
+      [7, 850, 1290], // What went wrong
+      [8, 146, 560], // Lead, visually first despite its position in the list
+    ];
+    containers = [3, 5];
+    await snapshot();
+    expect(calls.find(({ method }) => method === 'Page.captureScreenshot')?.params).toMatchObject({ clip: { height } });
+  });
+
+  it.each([
+    { bottom: 699, height: 1400 },
+    { bottom: 700, height: 700 },
+  ])('clips at $height px when the last block that fits ends at $bottom px', async ({ bottom, height }) => {
+    boxes = [[2, 0, bottom], [3, 720, 1700]];
+    await snapshot();
+    expect(calls.find(({ method }) => method === 'Page.captureScreenshot')?.params).toMatchObject({ clip: { height } });
   });
 
   it('keeps the full picture when the report already fits', async () => {

@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 const width = 390;
 const maxHeight = 1400;
+const minCropHeight = 700;
 const maxBytes = 8_000_000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pdfSignature = Buffer.from('%PDF-');
@@ -183,18 +184,28 @@ async function screenshotHeight(send: (method: string, params?: object) => Promi
   try {
     const { root } = await send('DOM.getDocument');
     if (!root) return maxHeight;
-    // Measure whole report blocks, not individual headings or nested content.
-    const { nodeIds } = await send('DOM.querySelectorAll', { nodeId: root.nodeId,
-      selector: ':is(body, body > main) > :is(header, section, article, aside, div, footer, p, details, table, ul, ol, dl, pre, blockquote, figure, nav)' });
-    let last = 0;
-    for (const nodeId of nodeIds ?? []) {
+    const query = (selector: string) => send('DOM.querySelectorAll', { nodeId: root.nodeId, selector });
+    const { nodeIds } = await query('main > *, main > .front > *, main > .front > .desk > section');
+    if (!nodeIds?.length) return maxHeight;
+    const { nodeIds: containerIds } = await query('main > .front:has(> *), main > .front > .desk:has(> section)');
+    if (!containerIds) return maxHeight;
+    const containers = new Set(containerIds);
+    const blocks: { top: number; bottom: number; leaf: boolean }[] = [];
+    for (const nodeId of nodeIds) {
       const { model } = await send('DOM.getBoxModel', { nodeId });
       const border = model?.border;
       if (border?.length !== 8 || !border.every(Number.isFinite)) return maxHeight;
-      const bottom = Math.ceil(Math.max(...border.filter((_coordinate, index) => index % 2 === 1)));
-      if (bottom <= maxHeight) last = Math.max(last, bottom);
+      const ys = border.filter((_coordinate, index) => index % 2 === 1);
+      blocks.push({ top: Math.min(...ys), bottom: Math.max(...ys), leaf: !containers.has(nodeId) });
     }
-    return last || maxHeight;
+    // Containers contribute bottoms, but only leaf blocks can rule out a cut.
+    const cutsLeaf = (y: number) => blocks.some(({ top, bottom, leaf }) => leaf && top < y && y < bottom);
+    let last = 0;
+    for (const { bottom } of blocks) {
+      const cut = Math.ceil(bottom);
+      if (cut > last && cut <= maxHeight && !cutsLeaf(bottom) && !cutsLeaf(cut)) last = cut;
+    }
+    return last >= minCropHeight ? last : maxHeight;
   } catch { return maxHeight; }
 }
 
