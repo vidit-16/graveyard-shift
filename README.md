@@ -27,7 +27,7 @@ The crew ran from 00:16:10 to 06:39:15 on 22 December 2026, with nobody touching
 
 **My review the next day:** I merged 16 of the 19 PRs and closed 3, which hold 7 of the 35 catches. [#36](https://github.com/vidit-16/date-fns/pull/36) and [#37](https://github.com/vidit-16/date-fns/pull/37) repeat tests I had already turned down, and [#43](https://github.com/vidit-16/date-fns/pull/43) relies on shifting the clock by 6 hours, which isn't how that option is meant to be used.
 
-Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2026-12-21.md). Files are named after the evening the shift belongs to.
+Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2026-12-21.md), exactly as the crew wrote them. Files are named after the evening the shift belongs to. The same results are also laid out as a [newspaper page](site/official/report-2026-12-21-newspaper.html), made the next day from the saved data.
 
 **A real rejection from the log:** `eachDayOfInterval`
 
@@ -43,6 +43,12 @@ Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2
 - **The Reviewer was inconsistent.** At 05:20 it approved a test for `isThisMonth` that shifts the clock by 6 hours. It had rejected the same trick in `isThisISOWeek` at 05:10, and rejected it again in `isThisYear` at 05:45 and `isToday` at 05:51.
 - **GitHub returned HTTP 503 twice** at 03:33 and 03:34. The crew waited, retried, and opened the PRs.
 - **The network dropped for 6 seconds** at 05:42. The crew waited for it to come back.
+
+**Changed since that night.** These were tested afterwards and were not part of the official run:
+
+- The Verifier runs its 20 repeat checks up to four at a time. All 20 must still pass.
+- The Reviewer sees its own earlier rulings on the same kind of change.
+- Changes from PRs you closed without merging are left alone.
 
 **Possible bugs.** The crew recorded 9 findings in date-fns itself. All 9 reproduce. Three were already known upstream ([#4349](https://github.com/date-fns/date-fns/pull/4349), [#4452](https://github.com/date-fns/date-fns/issues/4452), [#4636](https://github.com/date-fns/date-fns/pull/4636)). The other six come from five causes, and a search found no report of them. Maintainers haven't confirmed any of those six.
 
@@ -126,7 +132,7 @@ You need [Tirion](https://www.tirioncode.com/docs/quickstart/) on your `PATH`, s
 
 3. Start a short shift: `npm run night -- --for 30m`
 
-By default nothing is published: PRs are written as local files. To open real ones on your own fork, see [Ship](docs/reference.md#ship). To use another repository, add a file to `targets/`.
+By default nothing is published: PRs are written as local files. To open real ones on your own fork, see [Ship](docs/reference.md#ship). To use another repository, add a file to `targets/`. It supports TypeScript projects tested with Vitest.
 
 The official night used `gpt-6.2-sol` to write and `claude-opus-5-5` to review, both at medium effort.
 
