@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { createRunner } from '../scout/runner.js';
 import { gitRunner } from '../scout/setup.js';
@@ -16,26 +16,41 @@ export function paths(root: string, work: string) {
 }
 export type Paths = ReturnType<typeof paths>;
 
-export function isolate(work: string, replay: boolean) {
+export function isolate(work: string, replay: boolean, env = process.env) {
   const scratch = join(work, 'scratch');
-  mkdirSync(scratch, { recursive: true });
-  for (const key of Object.keys(process.env)) {
-    const name = key.toUpperCase();
-    if (name.startsWith('GIT_') || (replay && name.startsWith('GS_'))) Reflect.deleteProperty(process.env, key);
-  }
   const gitConfig = join(work, 'empty.gitconfig');
-  writeFileSync(gitConfig, '');
-  Object.assign(process.env, { TMP: scratch, TEMP: scratch, TMPDIR: scratch, GIT_CONFIG_GLOBAL: gitConfig,
+  const existingScratch = lstatSync(scratch, { throwIfNoEntry: false });
+  const existingConfig = lstatSync(gitConfig, { throwIfNoEntry: false });
+  if ((existingScratch && !existingScratch.isDirectory()) || (existingConfig && (!existingConfig.isFile() || existingConfig.size !== 0))) {
+    throw new Error('The demo folder has unsafe scratch or Git configuration paths.');
+  }
+  if (!existingScratch) mkdirSync(scratch);
+  if (!existingConfig) writeFileSync(gitConfig, '', { flag: 'wx' });
+  for (const key of Object.keys(env)) {
+    const name = key.toUpperCase();
+    if (name.startsWith('GIT_') || (replay && name.startsWith('GS_'))) Reflect.deleteProperty(env, key);
+  }
+  Object.assign(env, { TMP: scratch, TEMP: scratch, TMPDIR: scratch, GIT_CONFIG_GLOBAL: gitConfig,
     GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file', CI: 'true' });
 }
 
-export async function prepare(p: Paths) {
-  mkdirSync(p.stateDir, { recursive: true });
-  mkdirSync(p.sample, { recursive: true });
+export function checkWorkFolder(p: Paths) {
+  const location = relative(realpathSync(p.root), realpathSync(p.work));
+  if (location === '' || (location !== '..' && !location.startsWith(`..${sep}`) && !isAbsolute(location))) {
+    throw new Error('The demo needs a temporary folder outside the repository.');
+  }
+}
+
+export async function prepare(p: Paths, git = gitRunner(createRunner(p.stateDir))) {
+  checkWorkFolder(p);
+  const folders = [p.stateDir, p.sample, p.project];
+  if (folders.some((folder) => lstatSync(folder, { throwIfNoEntry: false }))) {
+    throw new Error('The demo needs a fresh temporary folder.');
+  }
+  for (const folder of folders) mkdirSync(folder);
   for (const item of ['.gitattributes', '.gitignore', 'package.json', 'src', 'vitest.config.js']) {
     cpSync(join(p.root, 'demo', name, item), join(p.sample, item), { recursive: true });
   }
-  const git = gitRunner(createRunner(p.stateDir));
   await git(['-c', 'init.defaultBranch=main', 'init', '--quiet'], p.sample);
   await git(['config', '--local', 'core.autocrlf', 'false'], p.sample);
   await git(['add', '--', '.'], p.sample);

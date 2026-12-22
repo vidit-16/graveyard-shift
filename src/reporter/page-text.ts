@@ -100,15 +100,41 @@ const storyHyphens = new Map([
 
 export function storyTypography(html: string) {
   // The lead renderer marks function names explicitly; ordinary code and links are opaque.
-  return html.replace(/<(code|span) data-story-function>(.*?)<\/\1>|<(code|a)\b[^>]*>.*?<\/\3>|<[^>]*>|&[\w#]+;|[\p{L}\p{N}_$]+/gsu,
-    (token: string, tag?: string, name?: string) => {
-      if (tag && name !== undefined) {
-        const broken = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name)
-          ? name.replace(/(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, '<wbr>') : name;
-        return tag === 'code' ? `<code>${broken}</code>` : broken;
+  const tokens = /<|&[\w#]+;|[\p{L}\p{N}_$]+/gu;
+  const marked = /^<(code|span) data-story-function>$/;
+  const opaque = /^<(code|a)\b/;
+  const lastBracket = html.lastIndexOf('>');
+  const closing = new Map(['code', 'span', 'a'].map((tag) => [tag, html.lastIndexOf(`</${tag}>`)]));
+  const parts: string[] = [];
+  let from = 0;
+  for (let match = tokens.exec(html); match; match = tokens.exec(html)) {
+    const [token] = match;
+    const start = match.index;
+    parts.push(html.slice(from, start));
+    if (token === '<' && start < lastBracket) {
+      const openEnd = html.indexOf('>', start + 1) + 1;
+      const opener = html.slice(start, openEnd);
+      const functionTag = marked.exec(opener)?.[1];
+      const tag = functionTag ?? opaque.exec(opener)?.[1];
+      // Only search for a close when success is guaranteed; then consume it.
+      if (tag && (closing.get(tag) ?? -1) >= openEnd) {
+        const close = `</${tag}>`;
+        const end = html.indexOf(close, openEnd);
+        tokens.lastIndex = end + close.length;
+        const name = html.slice(openEnd, end);
+        if (functionTag) {
+          const broken = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name)
+            ? name.replace(/(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, '<wbr>') : name;
+          parts.push(tag === 'code' ? `<code>${broken}</code>` : broken);
+        } else parts.push(html.slice(start, tokens.lastIndex));
+      } else {
+        tokens.lastIndex = openEnd;
+        parts.push(opener);
       }
-      return storyHyphens.get(token) ?? token;
-    });
+    } else parts.push(storyHyphens.get(token) ?? token);
+    from = tokens.lastIndex;
+  }
+  return parts.join('') + html.slice(from);
 }
 
 function assertionPieces(text: string) {
@@ -152,7 +178,9 @@ export function prose(text: string) {
   }
   let offset = 0;
   let html = '';
-  for (let i = 0; i < runs.length; i++) {
+  let nextRun = 0;
+  while (nextRun < runs.length) {
+    const i = nextRun++;
     const open = runs[i];
     if (!open) continue;
     html += escapeHtml(source.slice(offset, open.index));
@@ -162,7 +190,7 @@ export function prose(text: string) {
     if (closeAt !== undefined && close && close.index > offset) {
       html += inlineCode(source.slice(offset, close.index));
       offset = close.index + close[0].length;
-      i = closeAt;
+      nextRun = closeAt + 1;
     }
   }
   return html + escapeHtml(source.slice(offset));

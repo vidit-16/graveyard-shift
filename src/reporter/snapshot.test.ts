@@ -189,6 +189,21 @@ describe('Discord snapshots', () => {
     expectStopped();
   });
 
+  it('handles long attribute whitespace without changing which links and details are kept', async () => {
+    const gap = ' \t'.repeat(40_000);
+    const kept = `<a title="href='local' >" ${gap}HREF ${gap}= ${gap}#receipt>External</a>`;
+    const local = `<a ${gap}href='../night.log'>Local</a>`;
+    const open = `<details ${gap}OPEN ${gap}>Already open</details>`;
+    const closed = `<details ${gap}>Initially closed</details>`;
+    writeFileSync(file, `<head></head>${kept}${local}${open}${closed}`);
+
+    expect((await snapshot()).attachments).toHaveLength(2);
+    const copies = calls.filter(({ method }) => method === 'Page.setDocumentContent').map(({ params }) => String(params.html));
+    expect(copies[0]).toContain(`${kept}Local${open}${closed}`);
+    expect(copies[1]).toContain(`${kept}Local${open}<details ${gap} open>Initially closed</details>`);
+    expect(copies[1]).not.toContain('../night.log');
+  });
+
   it.each([
     { figuresTop: 1310, height: 1290 },
     { figuresTop: 1200, height: 830 },

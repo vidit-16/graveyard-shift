@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadHuntSettings, type HuntSettings } from '../config.js';
 import { loadCandidates, runHunt, type HuntOptions } from '../hunt/index.js';
 import type { Outcome } from '../hunt/results.js';
@@ -19,7 +19,7 @@ import { createRunner, type CaptureRunner } from '../scout/runner.js';
 import { previewShip } from '../shipper/preview.js';
 import { loadReplies, recordCapture, recordedModels, replayBin, replayCapture, replyFile, type Replies } from './replies.js';
 import { demoCommands, loadScan, scoutFile, scoutLabel } from './scanner.js';
-import { huntLimit, isolate, name, paths, prepare, recordingTools, type Paths } from './workspace.js';
+import { checkWorkFolder, huntLimit, isolate, name, paths, prepare, recordingTools, type Paths } from './workspace.js';
 import { demoRedactor } from './paths.js';
 import { demoApprovals } from './report.js';
 
@@ -117,9 +117,11 @@ async function huntWorker(p: Paths, recordings: string, date: string, interrupt:
   }
 }
 
-function launchHunt(p: Paths, recordings: string, date: string, interrupt: boolean) {
+type SpawnHunt = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+
+export function launchHunt(p: Paths, recordings: string, date: string, interrupt: boolean, spawnWorker: SpawnHunt = spawn) {
   const worker = fileURLToPath(import.meta.url);
-  const child = spawn(process.execPath, [worker, interrupt ? 'interrupt' : 'resume', p.root, p.work, recordings, date],
+  const child = spawnWorker(process.execPath, [worker, interrupt ? 'interrupt' : 'resume', p.root, p.work, recordings, date],
     { cwd: p.project, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   return new Promise<void>((resolve, reject) => {
     let killed = false;
@@ -133,7 +135,7 @@ function launchHunt(p: Paths, recordings: string, date: string, interrupt: boole
         createNightLog(p.project, date, name).write('system', text);
       }
     });
-    child.once('error', reject);
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
     child.once('close', (code, signal) => {
       clearTimeout(timer);
       if (interrupt ? killed && signal === 'SIGKILL' : code === 0) resolve();
@@ -175,26 +177,38 @@ async function record(p: Paths, recordings: string) {
   console.log(`Recordings saved in ${relative(p.root, recordings).replaceAll('\\', '/')}.`);
 }
 
-async function demo(p: Paths, recordings: string) {
+const demoSteps = { pause, launchHunt, demoCommands, prepare };
+
+export async function runDemo(p: Paths, recordings: string, steps: Partial<typeof demoSteps> = {}) {
+  const flow = { ...demoSteps, ...steps };
   const replies = loadReplies(replyFile(recordings));
   const recorded = loadScan(scoutFile(recordings), join(p.root, 'demo', name));
   const start = Date.now();
   const date = localDate(start);
   const shift: Shift = { date, start, deadline: start + 180_000, max: huntLimit, roundSize: huntLimit, rehearsal: true };
-  const head = await prepare(p);
+  const head = await flow.prepare(p);
   const settings = settingsFor(p, replies);
-  const runner = demoCommands(createRunner(p.stateDir), p.modules, p.stateDir, p.scout, p.sample, { recorded });
+  const runner = flow.demoCommands(createRunner(p.stateDir), p.modules, p.stateDir, p.scout, p.sample, { recorded });
+  try {
+    await finishDemo(p, recordings, { flow, runner, recorded, date, shift, head, settings });
+  } finally { await runner.close(); }
+}
+
+async function finishDemo(p: Paths, recordings: string, { flow, runner, recorded, date, shift, head, settings }: {
+  flow: typeof demoSteps; runner: ReturnType<typeof demoCommands>; recorded: ReturnType<typeof loadScan>;
+  date: string; shift: Shift; head: string; settings: ReturnType<typeof settingsFor>;
+}) {
   const night = createNightLog(p.project, date, name, undefined, true);
   console.log(`Scout: ${scoutLabel} for the sample library.`);
   night.write('scout', scoutLabel);
   await runScout(p.project, settings.hunt, runner, () => Promise.resolve(head));
   const { sha, batchIds, survivors } = loadCandidates(p.stateDir, name);
   if (!sha || !batchIds?.length) throw new Error('Scout could not load the recorded Stryker results.');
-  await pause(`Scout found ${counted(survivors.length, 'survivor')}. Hunt is next.`);
-  await launchHunt(p, recordings, date, true);
-  await pause('Restarting Hunt in the same state folder.');
+  await flow.pause(`Scout found ${counted(survivors.length, 'survivor')}. Hunt is next.`);
+  await flow.launchHunt(p, recordings, date, true);
+  await flow.pause('Restarting Hunt in the same state folder.');
   night.write('system', `night restarted at ${new Date().toISOString()}`);
-  await launchHunt(p, recordings, date, false);
+  await flow.launchHunt(p, recordings, date, false);
 
   if (settings.ship.mode !== 'local') throw new Error('The demo only previews local patches.');
   const previews = await previewShip(p.project, settings.ship, date);
@@ -219,17 +233,26 @@ async function demo(p: Paths, recordings: string) {
   console.log(readFileSync(night.file, 'utf8').trimEnd().split('\n').at(-1));
 }
 
-const [mode, root, work, recordings, date] = process.argv.slice(2);
-try {
-  if (!root || !work || !recordings) throw new Error('Start the demo with npm run demo.');
-  const p = paths(root, work);
-  isolate(work, mode !== 'record');
-  if (mode === 'demo') await demo(p, recordings);
-  else if (mode === 'record') await record(p, recordings);
-  else if (date && (mode === 'interrupt' || mode === 'resume')) await huntWorker(p, recordings, date, mode === 'interrupt');
-  else throw new Error('Start the demo with npm run demo.');
-} catch (error) {
-  const text = error instanceof Error ? error.message : String(error);
-  console.error(work && root ? demoRedactor(work, root)(text) : text);
-  process.exitCode = 1;
+export async function main(args: readonly string[]) {
+  const [mode, root, work, recordings, date] = args;
+  try {
+    if (!root || !work || !recordings) throw new Error('Start the demo with npm run demo.');
+    const p = paths(root, work);
+    checkWorkFolder(p);
+    isolate(work, mode !== 'record');
+    if (mode === 'demo') await runDemo(p, recordings);
+    else if (mode === 'record') await record(p, recordings);
+    else if (date && (mode === 'interrupt' || mode === 'resume')) await huntWorker(p, recordings, date, mode === 'interrupt');
+    else throw new Error('Start the demo with npm run demo.');
+    return 0;
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    console.error(work && root ? demoRedactor(work, root)(text) : text);
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const code = await main(process.argv.slice(2));
+  if (code) process.exitCode = code;
 }

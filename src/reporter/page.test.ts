@@ -8,7 +8,7 @@ import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
-import { noticeCode, storyTypography } from './page-text.js';
+import { noticeCode, prose, storyTypography } from './page-text.js';
 import { frontStory, renderPage, standfirst, survivorScorecard } from './page.js';
 import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
@@ -918,6 +918,20 @@ describe('the night edition', () => {
     expect(html.replace(story, '')).not.toContain('&shy;');
     expect(html).toMatch(/\.story\{columns:2;[^}]*hyphens:manual;text-align:justify/);
     expect(html).toContain('.story{columns:1;text-align:left;hyphens:manual}');
+  });
+
+  it('keeps long opaque runs intact and still formats text around unclosed tags', () => {
+    const unclosed = '<a href="#missing">proposal '.repeat(12_000);
+    const code = 'accepted survivor\n'.repeat(12_000);
+    expect(storyTypography(`<code>${code}</code>${unclosed}${'<'.repeat(50_000)} survivor`)).toBe(
+      `<code>${code}</code>${unclosed.replaceAll('proposal', 'pro&shy;pos&shy;al')}${'<'.repeat(50_000)} sur&shy;vi&shy;vor`,
+    );
+    expect(storyTypography('<span data-story-function>not an identifier</span> &survivor; <code data-story-function>parseURLString</code>'))
+      .toBe('not an identifier &survivor; <code>parse<wbr>URL<wbr>String</code>');
+  });
+
+  it('resumes prose after matched backtick runs and drops unmatched delimiters', () => {
+    expect(prose('a ``b ` c`` & `d` e ```')).toBe('a <code>b &#96; c</code> &amp; <code>d</code> e ');
   });
 
   it('writes a factual lead for a demo, a quiet shift, a rough shift and a single PR', () => {

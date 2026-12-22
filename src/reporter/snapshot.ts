@@ -65,8 +65,15 @@ async function stopBrowser(child: ReturnType<typeof startBrowser>) {
 }
 
 function attribute(tag: string, name: string): string | undefined {
-  for (const [, key, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+  const spaces = /\s+/g;
+  const assignment = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/y;
+  while (spaces.exec(tag)) {
+    assignment.lastIndex = spaces.lastIndex;
+    const match = assignment.exec(tag);
+    if (!match) continue;
+    const [, key, double, single, bare] = match;
     if (key?.toLowerCase() === name) return double ?? single ?? bare ?? '';
+    spaces.lastIndex = assignment.lastIndex;
   }
 }
 

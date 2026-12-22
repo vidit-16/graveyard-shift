@@ -6,7 +6,21 @@ import { activity, openScoutJournal } from '../journal.js';
 import { parseNightSettings } from '../night/settings.js';
 import type { Command } from '../scout/runner.js';
 import type { Shipment } from './facts.js';
-import { compareReports, measure } from './measure.js';
+import { survivorKey } from '../scout/survivors.js';
+import { compareReports, measure, projectDemoScore } from './measure.js';
+
+it('projects only confirmed kills of previously undetected scored mutants', () => {
+  const file = 'src/sample/index.ts';
+  const statuses = ['Killed', 'Timeout', 'Survived', 'NoCoverage', 'Survived', 'CompileError'];
+  const mutants = statuses.map((status, i) => ({ status, replacement: String(i), mutatorName: 'Literal',
+    location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } } }));
+  const killed = [0, 2, 3, 3, 5, 9].map((i) => survivorKey({ file, line: 1, column: 1, endLine: 1, endColumn: 2,
+    replacement: String(i), mutatorName: 'Literal' }));
+  expect(projectDemoScore({ files: { [file]: { source: 'x', mutants } } }, killed)).toEqual({
+    files: [file], before: { detected: 2, total: 5, percent: 40 }, after: { detected: 4, total: 5, percent: 80 }, error: null,
+  });
+  expect(mutants.map(({ status }) => status)).toEqual(statuses);
+});
 
 it('compares only matching mutants and ignores compile errors in the score', () => {
   const file = 'src/add/index.ts';

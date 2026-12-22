@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { acquireLock } from '../scout/lock.js';
+import { TestInfrastructureError } from './index.js';
+import { runRepeatWorker } from './repeat-worker.js';
 
 const exec = promisify(execFile);
 
@@ -18,6 +20,30 @@ function isAlive(pid: number): boolean {
     return false;
   }
 }
+
+it('returns assertion evidence but rejects a tool outage even if it wrote the same report', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'gs-repeat-result-'));
+  const lock = join(work, 'command.sqlite');
+  try {
+    await expect(runRepeatWorker([lock], work)).rejects.toThrow('Missing repeat worker arguments.');
+    writeFileSync(join(work, 'fixture.cjs'), `
+const file = process.argv.find(arg => arg.startsWith('--outputFile=')).slice('--outputFile='.length);
+require('node:fs').writeFileSync(file, JSON.stringify({ testResults: [{ assertionResults: [
+  { status: 'failed', fullName: 'handles an empty list', failureMessages: ['AssertionError: expected 0 to be 1'] }
+] }] }));
+console.error('fixture diagnostic');
+process.exit(Number(process.argv[2]));
+`);
+    const run = (exit: number) => runRepeatWorker([lock, String(process.pid), `node fixture.cjs ${String(exit)}`, 'test.ts'], work);
+    const result = await run(1);
+    expect(result).toHaveProperty('run', 1);
+    expect(result).toHaveProperty('failure', 'handles an empty list: AssertionError: expected 0 to be 1');
+    await expect(run(0)).resolves.toEqual(result);
+    await expect(run(2)).rejects.toThrow(TestInfrastructureError);
+    expect(readdirSync(join(work, 'node_modules'))).toEqual([]);
+    acquireLock(lock)();
+  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5 }); }
+});
 
 it('only lets a new owner take the command lock after every repeat from the killed owner has stopped', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gs-repeats-'));
