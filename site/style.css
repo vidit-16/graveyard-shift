@@ -214,7 +214,7 @@ pre code { font-size: clamp(13px, 1.8vw, 1rem); }
   font-size: 3.55rem;
   line-height: .8;
   padding-block-start: .08em;
-  margin-inline-end: -.04em;
+  margin-inline-end: .08em;
 }
 
 .trust-layout ul { border-inline-start: 1px solid var(--hair); padding-inline-start: 1.6rem; }
@@ -260,6 +260,10 @@ footer {
 }
 
 @media (min-width: 64rem) {
+  .report-picture { justify-self: stretch; }
+  .report-picture a { display: block; }
+  .report-picture img { inline-size: 100%; max-block-size: none; }
+
   .run-layout, .test-layout {
     display: grid;
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
