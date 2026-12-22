@@ -44,6 +44,17 @@ Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2
 
 **Possible bugs.** The crew recorded 9 findings in date-fns itself. All 9 reproduce. Three were already known upstream ([#4349](https://github.com/date-fns/date-fns/pull/4349), [#4452](https://github.com/date-fns/date-fns/issues/4452), [#4636](https://github.com/date-fns/date-fns/pull/4636)). The other six come from five causes, and a search found no report of them. Maintainers haven't confirmed any of those six.
 
+## Pull the plug
+
+The crew saves every finished step, so a crash doesn't cost you the night. To show it, the crew was killed on purpose in a separate drill on 22 December. This is not the official run, and nothing was published.
+
+- **13:06:25:** one missed change was judged, and the Writer had just started on the next.
+- **Seconds later:** the crew's process was killed, with no warning and no clean-up.
+- **13:07:14:** the same command was run again. The log says `32 finished steps kept, none redone`.
+- **13:12:26:** the test it had been working on was approved.
+
+Read the [drill's log](docs/restart-drill-2026-12-22.log).
+
 ## Try it in 3 minutes
 
 You need Git and Node.js 22.18 or newer. No keys, accounts or `.env`.
