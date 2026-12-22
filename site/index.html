@@ -9,54 +9,119 @@
   <meta property="og:title" content="Your tests pass. Would they catch a bug?">
   <meta property="og:description" content="Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them.">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="press.css">
+  <script src="press.js" defer></script>
 </head>
 <body>
-  <div class="edition">
-    <a class="skip" href="#main">Skip to content</a>
-    <header>
-      <p class="masthead">Graveyard Shift</p>
-      <nav class="edition-nav" aria-label="Main navigation">
-        <a href="#report">The report</a>
-        <a href="#trust">Why trust it</a>
-        <a href="#night">The night</a>
-        <a href="#run">Run it</a>
-        <a href="https://github.com/vidit-16/graveyard-shift">GitHub</a>
-      </nav>
-    </header>
-
-    <main id="main" tabindex="-1">
-      <div class="intro">
-        <h1>Your tests pass. Would they catch a bug?</h1>
-        <p class="standfirst">Graveyard Shift makes small breaking changes to your code, finds the ones your tests miss, and spends the night writing tests that catch them.</p>
-        <div class="links intro-links">
-          <a class="primary" href="official/report-2026-12-21-newspaper.html">Read the morning report</a>
-          <a href="https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-21">See the 19 pull requests</a>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="stage" id="stage">
+    <div class="scene">
+      <header class="bar">
+        <p class="name">Graveyard Shift</p>
+        <nav aria-label="Main navigation">
+          <a href="#trust">Why trust it</a>
+          <a href="#night">The night</a>
+          <a href="#run">Run it</a>
+          <a href="https://github.com/vidit-16/graveyard-shift">GitHub</a>
+          <button id="sound" type="button" aria-pressed="false" hidden>Play sound</button>
+        </nav>
+      </header>
+      <div class="hook">
+        <h1><span>Your tests pass.</span> <span>Would they catch a bug?</span></h1>
+        <div class="live">
+          <p class="code"><span>laterDate.getMinutes()</span> <button id="sign" type="button" aria-pressed="false" aria-label="Break the code: change the minus to a plus">−</button> <span>earlierDate.getMinutes()</span></p>
+          <dl aria-live="polite">
+            <div><dt>date-fns’s own tests</dt><dd>all pass</dd></div>
+            <div><dt>The test the crew wrote</dt><dd id="verdict">passes</dd></div>
+          </dl>
         </div>
+        <p class="what">Graveyard Shift spends the night writing the tests that yours are missing.</p>
+        <p class="go"><a class="primary" href="#run">Try it in 3 minutes</a> <a href="official/report-2026-12-21-newspaper.html">Read a real morning report</a></p>
       </div>
-
+      <div class="watch">
+        <h2>One real night on date-fns</h2>
+        <p class="clock" id="clock" aria-hidden="true">00:16</p>
+        <p class="counts"><span><b id="judged">78</b> judged</span> <span><b id="prs">19</b> <span id="prword">pull requests</span></span> <span><b id="killed">35</b> killed</span></p>
+        <ol class="log" id="log" aria-label="Lines from the official night’s log">
+            <li><time>00:16:10</time> <b>system</b> <span>shift started</span></li>
+            <li><time>00:43:38</time> <b>analyst</b> <span>ranked 276 survivors with SonarQube</span></li>
+            <li><time>00:46:22</time> <b>writer</b> <span>parseISO 67:7 → false -&gt; test written (113s)</span></li>
+            <li><time>01:17:30</time> <b>shipper</b> <span>parse -&gt; PR #29 opened, SonarQube passed</span></li>
+            <li><time>01:24:05</time> <b>reviewer</b> <span>eachDayOfInterval 75:18 → +start &gt;= +end -&gt; reject (42s)</span></li>
+            <li><time>01:27:10</time> <b>reviewer</b> <span>eachDayOfInterval 75:18 → +start &gt;= +end -&gt; bug (51s)</span></li>
+            <li><time>02:27:09</time> <b>shipper</b> <span>addMonths -&gt; PR #30 opened, SonarQube passed</span></li>
+            <li><time>02:32:09</time> <b>shipper</b> <span>differenceInMonths -&gt; PR #31 opened, SonarQube passed</span></li>
+            <li><time>02:37:34</time> <b>shipper</b> <span>formatRelative -&gt; PR #32 opened, SonarQube passed</span></li>
+            <li><time>03:04:50</time> <b>shipper</b> <span>areIntervalsOverlapping -&gt; PR #33 opened, SonarQube passed</span></li>
+            <li><time>03:31:02</time> <b>writer</b> <span>differenceInDays 108:5 -&gt; test written (49s)</span></li>
+            <li><time>03:33:01</time> <b>verifier</b> <span>differenceInDays 108:5 -&gt; accepted (119s)</span></li>
+            <li><time>03:33:46</time> <b>reviewer</b> <span>differenceInDays 108:5 -&gt; approve (45s)</span></li>
+            <li><time>03:34:12</time> <b>system</b> <span>ship:5 stopped: exit 1: GitHub returned HTTP 503.; retrying in 20s</span></li>
+            <li><time>03:40:52</time> <b>shipper</b> <span>addDays -&gt; PR #34 opened, SonarQube passed</span></li>
+            <li><time>03:45:45</time> <b>shipper</b> <span>differenceInDays -&gt; PR #35 opened, SonarQube passed</span></li>
+            <li><time>04:34:01</time> <b>shipper</b> <span>endOfWeek -&gt; PR #38 opened, SonarQube passed</span></li>
+            <li><time>04:44:29</time> <b>shipper</b> <span>parseJSON -&gt; PR #40 opened, SonarQube passed</span></li>
+            <li><time>05:32:23</time> <b>shipper</b> <span>isExists -&gt; PR #42 opened, SonarQube passed</span></li>
+            <li><time>06:17:57</time> <b>shipper</b> <span>isTomorrow -&gt; PR #44 opened, SonarQube passed</span></li>
+            <li><time>06:28:34</time> <b>shipper</b> <span>lastDayOfWeek -&gt; PR #46 opened, SonarQube passed</span></li>
+            <li><time>06:33:41</time> <b>shipper</b> <span>setDay -&gt; PR #47 opened, SonarQube passed</span></li>
+            <li><time>06:39:15</time> <b>system</b> <span>Night over: report-2026-12-21.html written; exit status 0</span></li>
+        </ol>
+      </div>
+      <div class="moon" id="moon" aria-hidden="true"></div>
+      <div class="yard" id="yard" aria-hidden="true"></div>
+      <a class="paper" id="paper" href="official/report-2026-12-21-newspaper.html"><img src="front-page.png" width="1600" height="1345" alt="Front page of the morning report from 22 December 2026: 35 mutants buried, 19 pull requests, 196 never reached"></a>
+      <div class="slot" aria-hidden="true"></div>
+    </div>
+  </div>
+  <main id="main" tabindex="-1">
+    <section class="cemetery" aria-labelledby="graves">
+      <h2 id="graves">Here lie 35 mutants</h2>
+      <p>A mutant is a small bug put into the code on purpose. These 35 got past every test date-fns had, until the crew wrote new ones. Each stone opens the pull request that caught it.</p>
+      <ul class="stones">
+          <li class="s1"><a href="https://github.com/vidit-16/date-fns/pull/29" data-test="rejects YYYY without opting in"><b>parse</b><span>2022–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s6"><a href="https://github.com/vidit-16/date-fns/pull/29" data-test="rejects YYYY without opting in"><b>parse</b><span>2019–2026</span><span class="cause">line 422</span></a></li>
+          <li class="s3"><a href="https://github.com/vidit-16/date-fns/pull/29" data-test="rejects YYYY without opting in"><b>parse</b><span>2024–2026</span><span class="cause">line 423</span></a></li>
+          <li class="s8"><a href="https://github.com/vidit-16/date-fns/pull/30" data-test="preserves both occurrences of a repeated DST hour when adding zero months"><b>add<wbr>Months</b><span>2020–2026</span><span class="cause"><code>!amount</code> became <code>false</code></span></a></li>
+          <li class="s5"><a href="https://github.com/vidit-16/date-fns/pull/30" data-test="preserves both occurrences of a repeated DST hour when adding zero months"><b>add<wbr>Months</b><span>2020–2026</span><span class="cause">line 65</span></a></li>
+          <li class="s2"><a href="https://github.com/vidit-16/date-fns/pull/31" data-test="returns 0 from April 29 to May 28"><b>difference<wbr>In<wbr>Months</b><span>2024–2026</span><span class="cause">a check became <code>true</code></span></a></li>
+          <li class="s7"><a href="https://github.com/vidit-16/date-fns/pull/31" data-test="returns 0 from April 29 to May 28"><b>difference<wbr>In<wbr>Months</b><span>2024–2026</span><span class="cause"><code>&amp;&amp;</code> became <code>||</code></span></a></li>
+          <li class="s4"><a href="https://github.com/vidit-16/date-fns/pull/32" data-test="uses the locale&#x27;s week start by default"><b>format<wbr>Relative</b><span>2022–2026</span><span class="cause">line 67</span></a></li>
+          <li class="s1"><a href="https://github.com/vidit-16/date-fns/pull/32" data-test="uses the locale&#x27;s week start by default"><b>format<wbr>Relative</b><span>2022–2026</span><span class="cause">line 67</span></a></li>
+          <li class="s6"><a href="https://github.com/vidit-16/date-fns/pull/32" data-test="uses the locale&#x27;s week start by default"><b>format<wbr>Relative</b><span>2022–2026</span><span class="cause">line 67</span></a></li>
+          <li class="s3"><a href="https://github.com/vidit-16/date-fns/pull/32" data-test="uses the locale&#x27;s week start by default"><b>format<wbr>Relative</b><span>2024–2026</span><span class="cause">line 96</span></a></li>
+          <li class="s8"><a href="https://github.com/vidit-16/date-fns/pull/33" data-test="returns true when the second interval ends at the first interval&#x27;s start with inclusive comparison"><b>are<wbr>Intervals<wbr>Overlapping</b><span>2023–2026</span><span class="cause">line 80</span></a></li>
+          <li class="s5"><a href="https://github.com/vidit-16/date-fns/pull/34" data-test="preserves both occurrences of the repeated DST hour when adding zero days"><b>add<wbr>Days</b><span>2024–2026</span><span class="cause"><code>!amount</code> became <code>false</code></span></a></li>
+          <li class="s2"><a href="https://github.com/vidit-16/date-fns/pull/35" data-test="does not count a day one minute short"><b>difference<wbr>In<wbr>Days</b><span>2024–2026</span><span class="cause"><code>-</code> became <code>+</code></span></a></li>
+          <li class="s7"><a href="https://github.com/vidit-16/date-fns/pull/36" data-test="returns Invalid Date when nearestTo is less than 1"><b>round<wbr>To<wbr>Nearest<wbr>Minutes</b><span>2023–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s4"><a href="https://github.com/vidit-16/date-fns/pull/36" data-test="returns Invalid Date when nearestTo is less than 1"><b>round<wbr>To<wbr>Nearest<wbr>Minutes</b><span>2023–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s1"><a href="https://github.com/vidit-16/date-fns/pull/36" data-test="returns Invalid Date when nearestTo is less than 1"><b>round<wbr>To<wbr>Nearest<wbr>Minutes</b><span>2023–2026</span><span class="cause"><code>||</code> became <code>&amp;&amp;</code></span></a></li>
+          <li class="s6"><a href="https://github.com/vidit-16/date-fns/pull/37" data-test="returns positive zero within the same ISO week in New York"><b>difference<wbr>In<wbr>Calendar<wbr>ISOWeeks</b><span>2024–2026</span><span class="cause"><code>-</code> became <code>+</code></span></a></li>
+          <li class="s3"><a href="https://github.com/vidit-16/date-fns/pull/38" data-test="uses a Sunday week start when the default locale has no options"><b>end<wbr>Of<wbr>Week</b><span>2022–2026</span><span class="cause">line 59</span></a></li>
+          <li class="s8"><a href="https://github.com/vidit-16/date-fns/pull/39" data-test="uses the default first week when the locale has no options"><b>get<wbr>Week<wbr>Year</b><span>2022–2026</span><span class="cause">line 67</span></a></li>
+          <li class="s5"><a href="https://github.com/vidit-16/date-fns/pull/40" data-test="parses an hour-only offset back to UTC"><b>parse<wbr>JSON</b><span>2023–2026</span><span class="cause">line 48</span></a></li>
+          <li class="s2"><a href="https://github.com/vidit-16/date-fns/pull/40" data-test="parses an hour-only offset back to UTC"><b>parse<wbr>JSON</b><span>2023–2026</span><span class="cause">line 48</span></a></li>
+          <li class="s7"><a href="https://github.com/vidit-16/date-fns/pull/41" data-test="uses Sunday when the default locale has no options"><b>start<wbr>Of<wbr>Week</b><span>2022–2026</span><span class="cause">line 61</span></a></li>
+          <li class="s4"><a href="https://github.com/vidit-16/date-fns/pull/42" data-test="returns false for a fractional month"><b>is<wbr>Exists</b><span>2019–2026</span><span class="cause">a check became <code>true</code></span></a></li>
+          <li class="s1"><a href="https://github.com/vidit-16/date-fns/pull/43" data-test="uses the business-day context for the current date"><b>is<wbr>This<wbr>Month</b><span>2024–2026</span><span class="cause">a check became <code>true</code></span></a></li>
+          <li class="s6"><a href="https://github.com/vidit-16/date-fns/pull/43" data-test="uses the business-day context for the current date"><b>is<wbr>This<wbr>Month</b><span>2024–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s3"><a href="https://github.com/vidit-16/date-fns/pull/43" data-test="uses the business-day context for the current date"><b>is<wbr>This<wbr>Month</b><span>2024–2026</span><span class="cause"><code>||</code> became <code>&amp;&amp;</code></span></a></li>
+          <li class="s8"><a href="https://github.com/vidit-16/date-fns/pull/44" data-test="uses the context to determine tomorrow across DST"><b>is<wbr>Tomorrow</b><span>2024–2026</span><span class="cause">a check became <code>true</code></span></a></li>
+          <li class="s5"><a href="https://github.com/vidit-16/date-fns/pull/44" data-test="uses the context to determine tomorrow across DST"><b>is<wbr>Tomorrow</b><span>2024–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s2"><a href="https://github.com/vidit-16/date-fns/pull/44" data-test="uses the context to determine tomorrow across DST"><b>is<wbr>Tomorrow</b><span>2024–2026</span><span class="cause"><code>||</code> became <code>&amp;&amp;</code></span></a></li>
+          <li class="s7"><a href="https://github.com/vidit-16/date-fns/pull/45" data-test="uses the context across a daylight saving transition"><b>is<wbr>Yesterday</b><span>2024–2026</span><span class="cause">a check became <code>true</code></span></a></li>
+          <li class="s4"><a href="https://github.com/vidit-16/date-fns/pull/45" data-test="uses the context across a daylight saving transition"><b>is<wbr>Yesterday</b><span>2024–2026</span><span class="cause">a check became <code>false</code></span></a></li>
+          <li class="s1"><a href="https://github.com/vidit-16/date-fns/pull/45" data-test="uses the context across a daylight saving transition"><b>is<wbr>Yesterday</b><span>2024–2026</span><span class="cause"><code>||</code> became <code>&amp;&amp;</code></span></a></li>
+          <li class="s6"><a href="https://github.com/vidit-16/date-fns/pull/46" data-test="uses the default week start when the locale has no options"><b>last<wbr>Day<wbr>Of<wbr>Week</b><span>2022–2026</span><span class="cause">line 43</span></a></li>
+          <li class="s3"><a href="https://github.com/vidit-16/date-fns/pull/47" data-test="uses the default week start when the locale has no options"><b>set<wbr>Day</b><span>2022–2026</span><span class="cause">line 55</span></a></li>
+      </ul>
+      <p class="years">The first year is when that line of code last changed. The second is the night its bug was caught.</p>
+      <p class="caught" id="caught" aria-hidden="true"></p>
+    </section>
+  <div class="edition">
       <section class="example">
-        <h2>One changed sign, and nobody noticed</h2>
-        <p>date-fns has a function, <code>differenceInDays</code>, that counts full days between two dates. The crew changed one minus to a plus:</p>
-        <pre class="diff" tabindex="0"><code><span class="code-line">- laterDate.getMinutes() <span class="diff-tail"><strong>-</strong> earlierDate.getMinutes() ||</span></span>
-<span class="code-line">+ laterDate.getMinutes() <span class="diff-tail"><strong>+</strong> earlierDate.getMinutes() ||</span></span></code></pre>
-        <div class="results">
-          <div>
-            <h3>The existing tests</h3>
-            <p class="verdict">All pass</p>
-            <p>The broken version counts 23 hours and 59 minutes as a full day.</p>
-          </div>
-          <div>
-            <h3>The new test, on the broken code</h3>
-            <p class="verdict fails">Fails</p>
-            <p><code>expected 1 to be +0</code></p>
-          </div>
-          <div>
-            <h3>The new test, on the real code</h3>
-            <p class="verdict">Passes</p>
-            <p>0 full days, as documented.</p>
-          </div>
-        </div>
-        <p><strong>The new test:</strong></p>
+        <h2>The test it wrote at 03:31</h2>
+        <p>With the plus sign, <code>differenceInDays</code> counts 23 hours and 59 minutes as a full day. This test catches it.</p>
         <div class="test-layout">
           <pre tabindex="0"><code><span class="code-line">it("does not count a day one minute short", () =&gt; {</span>
 <span class="code-line">  const result = differenceInDays(</span>
@@ -65,22 +130,7 @@
 <span class="code-line">  );</span>
 <span class="code-line">  expect(result).toBe(0);</span>
 <span class="code-line">});</span></code></pre>
-          <p>The crew wrote it at night and opened it as <a href="https://github.com/vidit-16/date-fns/pull/35">pull request #35</a>. I merged it the next day.</p>
-        </div>
-      </section>
-
-      <section class="report" aria-labelledby="report">
-        <h2 id="report">What you wake up to</h2>
-        <div class="report-layout">
-          <p>A one-page report of the night: what was caught, what needs you, and what went wrong. Next to it, one pull request per file, and they only add tests.</p>
-          <figure class="report-picture">
-            <a href="official/report-2026-12-21-newspaper.html"><img src="report-top.png" alt="Top of the morning report for the night of 21 December 2026"></a>
-            <figcaption>Laid out again on 22 December from the same saved data.</figcaption>
-          </figure>
-          <div class="report-links">
-            <a href="official/report-2026-12-21.html">The official report, exactly as the crew wrote it</a>
-            <a href="bug-findings-2026-12-22.html">My notes on the possible bugs, checked 22 December</a>
-          </div>
+          <p>The crew opened it as <a href="https://github.com/vidit-16/date-fns/pull/35">pull request #35</a>. I merged it the next day.</p>
         </div>
       </section>
 
@@ -117,6 +167,9 @@
         <div class="links">
           <a href="https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-21">Pull requests</a>
           <a href="official/night-2026-12-21.log">The full log</a>
+            <a href="official/report-2026-12-21.html">The original report</a>
+            <a href="bug-findings-2026-12-22.html">My notes on the possible bugs</a>
+          
           <a href="https://github.com/vidit-16/graveyard-shift">The code</a>
         </div>
       </section>

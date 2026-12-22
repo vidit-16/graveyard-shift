@@ -158,7 +158,7 @@ Both need the state folder of the run you want to check.
 **To build it**
 
 - **Tirion**: the main tool. It wrote the project's code.
-- **Claude Code**: planning, research, reviewing, debugging, and drafting documentation.
+- **Claude Code**: planning, research, reviewing, debugging, drafting documentation, and the project website, including its artwork and sound.
 - **SonarQube Cloud**: code quality on every PR and on `main`.
 - **GitHub and GitHub Actions**: hosting, pull requests, and tests on Windows, macOS and Linux.
 
