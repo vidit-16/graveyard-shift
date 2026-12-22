@@ -221,7 +221,8 @@ export function bugRecords(facts: Facts, prose = escapeHtml, knownOnFront = fals
         `<pre>${escapeHtml(receipt.output)}</pre></details>`);
     }
   }
-  const runs = knownOnFront && receipts.size ? [`<section><h2>Run receipts</h2>${[...receipts.values()].join('\n')}</section>`] : [...receipts.values()];
+  // Keep each receipt outside the toggle so a fragment can reveal it even when the list is closed.
+  const runs = knownOnFront && receipts.size ? [`<section><h2>Run receipts</h2><details class="receipt-index"><summary aria-controls="receipt-list">${counted(receipts.size, 'run receipt')}</summary></details><div id="receipt-list">${[...receipts.values()].join('\n')}</div></section>`] : [...receipts.values()];
   return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...runs].filter(Boolean).join('\n');
 }
 

@@ -261,7 +261,7 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
-export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes'> & {
+export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes' | 'firstRejectionTimes'> & {
   outcomes: (Omit<Evidence['outcomes'][number], 'reviewRejections'> & { reviewRejections?: string[] })[];
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
   holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
@@ -291,6 +291,25 @@ function pendingReviews(rows: Row[], shift: Shift, admitted: Set<string>, judged
   });
 }
 
+export type RejectionTime = { key: string; time: number };
+
+function firstRejectionTimes(hunt: Row[], verdicts: Iterable<{ outcome: Outcome; time: number; epochId: string }>): RejectionTime[] {
+  const reviews = successful(hunt).filter(({ stepId }) => stepId.startsWith('review:1:'));
+  return [...verdicts].flatMap(({ outcome, time, epochId }) => {
+    const first = outcome.attempts.find(({ number }) => number === 1)?.review;
+    if (first?.decision !== 'reject') return [];
+    const suffix = `:${huntIdentity(outcome.key, outcome.promptHash)}`;
+    const matching = reviews.flatMap((row) => {
+      if (row.epochId !== epochId || !row.stepId.endsWith(suffix)) return [];
+      const review = row.result as { decision?: { decision: string; reason: string } } | null;
+      const at = Date.parse(row.updatedAt);
+      return review?.decision?.decision === 'reject' && review.decision.reason === first.reason && at <= time ? [at] : [];
+    });
+    const [at] = matching;
+    return matching.length === 1 && at !== undefined ? [{ key: outcome.key, time: at }] : [];
+  });
+}
+
 export async function collectEvidence(stateDir: string, target: string, shift: Shift, reviewerAccounts: string[] = []) {
   const task = (phase: string, date?: string) => journalRecords(stateDir, `${phase}:${target}`, date);
   const [night, child, scout, hunt, ship] = await Promise.all([task('night', shift.date), task('night-phase', shift.date), task('scout'), task('hunt'), task('ship')]);
@@ -302,9 +321,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
     .flatMap(({ result }) => result as Survivor[]);
   const verdicts = new Map(inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/'))
-    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result, updatedAt }) => {
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result, updatedAt, epochId }) => {
       const outcome = result as Outcome;
-      return [outcome.key, { outcome, time: Date.parse(updatedAt) }];
+      return [outcome.key, { outcome, time: Date.parse(updatedAt), epochId }];
     }));
   const labelFor = survivorLabels(survivors);
   const outcomes = [...verdicts.values()].map(({ outcome, time }) => ({ ...describeOutcome(outcome, labelFor), time }));
@@ -426,7 +445,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const ranking = savedRanking(stateDir, target, sha);
   const rankingOffReason = ranking?.source !== 'sonar-and-churn'
     ? /(?:^|\. )([^.;]+); ranked using Git churn and mutation kind only\./.exec(ranking?.note ?? analysis)?.[1] : undefined;
+  const rejectionTimes = firstRejectionTimes(hunt, verdicts.values());
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
+    ...(rejectionTimes.length ? { firstRejectionTimes: rejectionTimes } : {}),
     ...(rankingOffReason ? { rankingOffReason } : {}),
     pauses: pauseGroups, waits, leftUnfinished, accountIssues, phaseSpans: phaseSpans(night),
     next: nextSurvivor(ranking, survivors, outstanding) ?? null,

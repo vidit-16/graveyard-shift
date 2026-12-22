@@ -13,7 +13,7 @@ import { acquireLock, waitForLock } from '../scout/lock.js';
 import { createNightLog, finishNightLog, nightLabel, nightLogLock, noteBeforeNightFooter } from '../scout/log.js';
 import { createRunner, type CaptureRunner } from '../scout/runner.js';
 import { redactSignInFile } from '../tirion.js';
-import { collectEvidence, type Facts } from './facts.js';
+import { collectEvidence, type Facts, type RejectionTime } from './facts.js';
 import { discordMessage, notifyDiscord } from './discord.js';
 import { measure } from './measure.js';
 import { renderReport } from './render.js';
@@ -49,7 +49,8 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
     });
   }
   const reviewerAccounts = [settings.plans.reviewer.primary, settings.plans.reviewer.fallback].flatMap((model) => model ? [model.profile.toLowerCase()] : []);
-  const evidence = await nightStep(journal, 'report-page-evidence', () => collectEvidence(stateDir, name, shift, reviewerAccounts));
+  // Rejection timestamps are for the live layout only, not the published data or Markdown.
+  const { firstRejectionTimes = [], ...evidence } = await nightStep(journal, 'report-page-evidence', () => collectEvidence(stateDir, name, shift, reviewerAccounts));
   const holes = await nightStep(journal, 'report-line-ages', () => withLineAges(evidence.holes, scoutPackage(stateDir, name, settings.target.packageDir), runner));
   const measurement = await nightStep(journal, 'report-measurement', () => demo?.measurement ?? measure(cwd, settings, runner, shift.date, evidence.sha, evidence.batchIds, evidence.shipping));
   for (const { id, ...call } of evidence.calls) recordModelCall(stateDir, name, shift.date, id, call);
@@ -73,12 +74,12 @@ async function sealReport(cwd: string, settings: NightSettings, journal: ScoutJo
       }
       return true;
     });
-    await writeReport(cwd, settings, journal, facts, fetcher, demo?.redact);
+    await writeReport(cwd, settings, journal, facts, fetcher, firstRejectionTimes, demo?.redact);
   } finally { release(); }
 }
 
 async function writeReport(cwd: string, { stateDir, name, target, ship, discordWebhook }: NightSettings, journal: ScoutJournal, facts: Facts,
-  fetcher: typeof fetch, redact?: (text: string) => string) {
+  fetcher: typeof fetch, rejectionTimes: readonly RejectionTime[], redact?: (text: string) => string) {
   if (await journal.completedResult('report-sealed') !== undefined) return;
   const { shift } = facts;
   const reports = join(cwd, 'runs', `report-${nightLabel(shift.date, name)}`);
@@ -107,7 +108,7 @@ async function writeReport(cwd: string, { stateDir, name, target, ship, discordW
   const reportHashes = await nightStep(journal, 'report-written', () => {
     const reportJson = publish(`${reports}.json`, json(final));
     const reportMarkdown = publish(`${reports}.md`, renderReport(final));
-    const reportHtml = publish(`${reports}.html`, renderPage(final));
+    const reportHtml = publish(`${reports}.html`, renderPage(final, undefined, rejectionTimes));
     const republished = reportJson.written || reportMarkdown.written || reportHtml.written;
     finishNightLog(night.file, { reportName, republished }, shift.start, Math.max(final.finished, Date.now()), final.counts,
       final.demo && { ...final.demo, before: final.measurement.before?.percent ?? null, after: final.measurement.after?.percent ?? null });

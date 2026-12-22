@@ -357,6 +357,33 @@ describe('morning report', () => {
     } finally { child.close(); scout.close(); hunt.close(); }
   });
 
+  it('uses the recorded first rejection time only in the live HTML report', async () => {
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' }, cwd);
+    const start = Date.now() - 1000;
+    const shift = { date: nightDate(start), start, deadline: start + 60_000, roundSize: 3, max: null };
+    const key = 'src/example/index.ts:17:3';
+    const decision = { decision: 'reject', reason: 'The assertion missed the point.' };
+    const approval = { decision: 'approve', reason: 'The test checks the result.' };
+    const hunt = await openScoutJournal(settings.stateDir, 'hunt:demo', 'base');
+    try {
+      await nightStep(hunt, `review:1:reviewer:1:${key}:prompt`, () => ({ decision }));
+      await nightStep(hunt, `${key}:prompt`, () => ({ key, sha: 'base', promptHash: 'prompt', verdict: 'approved', review: approval,
+        attempts: [{ number: 1, review: decision, verification: { verdict: 'accepted' } },
+          { number: 3, review: approval, verification: { verdict: 'accepted', addedTests: 1 } }] }));
+    } finally { hunt.close(); }
+    const child = await openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+    const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
+    try { await runReporter(cwd, settings, child, shift, runner); }
+    finally { child.close(); }
+    const report = join(cwd, 'runs', `report-${nightLabel(shift.date, 'demo')}`);
+    expect(readFileSync(`${report}.html`, 'utf8')).toMatch(/<p class="best-moment">At \d\d:\d\d the Reviewer turned down a test for example\./);
+    expect(readFileSync(`${report}.json`, 'utf8')).not.toContain('firstRejectionTimes');
+    expect(readFileSync(`${report}.md`, 'utf8')).not.toContain('the Reviewer turned down');
+  });
+
   it('keeps shipment proof and reads the age of the recorded line at the scanned commit', async () => {
     const state = join(cwd, 'state');
     const shift = { date: 'fixture', start: Date.now() - 1000, deadline: Date.now() + 60_000, roundSize: 3, max: null };

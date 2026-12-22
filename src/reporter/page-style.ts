@@ -23,6 +23,7 @@ a:focus-visible,summary:focus-visible,code:focus-visible{outline:2px solid var(-
 h1{font-size:clamp(2.2rem,5.4vw,4.35rem);line-height:.98;letter-spacing:-.035em;text-align:center;text-wrap:balance}
 .standfirst{font-size:1.3rem;font-style:italic;text-align:center;text-wrap:balance;line-height:1.25;margin:.55rem auto .65rem}
 .story{columns:2;column-gap:1.5rem;column-rule:1px solid var(--hair);hyphens:auto;text-align:justify;margin-top:.7rem}
+.best-moment{margin-top:.45rem}
 .story p:first-child::first-letter{float:left;font-size:3.8rem;font-weight:bold;line-height:.8;padding:.1em .1em 0 0}
 h2{font-size:1.15rem;line-height:1.15;border-top:3px solid;border-bottom:1px solid;padding:.25rem 0;margin-bottom:.5rem}
 h3{font-size:1.3rem;line-height:1.13;text-wrap:balance}
@@ -68,6 +69,8 @@ tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .notice>.notice-source{display:block;margin-top:.3rem}
 .notice .proof{font-size:1rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
+.receipt-index:not([open])+#receipt-list>details:not(:target){display:none}
+#receipt-list>details:target>summary{outline:2px solid var(--red);outline-offset:3px}
 pre{max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}
 code{font-family:Consolas,Menlo,"Liberation Mono",monospace;overflow-wrap:anywhere}
 footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
@@ -90,5 +93,6 @@ footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 @media print{
 :root{--paper:#fff;--ink:#000;--soft:#000;--red:#000;--hair:#000}
 .notice,.bug-briefs article,tr{break-inside:avoid}
+.receipt-index:not([open])+#receipt-list{display:none}
 }
 `;
