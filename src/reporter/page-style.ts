@@ -23,7 +23,9 @@ a:focus-visible,summary:focus-visible,code:focus-visible{outline:2px solid var(-
 h1{font-size:clamp(2.2rem,5.4vw,4.35rem);line-height:.98;letter-spacing:-.035em;text-align:center;text-wrap:balance}
 .standfirst{font-size:1.3rem;font-style:italic;text-align:center;text-wrap:balance;line-height:1.25;margin:.55rem auto .65rem}
 .story{columns:2;column-gap:1.5rem;column-rule:1px solid var(--hair);hyphens:auto;text-align:justify;margin-top:.7rem}
-.best-moment{margin-top:.45rem}
+/* A column break needs two lines on both sides, so paragraphs up to three lines stay together. */
+.story p{orphans:2;widows:2}
+.story p+p{margin-top:.45rem}
 .story p:first-child::first-letter{float:left;font-size:3.8rem;font-weight:bold;line-height:.8;padding:.1em .1em 0 0}
 h2{font-size:1.15rem;line-height:1.15;border-top:3px solid;border-bottom:1px solid;padding:.25rem 0;margin-bottom:.5rem}
 h3{font-size:1.3rem;line-height:1.13;text-wrap:balance}
@@ -65,9 +67,12 @@ tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .known-bugs{margin-top:.65rem}
 .notices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.65rem;margin-top:.45rem}
 .notice{border-top:1px solid var(--hair);padding-top:.38rem;min-width:0}
-.notice-source{white-space:pre-wrap;overflow-wrap:anywhere}
+.notice-source{white-space:pre-wrap;overflow-wrap:normal}
+.notice-source[data-line]::before{content:attr(data-line) ' │ ';user-select:none}
+.notice-piece{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .notice>.notice-source{display:block;margin-top:.3rem}
-.notice .operator-change{margin-top:.3rem}
+.notice .operator-change{margin-top:.3rem;font-size:1.35em;font-weight:bold}
+.operator-change code{font-size:inherit}
 .notice .proof{font-size:1rem;margin-top:.22rem}
 summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
 .receipt-index:not([open])+#receipt-list>details:not(:target){display:none}

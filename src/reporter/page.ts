@@ -7,7 +7,7 @@ import { isNightShift } from './edition.js';
 import type { Facts, RejectionTime } from './facts.js';
 import { mutationSentence, mutationSpan } from './notices.js';
 import { css, demoCss } from './page-style.js';
-import { assertionValue, assertionValues, functionHeading, inlineCode, operatorChange, plainRows, prose, period, tableCells } from './page-text.js';
+import { assertionValue, assertionValues, functionHeading, inlineCode, noticeCode, operatorChange, plainRows, prose, period, tableCells } from './page-text.js';
 import { accountActions, clockFor, displayHash, escapeHtml as e, gateLabel, numberOrUnknown, bugsNeedingAttention, bugRecords, hasBugProof, legacyBugSummaries, problems, receiptAnchor, reviewDecisions, reviewRejectionSummary, retryPushCommand, reviewablePRs, shipmentHole, unfinishedAction, verificationFailure } from './render.js';
 
 const list = (items: string[]) => items.map((item) => `<li>${item}</li>`).join('');
@@ -158,16 +158,32 @@ function shipmentNotices(facts: Facts) {
   return { promoted, ordered: [...promoted, ...rest] };
 }
 
-function noticeSource(hole: Hole, change: OperatorChange | undefined) {
+function operatorHeadline({ before, after }: OperatorChange) {
+  return `<p class="operator-change">${inlineCode(before)} became ${inlineCode(after)}</p>`;
+}
+
+function noticeLine(hole: Hole, change?: OperatorChange) {
+  return hole.line === undefined ? undefined : hole.line + (change?.lineOffset ?? 0);
+}
+
+function noticeSource(hole: Hole, change?: OperatorChange) {
+  const line = noticeLine(hole, change);
   if (change) {
-    const { before, after, prefix, suffix, lineOffset } = change;
-    const line = hole.line === undefined ? '' : `${String(hole.line + lineOffset)} │ `;
-    return `<p class="operator-change">${inlineCode(before)} became ${inlineCode(after)}, and no test noticed.</p><code class="notice-source" tabindex="0">${line}${e(prefix)}<u>${e(before)}</u>${e(suffix)}</code>`;
+    const { before, prefix, suffix } = change;
+    return noticeCode(prefix + before + suffix, prefix.length, prefix.length + before.length, line);
   }
   const { source, start, end } = mutationSpan(hole);
-  const prefix = hole.line === undefined ? '' : `${String(hole.line)} │ `;
-  const span = source.slice(start, end).trimEnd();
-  return `<code class="notice-source" tabindex="0">${prefix}${e(source.slice(0, start).trimStart())}${span ? `<u>${e(span)}</u>` : ''}${e(source.slice(end).trimEnd())}</code>`;
+  return noticeCode(source, start, end, line);
+}
+
+function noticeTest(title: string) {
+  return title ? `Caught by the test “${prose(oneLine(title))}”.` : 'Caught by a test whose name was not recorded.';
+}
+
+function noticeTestTitle(facts: Facts, item: Shipment, key: string) {
+  const titles = new Set(item.detail?.tests?.flatMap(({ title, survivors }) => title?.trim() && survivors.includes(key) ? [title] : []));
+  if (titles.size) return titles.size === 1 ? [...titles][0] : undefined;
+  return facts.holes.find((hole) => hole.key === key && (hole.base === undefined || hole.base === item.base))?.testTitle;
 }
 
 function demoDeaths(facts: Facts, night: boolean) {
@@ -176,11 +192,12 @@ function demoDeaths(facts: Facts, night: boolean) {
   const promoted = promotedNotices(choices);
   const picked = new Set(promoted.map(({ hole }) => hole));
   const cards = [...promoted, ...choices.filter(({ hole }) => !picked.has(hole))].map(({ group: preview, hole, change }) => {
-    const { functionName, file, line, testTitle } = hole;
+    const { functionName, file, testTitle } = hole;
+    const line = noticeLine(hole, change);
     const name = functionName ?? (file ? fileLabel(file) : hole.label);
     const where = line === undefined ? '' : ` at line ${String(line)}`;
     const test = testTitle ? `Caught by the test “${prose(oneLine(testTitle))}”.` : 'Caught by an approved test; the individual test name was not recorded.';
-    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>A small bug${where}, caught by an approved test.</p><p class="mutation">${test}</p>${noticeSource(hole, change)}
+    return `<article class="notice"><h3>${functionHeading(name)}</h3>${change ? operatorHeadline(change) : ''}<p>A small bug${where}, caught by an approved test.</p><p class="mutation">${test}</p>${noticeSource(hole, change)}
 <p class="proof">Preview only, no PR opened · ${inlineCode(preview)}</p></article>`;
   });
   const next = whatsNext(facts, night);
@@ -197,26 +214,32 @@ function deaths(facts: Facts, night: boolean, notices: ReturnType<typeof shipmen
   const cards = notices.map((notice, index) => {
     const { group: item, hole, change } = notice;
     const name = nameOf(item);
-    const sentenceFor = (location = '') => mutationSentence(hole, name, location, prose);
-    let text = sentenceFor();
-    if (used.has(text) && hole.line !== undefined) text = sentenceFor(` at line ${String(hole.line)}`);
-    for (let n = used.size + 1; used.has(text); n++) text = sentenceFor(` (notice ${String(n)})`);
-    used.add(text);
+    const line = noticeLine(hole, change);
+    const title = change ? noticeTestTitle(facts, item, hole.key) ?? '' : hole.testTitle ?? '';
+    let text = noticeTest(title);
+    if (!change) {
+      const sentenceFor = (location = '') => mutationSentence(hole, name, location, prose);
+      text = sentenceFor();
+      if (used.has(text) && line !== undefined) text = sentenceFor(` at line ${String(line)}`);
+      for (let n = used.size + 1; used.has(text); n++) text = sentenceFor(` (notice ${String(n)})`);
+      used.add(text);
+      if (title && !text.startsWith('Caught by the test')) text += ` ${noticeTest(title)}`;
+    }
     const remembrance = notice === oldest ? `This line has been here since ${String(oldest.hole.year)}. ` : '';
     const gate = item.gate === 'failed' ? 'failed, see Needs you' : e(gateLabel(item.gate));
-    const test = oneLine(hole.testTitle ?? '');
-    const testName = test && !text.startsWith('Caught by the test') ? ` Caught by the test “${prose(test)}”.` : '';
     const date = item.detail?.shippedAt ?? item.detail?.openedAt ?? item.pr.openedAt;
-    const where = hole.line === undefined ? '' : ` at line ${String(hole.line)}`;
+    const where = line === undefined ? '' : ` at line ${String(line)}`;
     const dated = date != null && Number.isFinite(date) ? day.format(date) : '';
     const opening = `A small bug${where} passed away on ${dated}.`;
     const obituary = !dated ? `A small bug${where}, caught by a shipped test.` : index % 3 === 1
-      ? `${hole.line === undefined ? 'A small bug' : `Line ${String(hole.line)}&#39;s bug`} was laid to rest on ${dated}.`
+      ? `${line === undefined ? 'A small bug' : `Line ${String(line)}&#39;s bug`} was laid to rest on ${dated}.`
       : index % 3 === 2 ? `On ${dated}${where ? `,${where},` : ','} a small bug died.` : opening;
-    const others = killCount(item) - 1;
-    const otherKills = others > 0 ? ` The shipment caught ${counted(others, 'other mutant')}.` : '';
-    const pr = index === 0 ? `Review ${prLink(item)}.` : prLink(item);
-    return `<article class="notice"><h3>${functionHeading(name)}</h3><p>${obituary}${change ? '' : ' Survived every existing test.'}${otherKills}</p><p class="mutation">${text}${testName}</p>${noticeSource(hole, change)}
+    const others = [...new Set(item.survivors)].filter((key) => key !== hole.key);
+    const sameTest = change && title.trim() && others.every((key) => noticeTestTitle(facts, item, key) === title);
+    const otherKills = !others.length ? '' : !change ? ` The shipment caught ${counted(others.length, 'other mutant')}.`
+      : sameTest ? ` The same test caught ${counted(others.length, 'other mutant')}.` : ` Buried with ${counted(others.length, 'other')}.`;
+    const pr = index === 0 ? `In lieu of flowers, review ${prLink(item)}.` : prLink(item);
+    return `<article class="notice"><h3>${functionHeading(name)}</h3>${change ? operatorHeadline(change) : ''}<p>${obituary}${change ? '' : ` Survived every existing test.${otherKills}`}</p><p class="mutation">${text}${change ? otherKills : ''}</p>${noticeSource(hole, change)}
 <p class="proof">${remembrance}${pr}${item.gate === 'passed' ? '' : ` · SonarQube ${gate}`}</p></article>`;
   });
   const proof = notices.map(({ group: item }) => {
@@ -558,10 +581,11 @@ function leadStory(facts: Facts, clock: Intl.DateTimeFormat, rejectionTimes: rea
     : `opened ${opened ? counted(opened, 'pull request') : 'no pull requests'}`].filter(Boolean).join(' and ');
   const lead = [startSentence, workflow, work ? `${demo ? 'The demo' : 'The crew'} ${work}.` : '',
     demo ? 'Nothing was merged.' : 'The crew merged nothing.'].filter(Boolean);
-  const example = !demo && first ? ` In ${inlineCode(nameOf(first.group))}, a ${inlineCode(first.change.before)} could become a ${inlineCode(first.change.after)} and every existing test still passed.${first.group.gate === 'passed' ? ' A new test now catches it.' : ''}` : '';
+  const example = !demo && first ? `In ${inlineCode(nameOf(first.group))}, a ${inlineCode(first.change.before)} could become a ${inlineCode(first.change.after)} and every existing test still passed.` : '';
+  const caught = example && first?.group.gate === 'passed';
   const moment = bestMoment(facts, clock, rejectionTimes);
   const short = demo && [...words.segment([...lead, ...moment].join(' '))].filter(({ isWordLike }) => isWordLike).length < 60;
-  return `<div class="story${short ? ' story--short' : ''}"><p>${lead.map(prose).join(' ')}${example}</p>${moment.length ? `<p class="best-moment">${moment.map(prose).join(' ')}</p>` : ''}</div>
+  return `<div class="story${short ? ' story--short' : ''}">${caught ? `<p>${example} A new test now catches it.</p>` : ''}<p>${lead.map(prose).join(' ')}${example && !caught ? ` ${example}` : ''}</p>${moment.length ? `<p class="best-moment">${moment.map(prose).join(' ')}</p>` : ''}</div>
 <p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p>`;
 }
 

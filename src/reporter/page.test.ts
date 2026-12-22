@@ -8,6 +8,7 @@ import { humanFix } from '../night/attention.js';
 import { renderSavedReport, runReportPage } from './cli.js';
 import type { Facts } from './facts.js';
 import { mutationSentence } from './notices.js';
+import { noticeCode } from './page-text.js';
 import { frontStory, renderPage, standfirst, survivorScorecard } from './page.js';
 import { problems, renderReport } from './render.js';
 import { buildTimeline, timelineTotals } from './timeline.js';
@@ -19,6 +20,8 @@ function fixture(name: 'good' | 'bad' | 'rough'): Facts {
 }
 
 const region = (html: string, start: string, end: string) => html.split(start)[1]?.split(end)[0] ?? '';
+const noticeLines = (html: string) => [...html.matchAll(/<code class="notice-source" tabindex="0"(?: data-line="([^"]+)")?>(.*?)<\/code>/gs)]
+  .map(([, line, code = '']) => `${line ? `${line} │ ` : ''}${code.replace(/<[^>]+>/g, '').trim()}`);
 
 describe('the demo edition', () => {
   function demoFacts() {
@@ -74,7 +77,7 @@ describe('the demo edition', () => {
     expect(notices).toContain('<h2>Deaths</h2>');
     expect(notices).toContain('<h3>item<wbr>Label</h3><p>A small bug at line 3, caught by an approved test.');
     expect(notices).toContain('Caught by the test “uses the singular for one item”.');
-    expect(notices).toContain('3 │ return <u>count === 1</u> ?');
+    expect(noticeLines(notices)).toContain("3 │ return count === 1 ? &#39;item&#39; : &#39;items&#39;;");
     expect(notices).toContain('Preview only, no PR opened · <code>pr-previews/labels-index.ts.patch</code>');
     const tests = region(html, '<h2>The new tests</h2>', '</section>');
     expect(tests).toContain('<td>uses the singular for one item</td>');
@@ -94,8 +97,9 @@ describe('the demo edition', () => {
     const html = renderPage(facts);
     const cards = region(html, '<h2>Deaths</h2>', '</section>').split('<article class="notice">').slice(1);
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toContain('<h3>string<wbr>Length</h3>');
-    expect(cards[0]).toContain('return n <u>-</u> 1;');
+    expect(cards[0]).toContain('<h3>string<wbr>Length</h3><p class="operator-change"><code>-</code> became <code>+</code></p>');
+    expect(cards[0]).toContain('<u>-</u>');
+    expect(noticeLines(cards[0] ?? '')).toEqual(['3 │ return n - 1;']);
     expect(region(html, '<div class="story story--short"><p>', '</p>')).not.toContain('could become');
   });
 
@@ -284,7 +288,8 @@ describe('the night edition', () => {
     const sentences = [...notices.matchAll(/<p class="mutation">(.*?)<\/p>/gs)].map((match) => match[1]);
     expect(sentences).toHaveLength(12);
     expect(sentences.join('')).not.toContain('`');
-    expect(new Set(sentences).size).toBe(sentences.length);
+    const cards = [...notices.matchAll(/<article class="notice">(.*?)<\/article>/gs)].map((match) => match[1]);
+    expect(new Set(cards).size).toBe(12);
     expect(notices.split('<details>')[0]?.match(/class="notice"/g)).toHaveLength(3);
     expect(region(notices, '<details><summary>and 9 more</summary>', '</details>').match(/class="notice"/g)).toHaveLength(9);
     expect(html).toContain('<a href="#new-tests">Review 11 PRs</a>: 66 lines total, tests only — about 7 minutes.');
@@ -293,14 +298,14 @@ describe('the night edition', () => {
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
     expect(html).toContain('60% → 80%');
     expect(html).toContain('12 files touched');
-    expect(notices).toContain('This line has been here since 2019. Review');
+    expect(notices).toContain('This line has been here since 2019. In lieu of flowers, review');
     expect(notices).toMatch(/^<p>Until tonight, no test would notice if any of these lines broke\.<\/p><div class="notices">/);
     expect(html.match(/Until tonight, no test would notice/g)).toHaveLength(1);
-    expect(notices).toContain('32 │ if ((years <u>+</u> year) !== 0) {');
-    expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
-    expect(notices).toContain('51 │ if (diff === 0) return <u>0</u>;');
-    expect(notices).toContain('62 │ return <u>constructFrom(options?.in || date, NaN)</u>;');
-    expect(notices).toContain('A shipped test catches this change in add; the test name was not recorded.');
+    expect(noticeLines(notices)).toEqual(expect.arrayContaining([
+      '32 │ if ((years + year) !== 0) {', '75 │ while (day &lt;= end) {', '51 │ if (diff === 0) return 0;',
+      '62 │ return constructFrom(options?.in || date, NaN);',
+    ]));
+    expect(notices).toContain('Caught by a test whose name was not recorded.');
     expect(notices).toContain('Caught by the test “Returns 0 for equal dates”.');
     expect(notices).toContain('Caught by the test “Invalid dates and their reference date type”.');
     expect(html).not.toContain('got away.');
@@ -369,7 +374,11 @@ describe('the night edition', () => {
     }
     expect(sizes.get('.numbers dt')).toBeGreaterThanOrEqual(16);
     expect(sizes.get('code')).toBeGreaterThanOrEqual(16);
-    expect(css).toContain('.notice-source{white-space:pre-wrap;overflow-wrap:anywhere}');
+    expect(css).toContain('.notice-source{white-space:pre-wrap;overflow-wrap:normal}');
+    expect(css).toContain('.notice-piece{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}');
+    expect(css).toContain('.notice .operator-change{margin-top:.3rem;font-size:1.35em;font-weight:bold}');
+    expect(css).toContain('.operator-change code{font-size:inherit}');
+    expect(css).toContain('.story p{orphans:2;widows:2}');
     expect(css).toContain('pre{max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}');
     expect(css.match(/\bbody\{/g)).toHaveLength(1);
     expect(html).toContain('width=device-width, initial-scale=1');
@@ -814,7 +823,8 @@ describe('the night edition', () => {
     expect(html).toContain('href="./night%20%3C%26%3E%22.log">Night log');
     expect(html).toContain('href="https://example.test/?q=&quot;&amp;v=&lt;x&gt;"');
     expect(html).toContain('&lt;script&gt; &amp; &quot;reason&quot;');
-    expect(html).toContain('62 │ return <u>&lt;script&gt;code &amp; &quot;test&quot;</u></code>');
+    expect(noticeLines(html)).toContain('62 │ return &lt;script&gt;code &amp; &quot;test&quot;');
+    expect(html).toContain('<u>&lt;script&gt;code</u>');
     expect(html).toContain('<p class="mutation">Caught by the test “&lt;img src=x onerror=alert(1)&gt;”.');
     expect(html).not.toMatch(/href="(?:javascript:|\/\/)|<script|<img/);
   });
@@ -894,8 +904,8 @@ describe('the night edition', () => {
     if (!item) throw new Error('Missing shipment fixture');
     const one = { ...facts, shipping: [{ ...item, pr: { ...item.pr, number: 1 } }], analysis: 'ranked 1 survivor with SonarQube',
       counts: { ...facts.counts, judged: 1 } };
-    const story = (data: Facts) => /<div class="story(?: story--short)?"><p>(.*?)<\/p>/.exec(renderPage(data))?.[1];
-    expect(story(one)).toBe('When work started at 00:30, 1 survivor was waiting. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing. In <code>add</code>, a <code>+</code> could become a <code>-</code> and every existing test still passed. A new test now catches it.');
+    const story = (data: Facts) => /<div class="story(?: story--short)?">(?:<p>In .*?<\/p>)?<p>(.*?)<\/p>/.exec(renderPage(data))?.[1];
+    expect(story(one)).toBe('When work started at 00:30, 1 survivor was waiting. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
     const quiet = { ...one, shipping: [], analysis: 'No analysis was recorded.', counts: { ...one.counts, judged: 0 } };
     expect(story(quiet)).toBe('Work started at 00:30. The crew judged 0 survivors and opened no pull requests. The crew merged nothing.');
     expect(story(fixture('rough'))).toContain('judged 7 survivors and opened 3 pull requests.');
@@ -1050,9 +1060,9 @@ describe('the night edition', () => {
     const deaths = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
     const cards = deaths.split('<article class="notice">').slice(1);
     expect(cards.map((card) => /pull\/(\d+)/.exec(card)?.[1])).toEqual(['1', '2', '3']);
-    expect(cards[0]).toContain('The shipment caught 3 other mutants.');
+    expect(cards[0]).toContain('Buried with 3 others.');
     expect(cards[0]).toContain('passed away on');
-    expect(cards[0]).toContain('Review <a href="https://example.test/pull/1">PR #1</a>.');
+    expect(cards[0]).toContain('In lieu of flowers, review <a href="https://example.test/pull/1">PR #1</a>.');
     expect(cards[1]).toContain('was laid to rest on');
     expect(cards[2]).toMatch(/<p>On .+, at line \d+, a small bug died\./);
     for (const card of cards.slice(1)) expect(card).not.toMatch(/other mutant|Review <a/);
@@ -1078,29 +1088,71 @@ describe('the night edition', () => {
       hole('later-arithmetic', 'ArithmeticOperator', 'a * b', 'a / b')];
     const cards = region(renderPage(facts), '<h2>Deaths</h2>', '</section>').split('<article class="notice">').slice(1);
     expect(cards.map((card) => /pull\/(\d+)/.exec(card)?.[1])).toEqual(['1', '2', '3', '4']);
-    expect(cards[0]).toContain('a <u>-</u> b');
-    expect(cards[3]).toContain(`${long} <u>-</u> b`);
+    expect(noticeLines(cards[0] ?? '')).toEqual(['a - b']);
+    expect(noticeLines(cards[3] ?? '')).toEqual([`${long} - b`]);
   });
 
   it('explains and underlines a whole operator even when its mutator was not recorded', () => {
     const facts = fixture('good');
     const notices = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
     const card = region(notices, '<h3>each<wbr>Day<wbr>Of<wbr>Interval</h3>', '</article>');
-    expect(card).toContain('<p class="operator-change"><code>&lt;=</code> became <code>&lt;</code>, and no test noticed.</p><code class="notice-source" tabindex="0">75 │ while (day <u>&lt;=</u> end) {');
+    expect(card).toMatch(/^<p class="operator-change"><code>&lt;=<\/code> became <code>&lt;<\/code><\/p><p>.*line 75.*?<\/p><p class="mutation">.*?<\/p><code class="notice-source" tabindex="0" data-line="75">/i);
+    expect(card).toContain('<u>&lt;=</u></span><wbr>');
+    expect(card).not.toContain('and no test noticed');
     expect(card).not.toContain('Survived every existing test');
     const nonOperator = region(notices, '<h3>compare<wbr>Asc</h3>', '</article>');
     expect(nonOperator).toContain('Survived every existing test');
     expect(nonOperator).not.toContain('operator-change');
   });
 
-  it('ends the lead with the first promoted example and claims a catch only for a passed gate', () => {
+  it('credits other kills to the same test only when every recorded title matches', () => {
+    const facts = fixture('good');
+    const [item] = facts.shipping;
+    if (!item?.detail) throw new Error('Missing shipment details');
+    const { detail, survivors: [key] } = item;
+    if (!key) throw new Error('Missing survivor');
+    const title = 'checks the result';
+    const card = (survivors: string[], tests: NonNullable<typeof detail.tests>) => {
+      facts.shipping = [{ ...item, survivors, detail: { ...detail, tests } }];
+      return region(renderPage(facts), '<article class="notice">', '</article>');
+    };
+    expect(card([key, 'other'], [{ title, survivors: [key, 'other'] }]))
+      .toContain('Caught by the test “checks the result”. The same test caught 1 other mutant.');
+    expect(card([key, 'other', 'third'], [{ title, survivors: [key, 'other', 'third'] }]))
+      .toContain('The same test caught 2 other mutants.');
+    expect(card([key, 'other'], [{ title, survivors: [key] }])).toContain('Buried with 1 other.');
+    expect(card([key, 'other'], [{ title, survivors: [key] }, { title: 'another test', survivors: ['other'] }]))
+      .toContain('Buried with 1 other.');
+    const ambiguous = card([key, 'other'], [{ title, survivors: [key, 'other'] }, { title: 'another test', survivors: ['other'] }]);
+    expect(ambiguous).toContain('Buried with 1 other.');
+    expect(ambiguous).not.toContain('The same test caught');
+  });
+
+  it('adds break opportunities without changing notice source or splitting a multi-character operator', () => {
+    const name = 'longIdentifier'.repeat(20);
+    const source = `  obj.${name}(left,right<=limit, "a & b")  `;
+    const index = source.indexOf('<=');
+    const code = noticeCode(source, index, index + 2, 18);
+    expect(code).toContain('data-line="18">  <span class="notice-piece">obj.</span><wbr>');
+    expect(code).toContain(`<span class="notice-piece">${name}(</span><wbr>`);
+    expect(code).toContain('left,</span><wbr><span class="notice-piece">right<u>&lt;=</u></span><wbr>');
+    expect(region(code, 'data-line="18">', '</code>').replace(/<[^>]+>/g, '')
+      .replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&amp;', '&')).toBe(source);
+    const signIn = '"No ChatGPT sign-in at private/session.json"';
+    const redacted = noticeCode(signIn, 1, signIn.length - 1).replace(/<[^>]+>/g, '');
+    expect(redacted).toBe('&quot;No ChatGPT sign-in at &lt;sign-in file&gt;&quot;');
+  });
+
+  it('leads with the promoted catch only when the gate passed', () => {
     const facts = fixture('good');
     const lead = () => region(renderPage(facts), '<div class="story"><p>', '</p>');
     const example = 'In <code>add</code>, a <code>+</code> could become a <code>-</code> and every existing test still passed.';
-    expect(lead().endsWith(`${example} A new test now catches it.`)).toBe(true);
+    expect(lead()).toBe(`${example} A new test now catches it.`);
+    expect(renderPage(facts)).toContain(`${example} A new test now catches it.</p><p>Work started at 00:30.`);
     const first = facts.shipping[0];
     if (!first) throw new Error('Missing shipment fixture');
     first.gate = 'failed';
+    expect(lead()).toMatch(/^Work started at 00:30\./);
     expect(lead().endsWith(example)).toBe(true);
     for (const hole of facts.holes) delete hole.mutator;
     expect(lead()).not.toContain(example);
@@ -1211,7 +1263,7 @@ describe('the night edition', () => {
   });
 
   it('preserves the bytes rendered from the tracked saved night shape', () => {
-    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"5f5baba4a521820551fdb00395143e577b6977309e62b9623f5dc4b77f060983"`);
+    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"9be4fcddda627391db80200b92ec652e1e0dafa139fec33d57519bd6ee585541"`);
   });
 
   it('preserves the bytes rendered from the saved official night', () => {
@@ -1225,6 +1277,8 @@ describe('the night edition', () => {
       copyFileSync(saved, copy);
       const output = runReportPage([copy, '--newspaper', 'report-2026-12-21.html']);
       const html = readFileSync(output, 'utf8');
+      const story = region(html, '<div class="story">', '</div>');
+      expect(story).toMatch(/^<p>In <code>differenceInDays<\/code>, a <code>-<\/code> could become a <code>\+<\/code> and every existing test still passed\. A new test now catches it\.<\/p><p>When work started at 00:16, .*?<\/p><p class="best-moment">The Reviewer/);
       const front = region(html, '<h2>Deaths</h2>', '<details>');
       expect([...front.matchAll(/<h3>(.*?)<\/h3>/g)].map((match) => match[1]?.replaceAll('<wbr>', '')))
         .toEqual(['differenceInDays', 'areIntervalsOverlapping', 'differenceInMonths']);
@@ -1246,7 +1300,7 @@ describe('the night edition', () => {
       copyFileSync(saved, copy);
       html = readFileSync(renderSavedReport(copy), 'utf8');
     } finally { rmSync(cwd, { recursive: true, force: true }); }
-    expect(region(html, '<div class="story"><p>', '</p>')).toMatch(/^When work started at 00:16, 276 survivors were waiting\./);
+    expect(region(html, '<div class="story">', '</div>')).toMatch(/<p>When work started at 00:16, 276 survivors were waiting\./);
     expect(moment(html)).toBe('The Reviewer turned down a test for eachDayOfInterval. The Writer went back and returned with a possible bug and a failing run. At 01:27 the Reviewer accepted it as a possible bug. The maintainers have not confirmed it.');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
     const upstream = 'The upstream check did not finish for 9 of 9 findings.';

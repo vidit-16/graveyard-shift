@@ -1,10 +1,12 @@
 import ts from 'typescript';
+import { redactLocalPaths } from '../local-paths.js';
+import { redactSignInFile } from '../tirion.js';
 import { escapeHtml } from './render.js';
 
 export const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 export const inlineCode = (text: string) => `<code>${escapeHtml(text).replaceAll('`', '&#96;')}</code>`;
 
-function operatorTokens(text: string) {
+function operatorTokens(text: string, forWrap = false) {
   const source = ts.createSourceFile('notice.ts', text, ts.ScriptTarget.Latest, false);
   const tokens: { start: number; end: number; text: string }[] = [];
   const add = (start: number, end: number) => {
@@ -17,6 +19,11 @@ function operatorTokens(text: string) {
       const start = ts.isPrefixUnaryExpression(node) ? node.getStart(source) : node.end - length;
       add(start, start + length);
     }
+    if (forWrap && ts.isConditionalExpression(node)) {
+      add(node.questionToken.getStart(source), node.questionToken.end);
+      add(node.colonToken.getStart(source), node.colonToken.end);
+    }
+    if (forWrap && ts.isArrowFunction(node)) add(node.equalsGreaterThanToken.getStart(source), node.equalsGreaterThanToken.end);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -31,11 +38,44 @@ export function operatorChange(original: string, mutation: string) {
     if (!after || before.text === after.text || original.slice(0, before.start) !== mutation.slice(0, after.start) ||
       original.slice(before.end) !== mutation.slice(after.end)) continue;
     const preceding = original.slice(0, before.start).split(/\r?\n/);
-    const prefix = (preceding.at(-1) ?? '').trimStart();
-    const suffix = (original.slice(before.end).split(/\r?\n/, 1)[0] ?? '').trimEnd();
+    const prefix = preceding.at(-1) ?? '';
+    const suffix = original.slice(before.end).split(/\r?\n/, 1)[0] ?? '';
     return { prefix, before: before.text, after: after.text, suffix, lineOffset: preceding.length - 1,
-      short: !/[\r\n]/.test(original + mutation) && prefix.length + Math.max(before.text.length, after.text.length) + suffix.length <= 110 };
+      short: !/[\r\n]/.test(original + mutation) && prefix.trimStart().length + Math.max(before.text.length, after.text.length) + suffix.trimEnd().length <= 110 };
   }
+}
+
+export function noticeCode(raw: string, start: number, end: number, line?: number) {
+  // Redact before splitting, so a wrap opportunity cannot interrupt a redaction match.
+  const source = redactLocalPaths(redactSignInFile(raw));
+  const breaks = new Set(operatorTokens(source, true).map((token) => token.end));
+  for (const { index } of source.matchAll(/[.(,]/g)) breaks.add(index + 1);
+  const marked = (from: number, to: number) => {
+    const left = Math.max(from, start);
+    const right = Math.min(to, end);
+    return raw === source && left < right
+      ? `${escapeHtml(source.slice(from, left))}<u>${escapeHtml(source.slice(left, right))}</u>${escapeHtml(source.slice(right, to))}`
+      : escapeHtml(source.slice(from, to));
+  };
+  const parts: string[] = [];
+  let from = 0;
+  const piece = (to: number) => {
+    if (to > from) parts.push(`<span class="notice-piece">${marked(from, to)}</span>`);
+    from = to;
+  };
+  for (let at = 0; at < source.length; at++) {
+    if (source[at] === ' ' || source[at] === '\t') {
+      piece(at);
+      parts.push(marked(at, at + 1));
+      from = at + 1;
+    } else if (breaks.has(at + 1) && at + 1 < source.length) {
+      piece(at + 1);
+      parts.push('<wbr>');
+    }
+  }
+  piece(source.length);
+  const gutter = line === undefined ? '' : ` data-line="${String(line)}"`;
+  return `<code class="notice-source" tabindex="0"${gutter}>${parts.join('')}</code>`;
 }
 
 export function tableCells(line: string) {
