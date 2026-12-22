@@ -107,7 +107,7 @@ it('never displays an unreceipted or legacy claim as a bug, and groups closed de
     { ...row, label: 'Intended result', verdict: 'not-a-bug' }, { ...row, label: 'Passes now', verdict: 'not-reproduced' }];
   const page = renderPage(facts);
   expect(page).toContain('<a href="#possible-bugs">Check 2 possible bugs</a> — about 20 minutes.');
-  expect(page).toMatch(/Needs a maintainer\.<\/p><p>When: when\.<\/p>\s*<p>Promise: a promise\.<\/p>\s*<p>No run receipt recorded\./);
+  expect(page).toMatch(/Needs a maintainer\.<\/p><p>When: when\.<\/p>\s*<p>The docs say: a promise\.<\/p>\s*<p>No run receipt recorded\./);
   expect(page).not.toContain(' — Bug.');
   expect(page).toContain('not settled (older run)');
   expect(page).toContain('<summary>Known upstream and not bugs</summary><ul><li>Intended result — Not a bug: Reason.');

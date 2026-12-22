@@ -215,13 +215,14 @@ export function bugRecords(facts: Facts, prose = escapeHtml, knownOnFront = fals
     for (const receipt of outcome.receipts ?? []) {
       const anchor = receiptAnchor(receipt.id);
       if (!anchor) continue;
-      receipts.set(anchor, `<details id="${anchor}"><summary>${name} · Run receipt ${escapeHtml(receipt.id)}</summary>` +
-        `<p><code>${escapeHtml(receipt.command)}</code> · Exit ${receipt.exitCode === null ? 'not available' : String(receipt.exitCode)}` +
+      receipts.set(anchor, `<details id="${anchor}"><summary>${name} · Run receipt ${escapeHtml(knownOnFront ? receipt.id.slice(0, 12) : receipt.id)}</summary>` +
+        (knownOnFront ? `<p>Receipt ID: <code>${escapeHtml(receipt.id)}</code></p>` : '') + `<p><code>${escapeHtml(receipt.command)}</code> · Exit ${receipt.exitCode === null ? 'not available' : String(receipt.exitCode)}` +
         `${receipt.upstreamStatus ? ` · ${escapeHtml(receipt.upstreamStatus === 'checked' ? 'upstream checked' : receipt.upstreamStatus)}` : ''}</p>` +
         `<pre>${escapeHtml(receipt.output)}</pre></details>`);
     }
   }
-  return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...receipts.values()].filter(Boolean).join('\n');
+  const runs = knownOnFront && receipts.size ? [`<section><h2>Run receipts</h2>${[...receipts.values()].join('\n')}</section>`] : [...receipts.values()];
+  return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...runs].filter(Boolean).join('\n');
 }
 
 const reviewerRejection = 'Reviewer rejected:';

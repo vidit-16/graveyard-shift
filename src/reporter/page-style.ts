@@ -10,10 +10,10 @@ a:focus-visible,summary:focus-visible,code:focus-visible{outline:2px solid var(-
 .edition{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.15rem 1rem;border-top:4px double;border-bottom:1px solid;padding:.33rem 0;font-size:1rem}
 .edition strong{color:var(--red)}
 .glossary,.next{margin-top:.5rem;font-size:1rem}
-.front{display:grid;grid-template-columns:minmax(0,19fr) minmax(0,59fr) minmax(0,22fr);grid-template-rows:auto 1fr;grid-template-areas:'numbers story desk' 'numbers deaths desk';align-items:start;margin-top:1rem}
+.front{display:grid;grid-template-columns:minmax(0,19fr) minmax(0,59fr) minmax(0,22fr);grid-template-rows:auto 1fr;grid-template-areas:'numbers story desk' 'numbers deaths desk';margin-top:1rem}
 .front:not(:has(.desk)){grid-template-columns:minmax(0,1fr) minmax(0,3fr);grid-template-areas:'numbers story' 'numbers deaths'}
 .front:has(.desk):not(:has(.deaths)){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:'story story' 'numbers desk';row-gap:1rem}
-.front:not(:has(.deaths)) .lead{padding:0;border:0}
+.front:has(.desk):not(:has(.deaths)) .lead{padding:0;border:0}
 .front>*{min-width:0}
 .lead,.deaths{padding-inline:clamp(.85rem,2vw,1.4rem);border-inline-start:1px solid var(--hair)}
 .lead{grid-area:story}
@@ -48,8 +48,13 @@ tbody th{width:37%;font-weight:normal}
 tbody tr:last-child{border-bottom:1px solid var(--hair)}
 .test-tables,.bug-briefs{display:grid;gap:.75rem 1.2rem}
 .test-tables{grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))}
-.test-tables th:last-child,.test-tables td:last-child{width:36%;padding-right:0}
-.bug-briefs{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+.scorecard thead th:first-child{width:25%}
+.test-tables table{table-layout:auto}
+.test-tables th:last-child,.test-tables td:last-child{width:1%;padding-right:0;overflow-wrap:normal}
+.test-tables a{overflow-wrap:anywhere}
+.test-tables .numbered-pr{white-space:nowrap}
+.bug-briefs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.45rem}
+.date-value{display:inline-block;max-inline-size:100%;white-space:normal}
 .bug-briefs article{border-inline-start:1px solid var(--hair);padding-inline-start:.7rem}
 .bug-briefs p+p,.note{margin-top:.3rem}
 .note{color:var(--soft)}
@@ -67,6 +72,7 @@ footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
 .front,.front:not(:has(.desk)){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto;grid-template-areas:'story story' 'numbers desk' 'deaths deaths';row-gap:1.25rem}
 .front:not(:has(.desk)){grid-template-areas:'story story' 'numbers numbers' 'deaths deaths'}
 .lead,.deaths{padding:0;border:0}
+.bug-briefs{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
 }
 @media(max-width: 40rem){
 .front,.front:not(:has(.desk)){grid-template-columns:minmax(0,1fr);grid-template-areas:'story' 'desk' 'numbers' 'deaths'}

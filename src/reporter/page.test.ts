@@ -87,7 +87,7 @@ describe('the night edition', () => {
     expect(html).toContain('<a href="#possible-bugs">Check 5 possible bugs</a> — about 50 minutes.');
     expect(html).toContain('2 survivors were unfinished when the shift ended; the next shift picks them up.');
     expect(html).toContain('One got away.</p>');
-    expect(html).toContain('Promise: Use the first date’s time zone as the reference.');
+    expect(html).toContain('The docs say: Use the first date’s time zone as the reference.');
     const actions = region(html, '<aside class="needs">', '</aside>');
     const briefs = region(html, '<section id="possible-bugs">', '</section>');
     expect(briefs.match(/<article aria-describedby="bug-confirmation">/g)).toHaveLength(5);
@@ -189,8 +189,8 @@ describe('the night edition', () => {
     expect(html).toContain("A mutant is a small deliberate bug. A survivor is one your tests didn't notice.");
     expect(html).toContain('60% → 80%');
     expect(html).toContain('12 files touched');
-    expect(notices).toContain('This line has been here since 2019. <a ');
-    expect(notices).toMatch(/^<p>Until tonight, no test would notice if this line broke\.<\/p><div class="notices">/);
+    expect(notices).toContain('This line has been here since 2019. SonarQube');
+    expect(notices).toMatch(/^<p>Until tonight, no test would notice if any of these lines broke\.<\/p><div class="notices">/);
     expect(html.match(/Until tonight, no test would notice/g)).toHaveLength(1);
     expect(notices).toContain('32 │ if ((<u>years + year</u>) !== 0) {');
     expect(notices).toContain('75 │ while (day <u>&lt;=</u> end) {');
@@ -221,7 +221,7 @@ describe('the night edition', () => {
     const afternoon = report('2026-12-20T14:47:25+05:30', '2026-12-20T21:20:08+05:30', 'Asia/Calcutta');
     expect(afternoon).toContain('Day Edition · IST');
     expect(afternoon).toContain('14:47–21:20');
-    expect(afternoon).toContain('Before this shift, no test would notice if this line broke.');
+    expect(afternoon).toContain('Before this shift, no test would notice if any of these lines broke.');
     expect(afternoon).not.toMatch(/Night Edition|Until tonight|Scorecard of the night|The next night/);
 
     const tied = report('2026-12-20T19:00:00Z', '2026-12-20T21:00:00Z', 'UTC');
@@ -719,7 +719,8 @@ describe('the night edition', () => {
     const html = renderPage(facts);
     const verdicts = region(html, '<h2>How the 3 were judged</h2><dl class="verdicts">', '</dl>');
     const rows = [...verdicts.matchAll(/<dt>(.*?)<\/dt><dd>(\d+)<\/dd>/g)];
-    expect(rows.map(([, label]) => label)).toEqual(['approved', 'covered', 'equivalent']);
+    expect(rows.map(([, label]) => label)).toEqual(['new test written and approved', 'caught by another new test', 'harmless, no difference']);
+    expect(html).toContain('1 approved + 1 covered + 1 equivalent');
     expect(rows.reduce((total, [, , count]) => total + Number(count), 0)).toBe(facts.counts.judged);
     expect(verdicts).not.toContain('unfinished');
     expect(html).toContain('<dt>Survivors judged</dt><dd>3</dd>');
@@ -736,7 +737,7 @@ describe('the night edition', () => {
     const briefs = region(html, '<section id="possible-bugs">', '</section>');
     expect(briefs).toContain('With <code>Date</code> and <code>&lt;script&gt;&amp;</code>.');
     expect(briefs).toContain('one, <code>Date</code>, &amp;.');
-    expect(briefs).toContain('Promise: expected, <code>Date</code>.');
+    expect(briefs).toContain('The docs&#39; table says: expected, <code>Date</code>.');
     expect(region(html, '<h2>What went wrong</h2>', '</section>')).toContain('a, <code>b</code>, c');
     expect(html.split('</style>')[1]).not.toMatch(/`|\| a \||\| one \||<script>/);
   });
@@ -748,14 +749,18 @@ describe('the night edition', () => {
     const one = { ...facts, shipping: [{ ...item, pr: { ...item.pr, number: 1 } }], analysis: 'ranked 1 survivor with SonarQube',
       counts: { ...facts.counts, judged: 1 } };
     const story = (data: Facts) => region(renderPage(data), '<div class="story"><p>', '</p>');
-    expect(story(one)).toBe('1 survivor was waiting when work started at 00:30. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
+    expect(story(one)).toBe('When work started at 00:30, 1 survivor was waiting. The crew judged 1 survivor and opened 1 pull request. The crew merged nothing.');
     const quiet = { ...one, shipping: [], analysis: 'No analysis was recorded.', counts: { ...one.counts, judged: 0 } };
     expect(story(quiet)).toBe('Work started at 00:30. The crew judged 0 survivors and opened no pull requests. The crew merged nothing.');
     expect(story(fixture('rough'))).toContain('judged 7 survivors and opened 3 pull requests.');
     const demo = { ...one, analysis: 'Scout found 1 survivor in the sample library.', demo: { scout: 'sample', replies: [], previews: ['sample PR'], killedKeys: [] } };
-    expect(story(demo)).toContain('1 survivor was waiting when work started at 00:30.');
+    expect(story(demo)).toContain('When work started at 00:30, 1 survivor was waiting.');
     expect(story(demo)).toContain('The demo judged 1 survivor and previewed 1 pull request without opening it. Nothing was merged.');
     expect(story(demo)).not.toContain('opened 1 pull request');
+    const many = { ...one, analysis: 'ranked 276 survivors' };
+    expect(story(many)).toMatch(/^When work started at 00:30, 276 survivors were waiting\./);
+    for (const data of [one, quiet, demo, many]) expect(story(data)).not.toMatch(/^\d/);
+    expect(renderPage(many)).toContain(`</p></div>\n<p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></article>`);
     const call = (role: 'writer' | 'reviewer', model: string): Facts['calls'][number] => ({ role, model, profile: role, started: one.shift.start,
       elapsed: 1, status: 'completed', tokens: null, blockedUntil: null, reason: null });
     expect(story({ ...one, calls: [call('writer', 'a'), call('reviewer', 'b')] })).toContain('a different model reviewed the work.');
@@ -774,10 +779,17 @@ describe('the night edition', () => {
     const html = renderBug('AssertionError\n\nExpected: "<&>"\nReceived: 42\n');
     expect(summary(html)).toContain('Expected <code>&quot;&lt;&amp;&gt;&quot;</code>, got <code>42</code>.');
     expect(summary(html)).toContain(`<a href="#receipt-${id}">Run receipt</a>`);
-    expect(summary(html)).toContain('not confirmed by the maintainers');
-    expect(summary(html).match(/Upstream was not checked/g)).toHaveLength(1);
+    expect(summary(html)).toContain('<h2>Possible bugs</h2><p class="note" id="bug-confirmation">Not confirmed by the maintainers.</p>');
+    expect(summary(html)).toContain('The upstream check did not finish for 1 of 1 finding.');
+    const receipts = region(html, '<h2>Run receipts</h2>', '</section>');
+    expect(receipts).toContain(`id="receipt-${id}"`);
+    expect(receipts).toContain(`Run receipt ${id.slice(0, 12)}</summary>`);
+    expect(receipts).toContain(`Receipt ID: <code>${id}</code>`);
+    expect(receipts).not.toContain(`Run receipt ${id}</summary>`);
     expect(summary(renderBug('AssertionError: expected 1 to be 2'))).toContain('Expected <code>2</code>, got <code>1</code>.');
-    expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain('Expected <code>[ 2, ]</code>, got <code>[ 1, ]</code>.');
+    expect(summary(renderBug('- Expected\n+ Received\n\n  [\n-   2,\n+   1,\n  ]\n\n'))).toContain('Expected <code>[2]</code>, got <code>[1]</code>.');
+    expect(summary(renderBug('Expected: [ "2026-12-22T03:00:00Z", ]\nReceived: "[ 1, ]"')))
+      .toContain('Expected <code>[&quot;<span class="date-value">2026-12-22T03:00:00Z</span>&quot;]</code>, got <code>&quot;[ 1, ]&quot;</code>.');
     for (const output of ['TypeError: something broke', 'Expected: 1', 'Expected: [ …(2) ]\nReceived: 2',
       'Expected: 1\nReceived: 2\nExpected: 3\nReceived: 4', '- Expected\n+ Received\n\n- 2\n']) {
       const unreadable = renderBug(output);
@@ -792,10 +804,101 @@ describe('the night edition', () => {
     if (!first?.detail || !second?.detail) throw new Error('Missing shipment details');
     facts.shipping = [{ ...first, gate: 'passed', detail: { ...first.detail, tests: [{ title: 'accepts `Date`', survivors: first.survivors }] } }, second];
     const table = region(renderPage(facts), '<h2>The new tests</h2>', '</section>');
-    expect(table).toContain('1 of 2 passed SonarQube');
+    expect(table).toContain('1 of 2 passed SonarQube.');
+    expect(table).not.toContain('(by shipment)');
     expect(table).toContain('<code>add</code><br>accepts <code>Date</code>');
-    expect(table).toContain('<a href="https://example.test/pull/2">PR #2</a><br>SonarQube failed');
+    expect(table).toContain('<a href="https://example.test/pull/2">PR #2</a></span><br>SonarQube failed');
     expect(table).toContain('<th scope="col">Pull request</th>');
+  });
+
+  it('orders deaths by shipment kills, keeping ties in shift order', () => {
+    const facts = fixture('good');
+    const [first, second, third] = facts.shipping;
+    if (!first || !second || !third) throw new Error('Missing shipments');
+    facts.shipping = [{ ...second, survivors: second.survivors.slice(0, 1) }, { ...third, survivors: third.survivors.slice(0, 1) },
+      { ...first, survivors: [...first.survivors, 'another kill', 'one more kill'] }];
+    facts.outstanding = ['still waiting'];
+    const deaths = region(renderPage(facts), '<h2>Deaths</h2>', '</section>');
+    const cards = deaths.split('<article class="notice">').slice(1);
+    expect(cards.map((card) => /pull\/(\d+)/.exec(card)?.[1])).toEqual(['1', '2', '3']);
+    expect(cards[0]).toContain('Buried with 3 others.');
+    expect(cards[0]).toContain('passed away on');
+    expect(cards[0]).toContain('In lieu of flowers, review <a href="https://example.test/pull/1">PR #1</a>.');
+    expect(cards[1]).toContain('was laid to rest on');
+    expect(cards[2]).toMatch(/<p>On .+, at line \d+, a small bug\./);
+    for (const card of cards.slice(1)) expect(card).not.toMatch(/Buried with|In lieu of flowers/);
+    expect(deaths).toContain("<strong>What's next:</strong>");
+  });
+
+  it('counts upstream checks per finding and labels related reports without repeating links', () => {
+    const facts = fixture('rough');
+    const [base] = facts.outcomes;
+    if (!base) throw new Error('Missing outcome fixture');
+    const known = 'https://example.test/pull/32';
+    const related = 'https://example.test/pull/33';
+    facts.knownIssues = [{ function: 'same', url: known, note: 'The same failure.' },
+      { function: 'related', url: related, note: 'Another report about the function.' }];
+    facts.outcomes = Array.from({ length: 3 }, (_, i) => {
+      const id = `${String(i + 1).repeat(64)}-1`;
+      const upstreamStatus = i === 0 ? 'checked' : 'upstream not checked';
+      return { ...base, key: `finding-${String(i)}`, label: i === 0 ? 'same' : 'related',
+        ...(i === 0 ? { verdict: 'known-upstream' as const, upstream: known } : { verdict: 'bug' as const }),
+        receiptId: id, receipts: [{ id, command: 'vitest', result: 'reproduced', exitCode: 1, output: 'Assertion failed', upstreamStatus }] };
+    });
+    const html = renderPage(facts);
+    const bugs = region(html, '<section id="possible-bugs">', '</section>');
+    expect(bugs).toContain(`href="${related}">Related upstream report</a>`);
+    expect(bugs).toContain(`href="${known}">Known bug, reported upstream</a>`);
+    expect(bugs.split(`href="${known}"`)).toHaveLength(2);
+    expect(bugs).not.toContain(`href="${related}">Known bug`);
+    const note = 'The upstream check did not finish for 2 of 3 findings.';
+    expect(bugs).toContain(note);
+    expect(region(html, '<h2>What went wrong</h2>', '</section>')).toContain(note);
+  });
+
+  it('uses fixed copy for recorded shipping HTTP errors and writer limits and keeps other reasons', () => {
+    const facts = fixture('rough');
+    const time = Date.parse('2026-12-22T03:33:00+05:30');
+    facts.incidents = [{ time, text: 'ship stopped: exit 1: GitHub returned HTTP 503.' },
+      { time: time + 60_000, text: 'Scout stopped: GitHub returned HTTP 504.' }];
+    facts.leftUnfinished = [{ key: 'example', label: '', time: null,
+      reason: 'Writer stopped early: Tirion reached --max-model-requests without changing files.' }];
+    facts.phaseSpans = [];
+    const wrong = () => region(renderPage(facts), '<h2>What went wrong</h2>', '</section>');
+    expect(wrong()).toContain('03:33 — GitHub returned HTTP 503 while a PR was being shipped.');
+    expect(wrong()).not.toContain('The crew tried again.');
+    expect(wrong()).toContain('the Writer used all its model requests before finding an answer.');
+    expect(wrong()).toContain('03:34 — Scout stopped: GitHub returned HTTP 504.');
+    facts.phaseSpans = [{ phase: 'ship', start: time + 1000, end: time + 2000 }];
+    expect(wrong()).toContain('03:33 — GitHub returned HTTP 503 while a PR was being shipped. The crew tried again.');
+    expect(renderReport(facts)).toContain('ship stopped: exit 1: GitHub returned HTTP 503.');
+  });
+
+  it('does not truncate a harmless reason inside a bare regular expression', () => {
+    const facts = fixture('rough');
+    const [base] = facts.outcomes;
+    if (!base) throw new Error('Missing outcome fixture');
+    const regex = "/^'([^]*?)'?$/";
+    const reason = `cleanEscapedString is non-exported and its only call site guarantees the input starts with a single quote; ${regex} matches every such string, including a lone quote and unterminated strings.`;
+    const harmless = (reviewerReason: string) => region(renderPage({ ...facts, outcomes: [{ ...base, label: 'Example',
+      verdict: 'equivalent', reviewerReason }] }), '<h2>Harmless (the change makes no difference)</h2>', '</section>');
+    expect(harmless(reason)).toContain('Example: The change gives users the same result.');
+    expect(harmless(`The pattern ${regex} matches the input. The second sentence stays hidden.`))
+      .toContain(`Example: The pattern ${regex.replaceAll("'", '&#39;')} matches the input.</li>`);
+  });
+
+  it('renders the saved night from brief 44 when the local evidence is available', () => {
+    const saved = new URL('../../brief-data/report.json', import.meta.url);
+    if (!existsSync(saved)) return;
+    const html = renderPage(JSON.parse(readFileSync(saved, 'utf8')) as Facts);
+    expect(region(html, '<div class="story"><p>', '</p>')).toMatch(/^When work started at 00:16, 276 survivors were waiting\./);
+    const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
+    const upstream = 'The upstream check did not finish for 9 of 9 findings.';
+    expect(wrong).toContain(upstream);
+    expect(region(html, '<h2>Possible bugs</h2>', '</section>')).toContain(upstream);
+    expect(wrong).toContain('03:33 — GitHub returned HTTP 503 while a PR was being shipped. The crew tried again.');
+    expect(wrong).toContain('the Writer used all its model requests before finding an answer.');
+    expect(region(html, '<h2>Harmless (the change makes no difference)</h2>', '</section>')).not.toContain('the input starts with a single quote;');
   });
 
   it('writes a separate newspaper edition and refuses paths as original file names', () => {

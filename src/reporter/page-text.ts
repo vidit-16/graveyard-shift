@@ -3,12 +3,20 @@ import { escapeHtml } from './render.js';
 export const period = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 export const inlineCode = (text: string) => `<code>${escapeHtml(text).replaceAll('`', '&#96;')}</code>`;
 
+export function tableCells(line: string) {
+  const row = line.trim();
+  return row.length > 1 && row.startsWith('|') && row.endsWith('|')
+    ? row.slice(1, -1).split('|').map((cell) => cell.trim()) : undefined;
+}
+
 export function plainRows(text: string) {
-  return text.split(/\r?\n/).map((line) => {
-    const row = line.trim();
-    return row.length > 1 && row.startsWith('|') && row.endsWith('|')
-      ? row.slice(1, -1).split('|').map((cell) => cell.trim()).join(', ') : line;
-  }).join('\n');
+  return text.split(/\r?\n/).map((line) => tableCells(line)?.join(', ') ?? line).join('\n');
+}
+
+export function assertionValue(text: string) {
+  // Compact the outer brackets of the displayed list, not punctuation in a quoted value.
+  const value = text.replace(/^\[\s*([\s\S]*?)\s*\]$/, (_, contents: string) => `[${contents.replace(/,\s*$/, '')}]`);
+  return inlineCode(value).replace(/\d{4}-\d{2}-\d{2}(?:T|(?: at)? )\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, '<span class="date-value">$&</span>');
 }
 
 export function prose(text: string) {
