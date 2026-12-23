@@ -7,6 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import { journalRecords } from '../journal.js';
 import type { Outcome } from '../hunt/results.js';
 import { commandInvocation } from '../scout/command.js';
+import { closed } from '../scout/processes.js';
 import { waitForLock } from '../scout/lock.js';
 import { assertNightLogMode, counted, createNightLog, finishNightLog, nightLogLock, oneLine } from '../scout/log.js';
 import { createRunner } from '../scout/runner.js';
@@ -31,13 +32,8 @@ async function command(file: string, args: string[], cwd: string, timeout?: numb
     stdio: ['ignore', 'ignore', 'pipe'] });
   let diagnostic = '';
   child.stderr.setEncoding('utf8').on('data', (text: string) => { diagnostic = (diagnostic + text).slice(-2000); });
-  return new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => {
-      if (code === 0) resolve();
-      else reject(new Error(`${signal ?? `exit ${String(code)}`}${diagnostic.trim() ? `: ${oneLine(diagnostic)}` : ''}`));
-    });
-  });
+  const { code, signal } = await closed(child);
+  if (code !== 0) throw new Error(`${signal ?? `exit ${String(code)}`}${diagnostic.trim() ? `: ${oneLine(diagnostic)}` : ''}`);
 }
 
 export function diskSpaceProblem(cwd: string, stateDir: string, tempDir = tmpdir(), stat: (dir: string) => { bavail: number; bsize: number } = statfsSync) {

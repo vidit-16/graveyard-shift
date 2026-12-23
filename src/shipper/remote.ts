@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { shortHash } from '../scout/batches.js';
+import { CommandTimeout } from '../scout/processes.js';
 import type { Command, Runner } from '../scout/runner.js';
 import { commitPattern } from '../scout/setup.js';
 import { repoPattern, type ShipSettings } from './settings.js';
@@ -168,6 +169,7 @@ export async function githubAccess(settings: Extract<ShipSettings, { mode: 'gith
 }
 
 function safeGitFailure(command: string | undefined, error: unknown) {
+  if (error instanceof CommandTimeout) return error;
   const action = `Remote Git ${command ?? 'command'}`;
   const detail = error instanceof Error ? error.message.toLowerCase() : '';
   const status = /returned error: (401|403|404)\b/.exec(detail)?.[1];

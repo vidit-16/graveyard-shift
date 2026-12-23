@@ -4,9 +4,11 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runCommand } from '../scout/command.js';
+import { closed, CommandTimeout } from '../scout/processes.js';
 import type { Command } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { mutantStatus, repeatTests, verify, type FailedCheck } from './index.js';
+import { capturePassingTests, mutantStatus, repeatTests, verify, type FailedCheck } from './index.js';
 
 vi.mock('node:os', { spy: true });
 vi.mocked(availableParallelism).mockReturnValue(8);
@@ -250,6 +252,62 @@ describe('Verifier', () => {
     const { result, run } = runWith(undefined, { reportJson: report(status) });
     await expect(result).rejects.toThrow(`Stryker could not finish a claimed mutation: ${status}`);
     expect(run.mock.lastCall?.[0].args.slice(-2)).toEqual(['--', survivor.file]);
+  });
+
+  // Like a real runner, but any Vitest or Stryker run can be replaced with an endless loop.
+  function runNames(names: string[], { hangs = () => false, missing }: { hangs?: (args: readonly string[], run: number) => boolean; missing?: string } = {}) {
+    let runs = 0;
+    return vi.fn(async ({ command, args, cwd, env }: Command) => {
+      if (command === 'git') return args.includes('--name-only') ? `${testFile}\0` : args[0] === 'diff' ? added : '';
+      const pattern = args.find((arg) => arg.startsWith('--testNamePattern='))?.slice('--testNamePattern='.length);
+      const output = args.find((arg) => arg.startsWith('--outputFile='))?.slice('--outputFile='.length);
+      if (output) {
+        runs++;
+        writeFileSync(join(cwd, output), vitestReport(pattern ? names.filter((name) => name !== missing && new RegExp(pattern).test(name)) : names));
+      } else writeFileSync(env?.GS_STRYKER_REPORT ?? '', report('Killed'));
+      if (hangs(args, runs)) await runCommand(process.execPath, ['-e', 'for (;;) {}'], 600, { stdio: 'ignore' }, closed);
+      return '';
+    });
+  }
+  const check = (run: ReturnType<typeof runNames>, others: Survivor[] = []) =>
+    verify({ run }, dir, 'npx vitest run', survivor, reportFile, baseline, others);
+
+  it.each([
+    ['test file', 'test', (_args, run) => run === 1],
+    ['assertions', 'test', (args) => args.includes('--expect.requireAssertions')],
+    ['repeat', 'repeat', (_args, run) => run === 5],
+    ['full suite', 'suite', (args) => args.includes('--reporter=json') && !args.includes(testFile)],
+  ] as [string, FailedCheck, (args: readonly string[], run: number) => boolean][])('rejects a test when the %s run times out', async (_name, failedCheck, hangs) => {
+    const verification = await check(runNames([...baseline, 'add new case'], { hangs }));
+    expect(verification).toMatchObject({ verdict: 'rejected', failedCheck });
+    expect(verification.evidence).toContain('The test run did not finish within 0.01 minutes. Check for an endless loop.');
+  });
+
+  it('leaves a timeout of the baseline or of Stryker as an infrastructure failure', async () => {
+    await expect(capturePassingTests({ run: runNames(baseline, { hangs: () => true }) }, dir, 'npx vitest run', survivor)).rejects.toThrow(CommandTimeout);
+    await expect(check(runNames([...baseline, 'add new case'], { hangs: (args) => args.includes('stryker') }))).rejects.toThrow(CommandTimeout);
+  });
+
+  it('splits long test names over several runs and requires every one of them', async () => {
+    const names = ['a', 'b', 'c'].map((name) => `adds 1 ${name} ${'é'.repeat(600)}`);
+    const run = runNames([...baseline, ...names]);
+    await expect(check(run)).resolves.toMatchObject({ verdict: 'accepted' });
+    const patterns = run.mock.calls.flatMap(([{ args }]) => args.filter((arg) => arg.startsWith('--testNamePattern=')));
+    expect(patterns).toHaveLength(3);
+    for (const pattern of patterns) expect(pattern.length).toBeLessThan(6100);
+    expect(patterns[0]).toContain('^(?:adds\\u00201\\u0020a\\u0020\\u00e9');
+    for (const missing of names) {
+      await expect(check(runNames([...baseline, ...names], { missing }))).resolves.toMatchObject({ verdict: 'rejected', failedCheck: 'test' });
+    }
+    await expect(check(runNames([...baseline, 'é'.repeat(1000)]))).resolves.toMatchObject({ verdict: 'rejected', failedCheck: 'test' });
+  });
+
+  it.each([[100, false], [300, true]])('with %i other survivors in the file, mutates the whole file: %s', async (count, whole) => {
+    const others = Array.from({ length: count }, (_, index) => ({ ...survivor, line: 1000 + index, endLine: 1000 + index }));
+    const run = runNames([...baseline, 'add new case']);
+    await expect(check(run, others)).resolves.toMatchObject({ verdict: 'accepted' });
+    const mutate = run.mock.calls.find(([{ args }]) => args.includes('stryker'))?.[0].args.at(-1);
+    expect(mutate).toBe(whole ? survivor.file : [survivor, ...others].map(({ file, line }) => `${file}:${String(line)}-${String(line)}`).join(','));
   });
 
   it('restores the source even if the mutation command fails', async () => {

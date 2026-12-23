@@ -64,7 +64,7 @@ describe('Scout Git checkout', () => {
     for (const file of untouched) writeFileSync(file, 'leave alone');
     const run = (args: string[], cwd: string) => Promise.resolve(git(args, cwd));
 
-    await resetPackage(run, pkg);
+    await resetPackage(run, dir, pkg);
     await normalizeCheckout(run, dir);
     expect(readFileSync(join(dir, 'README.txt'), 'utf8')).toBe('line one\nline two\n');
     expect(readFileSync(join(pkg, 'src', 'index.ts'), 'utf8')).toBe('export const value = 1;\n');
@@ -78,5 +78,31 @@ describe('Scout Git checkout', () => {
     expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe(lock);
     expect(git(['config', '--local', 'core.autocrlf'], dir).trim()).toBe('false');
     expect(git(['status', '--porcelain', '--untracked-files=no'], dir).trimEnd()).toBe(' M package.json\n M pnpm-lock.yaml');
+  }, 30_000);
+
+  it('resets a checkout with leftover locks, but leaves the locks of a surrounding repository alone', async () => {
+    git(['init', '--quiet', '--template='], dir);
+    git(['config', '--local', 'core.autocrlf', 'false'], dir);
+    mkdirSync(join(dir, 'src'));
+    const file = join(dir, 'src', 'index.ts');
+    writeFileSync(file, 'export const value = 1;\n');
+    git(['add', '.'], dir);
+    git(['-c', 'user.name=Scout test', '-c', 'user.email=scout@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Initial files.'], dir);
+    writeFileSync(file, 'export const value = 2;\n');
+    const locks = ['index.lock', 'HEAD.lock', 'config.lock'].map((name) => join(dir, '.git', name));
+    for (const lock of locks) writeFileSync(lock, '');
+    const run = async (args: string[], cwd: string) => Promise.resolve(git(args, cwd));
+    expect(() => git(['add', '.'], dir)).toThrow('index.lock');
+
+    const damaged = join(dir, 'state', 'work', 'scout');
+    mkdirSync(join(damaged, '.git'), { recursive: true });
+    await expect(resetPackage(run, damaged, damaged, true)).rejects.toThrow();
+    expect(locks.map((lock) => existsSync(lock))).toEqual([true, true, true]);
+
+    await resetPackage(run, dir, dir, true);
+    expect(locks.map((lock) => existsSync(lock))).toEqual([false, false, false]);
+    expect(readFileSync(file, 'utf8')).toBe('export const value = 1;\n');
+    git(['config', '--local', 'user.name', 'Scout test'], dir);
+    git(['add', 'src'], dir);
   }, 30_000);
 });

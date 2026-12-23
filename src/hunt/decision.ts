@@ -41,7 +41,7 @@ export async function decide(ctx: DecisionContext): Promise<{ verdict: Outcome['
       (retry) => buildPrompt(ctx.writerTemplate, settings.target, survivor, target.testCommand, retry),
       log, step, read, handoff, reviewedIdentity, source, ctx.others, () => ctx.callOptions('writer'));
     attempts.push(result.attempt);
-    if (!replayed) await resetPackage(git, packageDir, true);
+    if (!replayed) await resetPackage(git, worktree, packageDir, true);
     return { ...result, stepId };
   }
   function reviewInput({ attempt, diff }: JournaledAttempt, rulings: EarlierRuling[] = []) {

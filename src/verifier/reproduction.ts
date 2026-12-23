@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathRedactor, redactLocalPaths } from '../local-paths.js';
 import type { Git } from '../scout/git.js';
+import { CommandTimeout } from '../scout/processes.js';
 import type { CaptureRunner } from '../scout/runner.js';
 import { installTarget, testConfigs } from '../scout/setup.js';
 import type { Target } from '../scout/target.js';
 import { copyTrackedFiles } from '../scout/tracked.js';
 import { makeTempDir } from '../temp-dir.js';
 import { diffProblem } from './diff.js';
-import { testReport, testRequest } from './index.js';
+import { testReport, testRequest, timeoutEvidence } from './index.js';
 import { testContentProblem } from './test-policy.js';
 
 export type RunReceipt = { command: string; exitCode: number | null; output: string; result: 'reproduced' | 'not-reproduced' | 'invalid' };
@@ -40,8 +41,17 @@ export async function reproduce(runner: CaptureRunner, git: Git, projectDir: str
     const report = testReport(cwd, testFile);
     // The JSON reporter identifies failed assertions; the default reporter includes their actual/expected diff.
     const request = testRequest(cwd, target.testCommand, ['--reporter=default', ...report.args]);
-    const { code: exitCode, signal, cutOff, stdout, stderr } = await runner.capture(request);
     const command = [request.command, ...request.args].join(' ');
+    const run = await runner.capture(request).catch((error: unknown) => {
+      if (error instanceof CommandTimeout) return error;
+      throw error;
+    });
+    if (run instanceof CommandTimeout) {
+      // Even if a failed assertion was reported before the time was up, this is not a reproduced bug.
+      const output = timeoutEvidence(run);
+      return { receipt: { command, exitCode: null, output, result: 'invalid' }, problem: output };
+    }
+    const { code: exitCode, signal, cutOff, stdout, stderr } = run;
     const reportData = report.exists() ? report.read() : undefined;
     let result: RunReceipt['result'] = 'invalid';
     if (!cutOff && !signal && reportData) {

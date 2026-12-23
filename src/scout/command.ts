@@ -1,5 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { waitForLock } from './lock.js';
+import { closed, commandTimeout, CommandTimeout, stopTree } from './processes.js';
 
 export function commandInvocation(command: string, args: string[], platform = process.platform, comSpec = process.env.ComSpec) {
   if (platform === 'win32' && (command === 'npx' || command === 'pnpm')) {
@@ -22,17 +23,36 @@ export async function withCommandLock<T>(lockPath: string, parentPid: string, ru
   }
 }
 
-export async function runWorker([lockPath, parentPid, command, ...args]: string[]): Promise<number> {
+/** Run a command, and stop it with all its descendants when its time is up or this worker is told to stop. */
+export async function runCommand<T>(command: string, args: readonly string[], timeoutMs: number, options: SpawnOptions,
+  finish: (child: ChildProcess) => Promise<T>): Promise<T> {
+  const { file, args: argv, verbatim } = commandInvocation(command, [...args]);
+  const child = spawn(file, argv, { ...options, windowsHide: true, windowsVerbatimArguments: verbatim, detached: process.platform !== 'win32' });
+  const stopped: { reason?: Error; done?: Promise<void> } = {};
+  const stop = (reason: Error) => {
+    stopped.reason ??= reason;
+    stopped.done ??= stopTree(child, 30_000);
+  };
+  const onSignal = (signal: NodeJS.Signals) => { stop(new Error(`${command} interrupted by ${signal}`)); };
+  const timer = setTimeout(() => { stop(new CommandTimeout(command, timeoutMs)); }, timeoutMs);
+  child.once('exit', () => { clearTimeout(timer); });
+  process.on('SIGTERM', onSignal).on('SIGINT', onSignal);
+  try {
+    const result = await finish(child);
+    await stopped.done;
+    if (stopped.reason) throw stopped.reason;
+    return result;
+  } finally {
+    clearTimeout(timer);
+    process.off('SIGTERM', onSignal).off('SIGINT', onSignal);
+  }
+}
+
+export async function runWorker([lockPath, parentPid, command, ...args]: string[], timeoutMs = commandTimeout): Promise<number> {
   if (!lockPath || !parentPid || !command) throw new Error('Missing Scout command worker arguments.');
-  return withCommandLock(lockPath, parentPid, async () => {
-    const invocation = commandInvocation(command, args);
-    const child = spawn(invocation.file, invocation.args, { stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: invocation.verbatim });
-    return await new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('close', (code, signal) => {
-        if (signal) process.stderr.write(`Command interrupted by ${signal}\n`);
-        resolve(code ?? 1);
-      });
-    });
-  });
+  return withCommandLock(lockPath, parentPid, () => runCommand(command, args, timeoutMs, { stdio: 'inherit' }, async (child) => {
+    const { code, signal } = await closed(child);
+    if (signal) process.stderr.write(`Command interrupted by ${signal}\n`);
+    return code ?? 1;
+  }));
 }

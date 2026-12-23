@@ -1,4 +1,4 @@
-import { renameSync, rmSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { makeTempDir } from '../temp-dir.js';
 
@@ -6,7 +6,19 @@ export type Git = (args: string[], cwd: string, fullStdout?: boolean) => Promise
 
 const noConversion = ['-c', 'core.autocrlf=false'];
 
-export async function resetPackage(git: Git, packageDir: string, srcOnly = false): Promise<void> {
+/** A Git command that was stopped midway leaves its lock files behind. */
+async function removeLeftoverLocks(git: Git, worktree: string, packageDir: string) {
+  const own = join(worktree, '.git');
+  if (!existsSync(own)) return;
+  const gitDir = (await git(['rev-parse', '--absolute-git-dir'], packageDir)).trim();
+  // If the checkout is damaged, Git can find a repository around the state directory. Leave that one alone.
+  if (!existsSync(gitDir) || realpathSync.native(gitDir) !== realpathSync.native(own)) return;
+  for (const lock of ['index.lock', 'HEAD.lock', 'config.lock']) rmSync(join(gitDir, lock), { force: true });
+}
+
+/** Reset one of the crew's own checkouts, while no other command is using it. */
+export async function resetPackage(git: Git, worktree: string, packageDir: string, srcOnly = false): Promise<void> {
+  await removeLeftoverLocks(git, worktree, packageDir);
   if (srcOnly) {
     await git([...noConversion, 'restore', '--source=HEAD', '--staged', '--worktree', '--', 'src'], packageDir);
   } else {

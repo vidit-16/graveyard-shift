@@ -248,7 +248,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               await options.onResult?.(key, 'finished');
               continue;
             }
-            if (needsReset) await resetPackage(git, packageDir, true);
+            if (needsReset) await resetPackage(git, worktree, packageDir, true);
             const survivor = reviewSurvivor(key) ?? item;
             const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {

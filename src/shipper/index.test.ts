@@ -539,6 +539,14 @@ it('skips shipped survivors even without the logs but retries a dropped patch th
   } finally { time.mockRestore(); }
 }, 60_000);
 
+it('clears leftover Git locks from its checkout before resuming the setup', async () => {
+  await expect(ship((id) => { if (id === 'prepare') throw new Error('Stopped after prepare.'); })).rejects.toThrow('Stopped after prepare.');
+  const lock = join(settings.stateDir, 'work', settings.target, 'shipper', '.git', 'index.lock');
+  writeFileSync(lock, '');
+  expect(await ship()).toMatchObject([{ pr: { number: 1 }, gate: 'passed' }]);
+  expect(existsSync(lock)).toBe(false);
+}, 60_000);
+
 it.each(['stryker', 'commit-tree'])('retries a final check after a %s outage without journaling a rejection', async (command) => {
   await expect(ship((id) => { if (id.startsWith('combined:')) throw new Error('Stopped after combine.'); })).rejects.toThrow('Stopped after combine.');
   commandOutage = ({ args }) => args.includes(command);

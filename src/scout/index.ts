@@ -82,7 +82,7 @@ export async function runScout(projectDir: string, { stateDir, target: name }: S
           if (outcome.status === 'failed') {
             failedBatches.push({ id, files, error: outcome.error ?? 'activity failed' });
             // A failed in-place Stryker run can leave mutations that would contaminate the next batch.
-            await resetPackage(git, packageDir);
+            await resetPackage(git, worktree, packageDir);
           } else {
             if (outcome.replayed) log(id, 'replayed', 0);
             batchIds.push(id);

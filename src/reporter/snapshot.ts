@@ -1,9 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { stopTree } from '../scout/processes.js';
 
 const width = 390;
 const maxHeight = 1400;
@@ -50,20 +51,6 @@ function startBrowser(executable: string, folder: string) {
     '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://blocked.invalid:9', '--proxy-bypass-list=<-loopback>',
     'about:blank',
   ], { env, cwd: folder, windowsHide: true, stdio: 'ignore', detached: !windows });
-}
-
-async function stopBrowser(child: ReturnType<typeof startBrowser>) {
-  if (child.pid === undefined) return;
-  if (process.platform === 'win32') {
-    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-    await new Promise<void>((resolve) => {
-      execFile(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 2000, env: {} }, () => { resolve(); });
-    });
-    if (child.exitCode === null) child.kill('SIGKILL');
-  } else {
-    try { process.kill(-child.pid, 'SIGKILL'); }
-    catch { /* The process group is already gone. */ }
-  }
 }
 
 function attribute(tag: string, name: string): string | undefined {
@@ -403,7 +390,7 @@ export async function makeSnapshot(reportFile: string, date: string, browser = f
     result = { attachments: [], warning: 'browser failed' };
   } finally {
     clearTimeout(timer);
-    try { if (child) await stopBrowser(child); }
+    try { if (child) await stopTree(child); }
     catch { /* Cleanup must not prevent the text notification. */ }
     try { if (folder) await rm(folder, { recursive: true, force: true, maxRetries: 3 }); }
     catch { /* Cleanup must not prevent the text notification. */ }

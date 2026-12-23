@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import { makeBatches } from '../scout/batches.js';
+import { resetPackage } from '../scout/git.js';
 import { waitForLock } from '../scout/lock.js';
 import { commandLockPath, type Runner } from '../scout/runner.js';
 import { checkoutActivities, gitRunner, runStryker } from '../scout/setup.js';
@@ -94,6 +95,7 @@ async function rescan(cwd: string, settings: NightSettings, runner: Runner, date
   const packageDir = join(worktree, settings.target.packageDir);
   const local = { ...settings.target, repo: join(settings.stateDir, 'work', settings.name, 'scout') };
   await git(['-C', local.repo, 'cat-file', '-e', `${sha}^{commit}`], cwd);
+  if (existsSync(worktree)) await resetPackage(git, worktree, packageDir, true);
   const setup = await openScoutJournal(settings.stateDir, `measurement:${settings.name}`, `${date}:${sha}`);
   try {
     const result = await setup.run(checkoutActivities(cwd, worktree, packageDir, local, sha, git, runner, activity));

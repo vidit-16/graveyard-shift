@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
+import { maxListLength, splitToFit } from '../scout/batches.js';
+import { CommandTimeout, testTimeout } from '../scout/processes.js';
 import type { Runner } from '../scout/runner.js';
 import { gitRunner, runStryker } from '../scout/setup.js';
 import { survivorKey, type MutationReport, type Survivor } from '../scout/survivors.js';
@@ -42,7 +44,7 @@ function shortEvidence(error: unknown): string {
 
 export function testRequest(cwd: string, testCommand: string, options: string[]) {
   const [command, ...args] = testCommand.trim().split(/\s+/);
-  return { command: command || 'npx', args: [...args, ...options], cwd };
+  return { command: command || 'npx', args: [...args, ...options], cwd, timeoutMs: testTimeout };
 }
 
 function testRunner(runner: Runner, cwd: string, testCommand: string) {
@@ -102,13 +104,25 @@ async function checkTests(test: ReturnType<typeof testRunner>, cwd: string, test
     try { await test([...report.args, ...options]); } catch (error) {
       // An interrupted runner may have left a report with some failing assertions.
       const diagnostic = error instanceof Error ? error.message : String(error);
-      if (error instanceof TestInfrastructureError || !report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
+      if (error instanceof TestInfrastructureError || error instanceof CommandTimeout || !report.exists() || /\b(?:ENOSPC|EIO|EMFILE|ENOMEM|EBUSY|EPERM|ETIMEDOUT|SIGTERM|SIGKILL)\b/.test(diagnostic)) throw error;
       const result = report.read();
       if (!result.failure) throw error;
       return result;
     }
     return report.read();
   } finally { report.clear(); }
+}
+
+export const timeoutEvidence = ({ minutes }: CommandTimeout) =>
+  `The test run did not finish within ${String(minutes)} minutes. Check for an endless loop.`;
+
+/** While checking the Writer's test, running out of time is a failure of that test. */
+async function checkWrittenTests(...args: Parameters<typeof checkTests>): Promise<Pick<ReturnType<typeof readTestReport>, 'passed' | 'filterNames' | 'failure'>> {
+  try { return await checkTests(...args); }
+  catch (error) {
+    if (!(error instanceof CommandTimeout)) throw error;
+    return { passed: [], filterNames: new Map(), failure: timeoutEvidence(error) };
+  }
 }
 
 export type RepeatResult = { passed: string[] } | { run: number; failure: string };
@@ -128,7 +142,7 @@ export async function repeatTests(runner: Runner, cwd: string, testCommand: stri
     while (!failure && !infrastructure && next <= 20) {
       const run = next++;
       try {
-        const result = await checkTests(test, cwd, testFile, [], `-${batch}-${String(run)}`);
+        const result = await checkWrittenTests(test, cwd, testFile, [], `-${batch}-${String(run)}`);
         if (result.failure) recordFailure(run, result.failure);
         if (run === 20) passed = result.passed;
       } catch (error) {
@@ -172,7 +186,7 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   const problem = diffProblem(patch) ?? testContentProblem(patch, cwd, testFile);
   if (problem) return reject('diff', problem);
 
-  const { passed, filterNames, failure } = await checkTests(test, cwd, testFile);
+  const { passed, filterNames, failure } = await checkWrittenTests(test, cwd, testFile);
   if (failure) return reject('test', failure);
   const before = new Set(baseline);
   // If the suite contains duplicate names, still require every previous occurrence to pass.
@@ -187,21 +201,26 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
   if (duplicate) return reject('diff', `Duplicate test title in the same suite: ${duplicate[0]}.`);
   const newTests = [...counts.keys()].filter((name) => !before.has(name));
   if (newTests.length === 0) return { ...reject('diff', 'No new passing test was added.'), stoppedAt: 'regression' };
-  // Escape each UTF-16 unit for a literal name match, including Windows shell-sensitive characters.
-  const literal = (name: string) => name.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+  // Escape each other UTF-16 unit for a literal name match, including Windows shell-sensitive characters.
+  const literal = (name: string) => name.replace(/[^A-Za-z0-9]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`);
   const patterns = new Set(newTests.flatMap((name) => [...(filterNames.get(name) ?? [name])]));
-  const assertions = await checkTests(test, cwd, testFile, ['--expect.requireAssertions', `--testNamePattern=^(?:${[...patterns].map(literal).join('|')})$`]);
-  if (assertions.failure) return reject('test', assertions.failure);
-  const asserted = new Set(assertions.passed);
+  const asserted = new Set<string>();
+  for (const names of splitToFit([...patterns].map(literal), maxListLength - '^(?:)$'.length)) {
+    const pattern = `^(?:${names.join('|')})$`;
+    if (pattern.length > maxListLength) return reject('test', 'The name of a new test is too long to run it on its own.');
+    const assertions = await checkWrittenTests(test, cwd, testFile, ['--expect.requireAssertions', `--testNamePattern=${pattern}`]);
+    if (assertions.failure) return reject('test', assertions.failure);
+    for (const name of assertions.passed) asserted.add(name);
+  }
   if (newTests.some((name) => !asserted.has(name))) return reject('test', 'New tests did not run with assertions required.');
 
   rmSync(reportFile, { force: true });
   const siblings = others.filter(({ file }) => file === survivor.file);
-  const ranges = [...new Set([survivor, ...siblings].map(({ file, line, endLine }) => `${file}:${String(line)}-${String(endLine)}`))];
+  const ranges = [...new Set([survivor, ...siblings].map(({ file, line, endLine }) => `${file}:${String(line)}-${String(endLine)}`))].join(',');
   const line = String(survivor.line);
   const range = `${survivor.file}:${line}:${String(survivor.column)}-${String(survivor.endLine)}:${String(survivor.endColumn)}`;
   try {
-    await runStryker(runner, cwd, ranges.join(','), reportFile);
+    await runStryker(runner, cwd, ranges.length > maxListLength ? survivor.file : ranges, reportFile);
   } finally {
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', survivor.file], cwd);
   }
@@ -229,7 +248,7 @@ export async function verify(runner: Runner, packageDir: string, testCommand: st
     const names = [...repeat.passed].sort(compareNames);
     if (names.length === passed.length && names.every((name, index) => name === originalNames[index])) onPassingTests(repeat.passed);
   }
-  const suite = await checkTests(test, cwd);
+  const suite = await checkWrittenTests(test, cwd);
   if (suite.failure) return reject('suite', suite.failure);
   return { verdict: 'accepted', failedCheck: null, addedTests: passed.length - baseline.length, ...(killed.length ? { killed } : {}), evidence: `Exact mutant at ${range} was Killed; test passed on real code and all 20 repeat runs; full suite passed.` };
 }

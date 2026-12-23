@@ -5,6 +5,7 @@ import { loadCandidates } from '../hunt/index.js';
 import { huntIdentity, type Outcome } from '../hunt/results.js';
 import { activity, type ScoutJournal } from '../journal.js';
 import { shipmentReferences } from '../ledger.js';
+import { resetPackage } from '../scout/git.js';
 import type { Runner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner } from '../scout/setup.js';
 import { survivorKey, survivorLabels } from '../scout/survivors.js';
@@ -64,6 +65,7 @@ export async function prepareShipper(projectDir: string, stateDir: string, name:
   const worktree = join(stateDir, 'work', name, 'shipper');
   const packageDir = join(worktree, target.packageDir);
   const git = gitRunner(runner);
+  if (existsSync(worktree)) await resetPackage(git, worktree, packageDir, true);
   const setup = checkoutActivities(projectDir, worktree, packageDir, target, sha, git, runner, activity);
   for (const definition of setup) {
     const [step] = (await journal.run([definition])).steps;
