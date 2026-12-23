@@ -53,8 +53,19 @@ Read the [log](runs/night-2026-12-21.log) and the [morning report](runs/report-2
 - The Verifier runs its 20 repeat checks up to four at a time. All 20 must still pass.
 - The Reviewer sees its own earlier rulings on the same kind of change.
 - Changes from PRs you closed without merging are left alone.
+- Changes the last night settled without a PR are skipped until their source file changes.
 
 **Possible bugs.** The crew recorded 9 findings in date-fns itself. All 9 reproduce. Three were already known upstream ([#4349](https://github.com/date-fns/date-fns/pull/4349), [#4452](https://github.com/date-fns/date-fns/issues/4452), [#4636](https://github.com/date-fns/date-fns/pull/4636)). The other six come from five causes, and a search found no report of them. Maintainers haven't confirmed any of those six.
+
+## The next night
+
+A second shift ran from 02:35:08 to 08:45:23 on 23 December 2026. Its numbers are separate and are not added to the official night's.
+
+- **It remembered.** 42 missed changes that the official night had already settled were skipped, because their source files hadn't changed.
+- **What it did.** It judged 55 missed changes and opened [17 more PRs](https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-22). All 17 passed SonarQube, and their tests catch 23 missed changes.
+- **What went wrong.** The Writer's model plan ran out at 07:25, so the crew waited until the shift ended, then shipped the test it had already approved. One review was too long for a Windows command line, so that change was left unfinished. Long reviews are now passed in a file. 136 changes were never reached.
+
+Read its [report](runs/report-2026-12-22.md). The log isn't published because it contains a local folder path.
 
 ## Pull the plug
 
