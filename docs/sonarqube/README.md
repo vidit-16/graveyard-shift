@@ -20,4 +20,4 @@ The gate failed (`ERROR`): the new reliability rating (`new_reliability_rating`)
 
 The historical [capture from 2026-12-20 at 22:20:15 (UTC+05:30)](captured-after-at.txt) showed a passing [quality gate](gate-pr7-after.json) (`OK`) and [zero open issues](issues-pr7-after.json) for PR #7.
 
-Later pushes introduced two `tssecurity:S8707` findings for unchecked file paths in `src/parity/cli.ts` and one `typescript:S5850` finding for regex grouping in `src/permission.ts`. Local commit `87d3e9f` (Constrain parity paths and clarify permission matching.) addresses all three. The capture above predates those findings; it does not show the current gate status. Recheck PR #7 after SonarQube analyzes the fixes.
+Later pushes introduced two `tssecurity:S8707` findings for unchecked file paths in `src/parity/cli.ts` and one `typescript:S5850` finding for regex grouping in `src/permission.ts`. Local commit `87d3e9f` (Constrain parity paths and clarify permission matching.) fixed all three. PR #7 then passed the gate and was merged. The files in this folder are from before that; the badge in the main README shows the gate today.

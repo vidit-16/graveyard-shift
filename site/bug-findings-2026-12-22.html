@@ -8,6 +8,8 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="Bug findings from the official run: what holds up">
   <meta property="og:description" content="Checked 22 December 2026, against the fork at 46ca1d4 (Node 24.19.0).">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,7 +31,7 @@
         <h2 id="summary">Summary</h2>
         <table aria-labelledby="summary">
           <thead>
-            <tr><th scope="col">Finding</th><th scope="col">Reproduces</th><th scope="col">Upstream</th><th scope="col">How to describe it</th></tr>
+            <tr><th scope="col">Finding</th><th scope="col">Reproduces</th><th scope="col">Upstream</th><th scope="col">What it is</th></tr>
           </thead>
           <tbody>
             <tr><th scope="row">addBusinessDays</th><td>yes</td><td><a href="https://github.com/date-fns/date-fns/pull/4349">PR #4349</a>, open since 3 Oct, fixes exactly this</td><td>known, found independently</td></tr>
@@ -43,7 +45,7 @@
             <tr><th scope="row">endOfISOWeekYear</th><td>yes</td><td>related: <a href="https://github.com/date-fns/date-fns/pull/4616">PR #4616</a></td><td>open finding, related work exists</td></tr>
           </tbody>
         </table>
-        <p><strong>In one line:</strong> 3 are already known upstream. The other 6 come from 5 causes, and 2 of those 5 are close to open upstream work. "No match found" means my searches of issues and pull requests found nothing. It doesn't prove nobody has reported it.</p>
+        <p><strong>In one line:</strong> 3 are already known upstream. The other 6 come from 5 causes, and 2 of those 5 are close to open upstream work. "No match found" means that searches of issues and pull requests found nothing. It doesn't prove nobody has reported it.</p>
       </section>
 
       <section>
@@ -68,7 +70,7 @@
           <li>One minute less gives "in 23 hours".</li>
           <li>The crew's test expects "tomorrow". That follows the "1 day" row, but it is odd for two times on the same date. "In 24 hours" is just as reasonable.</li>
         </ul>
-        <p>So the output is wrong, but don't claim "tomorrow" is the right answer.</p>
+        <p>So the output is wrong, but which answer is right is for the maintainers to decide.</p>
 
         <h3>eachMinuteOfInterval: not covered by PR #4496</h3>
         <ul>
@@ -86,7 +88,7 @@
 
         <h3>setMonth</h3>
         <p>Kiritimati skipped 31 December 1994. Setting 31 October 1994 to December gives 1 December; the last day that existed was 30 December.</p>
-        <p>PR #4617 fixes <code>getDaysInMonth</code> for skipped last days, which is where this starts. With that patch applied, setMonth is <strong>still wrong</strong>: it gives 1 January 1995. Mention #4617 if this is ever reported.</p>
+        <p>PR #4617 fixes <code>getDaysInMonth</code> for skipped last days, which is where this starts. With that patch applied, setMonth is <strong>still wrong</strong>: it gives 1 January 1995.</p>
 
         <h3>endOfISOWeekYear</h3>
         <p>Norfolk Island's clocks jumped 18 minutes at midnight on 1 January 1951. The function gives the end of ISO year 1950 as 30 December, a day early.</p>
@@ -94,12 +96,8 @@
       </section>
 
       <section>
-        <h2>Wording to use</h2>
-        <ul>
-          <li>Say: "The crew recorded 9 findings. Three were already known upstream. The other six come from five causes that my search didn't find reported."</li>
-          <li>Don't give a count of "new bugs" anywhere.</li>
-          <li>Nothing has been posted upstream.</li>
-        </ul>
+        <h2>Not confirmed</h2>
+        <p>Nothing here has been reported to the date-fns maintainers, and they have not confirmed any of it.</p>
       </section>
     </main>
   </div>
