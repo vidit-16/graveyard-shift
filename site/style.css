@@ -196,6 +196,14 @@ pre code { font-size: clamp(13px, 1.8vw, 1rem); }
 .report-picture figcaption { margin-block-start: .25rem; color: var(--soft); }
 .report-links { grid-area: links; align-self: start; display: grid; justify-items: start; }
 
+.roster { inline-size: 100%; border-collapse: collapse; margin-block-start: .75rem; }
+.roster th, .roster td { padding: .5rem 1.25rem .5rem 0; text-align: start; vertical-align: top; }
+.roster thead th { color: var(--soft); font-weight: normal; border-block-end: 1px solid; }
+.roster tbody tr + tr > * { border-block-start: 1px solid var(--hair); }
+.roster tbody th { font-size: 1.3rem; line-height: 1.15; white-space: nowrap; }
+.roster .shift { color: var(--red); white-space: nowrap; }
+.roster td:nth-child(3) { inline-size: 40%; }
+
 .trust-layout {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
@@ -277,6 +285,12 @@ footer {
 }
 
 @media (max-width: 40rem) {
+  .roster thead { position: absolute; clip-path: inset(50%); }
+  .roster tr { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); padding-block: .55rem; }
+  .roster tbody tr + tr { border-block-start: 1px solid var(--hair); }
+  .roster tbody tr > *, .roster tbody tr + tr > * { padding: 0; border: 0; }
+  .roster tbody td:nth-child(n + 3) { grid-column: 2; inline-size: auto; }
+  .roster tbody td:last-child { color: var(--soft); }
   .edition-nav { column-gap: .65rem; }
 
   .results, .report-layout, .trust-layout, .night-notes, .figures {

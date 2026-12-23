@@ -30,7 +30,7 @@
 .clock{font-size:clamp(5.5rem,15vw,14rem);font-weight:bold;line-height:.9;letter-spacing:-.05em;font-variant-numeric:lining-nums tabular-nums;margin-inline-start:-.04em}
 .counts{display:flex;flex-wrap:wrap;gap:.2rem 1.6rem;font-size:1.2rem;margin-block:.4rem 1.3rem}
 .counts b{font-size:1.7rem;font-variant-numeric:lining-nums tabular-nums}
-.log{list-style:none;margin:0;padding:0;font:.86rem/1.65 Consolas,"Liberation Mono",Menlo,monospace}
+.log{list-style:none;margin:0;padding:0;font:clamp(.86rem,1vw,1.1rem)/1.7 Consolas,"Liberation Mono",Menlo,monospace}
 .log li{display:grid;grid-template-columns:5.2rem 5.4rem minmax(0,1fr);gap:.5rem;color:#cbbfaa}
 .log li[hidden]{display:none}
 .log b{font-weight:normal}
@@ -40,7 +40,7 @@
 .paper img{display:block;inline-size:100%;block-size:auto}
 .slot{display:none}
 
-.moving .stage{block-size:620vh}
+.moving .stage{block-size:430vh}
 .moving .scene{position:sticky;inset-block-start:0;block-size:100vh;block-size:100svh;overflow:hidden;display:block;padding-block-end:0}
 .moving .hook,.moving .watch{position:absolute;inset-inline-start:clamp(1rem,4.5vw,4rem)}
 .moving .hook{inset-block-start:clamp(5rem,13vh,8rem);opacity:var(--hook,1);transform:translateY(calc((1 - var(--hook,1))*-3rem))}
@@ -80,36 +80,49 @@
 .live{margin-block-start:clamp(1.4rem,4.4vh,2.8rem)}
 .what{margin-block-start:clamp(1.2rem,3.6vh,2.2rem)}
 @media(max-width:49.99rem){.bar nav{gap:0 .95rem;font-size:.97rem}}
-.moon,.yard{display:none}
+.moon,.sun,.yard{display:none}
+.moving .sun{display:block;position:absolute;inset:0 auto auto 0;border-radius:50%;background:#ffd9a0;z-index:0}
 .moving .moon{display:block;position:absolute;inset:0 auto auto 0;background:url(graves/moon.webp) center/100%;z-index:0}
 .moving .yard{display:block;position:absolute;block-size:0;z-index:0}
 .moving .hook,.moving .watch{z-index:1}
-.yard i{position:absolute;bottom:calc(var(--row)*var(--room)*.315);block-size:calc(var(--room)*.36*var(--tall));aspect-ratio:440/560;background:50% 100%/contain no-repeat;filter:brightness(.3);transition:filter .4s;transform-origin:50% 100%}
+.yard i{position:absolute;bottom:0;block-size:calc(var(--room)*.8*var(--tall));aspect-ratio:440/560;background:50% 100%/contain no-repeat;filter:brightness(.34);transition:filter .6s;transform-origin:50% 100%}
 .yard .dead{filter:brightness(1.12)}
 .yard::after{content:"";position:absolute;inset:auto -1rem 0;block-size:calc(var(--room)*.2);background:url(graves/grass.webp) 0 100%/auto 100% repeat-x;opacity:.8}
 @media(min-width:50rem) and (max-height:43rem){.hook h1{font-size:min(8vw,15vh)}.moving .hook{inset-block-start:4.2rem}.live{margin-block-start:1.1rem}.what{margin-block-start:1rem}.go{margin-block-start:.5rem}}
 @media(max-width:49.99rem){.moving .yard{z-index:0}}
 
-.cemetery{--night:#15110e;--bone:#f4eee0;margin:0;padding:clamp(3rem,8vw,6rem) clamp(1rem,4.5vw,4rem) 0;background:var(--night);color:var(--bone);position:relative}
-.cemetery h2{border:0;padding:0;font-size:clamp(2.6rem,7vw,6.2rem);line-height:.95;letter-spacing:-.045em}
-.cemetery>p{max-inline-size:40rem;font-size:1.15rem}
-.stones{list-style:none;margin:clamp(1.5rem,4vw,3rem) 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:1.6rem .6rem}
-.stones li{position:relative;display:flex;justify-content:center;align-items:end}
-.stones li::after{content:"";position:absolute;inset:auto -.6rem -4px;block-size:3.4rem;background:url(graves/grass.webp) 0 100%/auto 100% repeat-x;pointer-events:none}
-.stones li:nth-child(3n+1)::after{background-position-x:-13rem}.stones li:nth-child(3n+2)::after{background-position-x:-31rem}
-.stones a{box-sizing:border-box;flex:none;inline-size:100%;max-inline-size:18rem;aspect-ratio:440/560;display:flex;flex-direction:column;align-items:center;padding:31% 15% 18% 20%;background:50% 100%/100% no-repeat;color:#0d0b09;text-align:center;text-decoration:none;text-shadow:0 1px 0 #fffb;transform-origin:50% 100%;transition:filter .2s}
-.stones li:nth-child(5n+2) a{rotate:-1.8deg}.stones li:nth-child(7n+3) a{rotate:2.2deg}.stones li:nth-child(6n+5) a{rotate:1.1deg}
-.stones .s1 a{background-image:url(graves/stone-1.webp)}.stones .s2 a{background-image:url(graves/stone-2.webp)}.stones .s3 a{background-image:url(graves/stone-3.webp)}.stones .s4 a{background-image:url(graves/stone-4.webp)}.stones .s5 a{background-image:url(graves/stone-5.webp)}.stones .s6 a{background-image:url(graves/stone-6.webp);padding-block-start:45%}.stones .s7 a{background-image:url(graves/stone-7.webp)}.stones .s8 a{background-image:url(graves/stone-8.webp)}
-.stones .s2 a,.stones .s4 a,.stones .s8 a{padding-block-start:47%}
-.stones a:hover,.stones a:focus-visible{filter:brightness(1.22);color:#15120f}
-.cemetery :focus-visible{outline-color:var(--bone)}
-.stones b{font-size:1.5rem;letter-spacing:-.015em;line-height:1.05;overflow-wrap:normal;hyphens:none}
-.stones span{font-size:1.15rem;line-height:1.25;font-weight:bold}
-.stones .cause{margin-block-start:.45rem}
-.stones code{font-size:.9em;font-weight:bold;white-space:nowrap}
-.cemetery .years{position:relative;margin-block:1.4rem 0;padding-block-end:3.5rem;color:#cbbfaa;font-size:1rem}
-.cemetery .caught{position:sticky;inset-block-end:0;margin:0;max-inline-size:none;min-block-size:3rem;padding-block:.75rem;font-size:1.15rem;background:var(--night)}
-.cemetery .caught:empty{visibility:hidden}
-@media(max-width:49.99rem){.stones{grid-template-columns:repeat(2,1fr)}.cemetery .caught{display:none}}
 .yard i::after{content:"";position:absolute;inset:auto -22% -3%;block-size:26%;background:url(graves/grass.webp) 30% 100%/auto 100% repeat-x}
-@media(max-width:49.99rem){.stones b{font-size:1.12rem}.stones span{font-size:1rem}}
+
+/* The menu must stay on one line on a phone; both pages are linked again further down. */
+@media (max-width: 40rem) {
+  .bar a[href="#night"], .bar a[href^="https:"] { display: none; }
+}
+
+/* Morning: the stones stand on the horizon, and the newspaper lies on the grass below. */
+body{background:#2f3a24}
+html:not(.moving) .stage{background:linear-gradient(#0d0f18,#1b1922 70%,#f0b983)}
+.cemetery{margin:0;background:#2f3a24;color:var(--ink)}
+.dawn{--ground:6rem;background:linear-gradient(#f0b983,#f3dcb8 calc(100% - var(--ground)),#2f3a24 calc(100% - var(--ground)));padding-block-start:clamp(3rem,7vw,6rem)}
+.dawn>*,.all{max-inline-size:80rem;margin-inline:auto;padding-inline:clamp(1rem,3vw,2.25rem)}
+.cemetery h2{border:0;padding:0;font-size:clamp(2.6rem,7vw,6.2rem);line-height:.95;letter-spacing:-.045em}
+.words p{max-inline-size:36rem;font-size:clamp(1.15rem,1.6vw,1.4rem)}
+.stones{list-style:none;margin-block:clamp(1.5rem,4vw,3rem) 0;display:grid;grid-template-columns:repeat(6,1fr);gap:.4rem;position:relative}
+.stones li{margin:0;position:relative}
+.stones li::after{content:"";position:absolute;inset:auto -.6rem -.4rem;block-size:3rem;background:url(graves/grass.webp) 0 100%/auto 100% repeat-x;pointer-events:none}
+.stones li:nth-child(even)::after{background-position-x:-17rem}
+.stones a{box-sizing:border-box;aspect-ratio:440/560;display:flex;flex-direction:column;align-items:center;padding:31% 13% 0 17%;background:50% 100%/100% no-repeat;color:#0d0b09;text-align:center;text-decoration:none;text-shadow:0 1px 0 #fffb;transform-origin:50% 100%;transition:transform .2s}
+.stones li:nth-child(3n+2) a{rotate:-1.6deg}.stones li:nth-child(4n+3) a{rotate:1.8deg}
+.stones .s1 a{background-image:url(graves/stone-1.webp)}.stones .s2 a{background-image:url(graves/stone-2.webp);padding-block-start:50%}.stones .s3 a{background-image:url(graves/stone-3.webp)}.stones .s4 a{background-image:url(graves/stone-4.webp);padding-block-start:46%}.stones .s5 a{background-image:url(graves/stone-5.webp)}.stones .s7 a{background-image:url(graves/stone-7.webp);padding-block-start:38%}
+.stones a:hover{transform:translateY(-6px)}
+.stones b{font-size:clamp(1.05rem,1.55vw,1.45rem);letter-spacing:-.015em;line-height:1.05;overflow-wrap:normal}
+.stones span{font-size:clamp(.95rem,1.15vw,1.12rem);line-height:1.25;font-weight:bold}
+.stones .cause{margin-block-start:.35rem}
+.stones code,.all code{font-size:.9em;white-space:nowrap}
+.all{color:#f4eee0;padding-block:1.6rem 0;font-size:1.1rem}
+.all summary{cursor:pointer;padding-block:.6rem}
+.all summary:focus-visible{outline:2px solid #f4eee0;outline-offset:3px}
+.all ul{columns:3 17rem;padding:.4rem 0 0;list-style:none}
+.edition{background:var(--paper);font-size:1.18rem;margin-block-start:2.4rem}
+body>footer{padding:1rem clamp(1rem,3vw,2.25rem) 2rem;text-align:center;color:#f4eee0}
+@media(max-width:49.99rem){.stones{grid-template-columns:repeat(2,1fr);gap:.8rem .4rem}.stones b{font-size:1.2rem}.stones span{font-size:1.05rem}.stones li:nth-child(n+5){display:none}.dawn{--ground:calc(50vw + 6rem)}.edition{font-size:1.1rem}}
+@media(min-width:80rem){.edition{padding:3.5rem 4rem 2rem;margin-block-end:3rem}}

@@ -8,6 +8,8 @@ A test can run a line of code without noticing when that line is wrong. Graveyar
 
 *The front page from the official night.*
 
+**[Visit the site](https://graveyard-shift-vert.vercel.app/)** · [Read the full report](https://graveyard-shift-vert.vercel.app/official/report-2026-12-21-newspaper.html) · [Try it in 3 minutes](#try-it-in-3-minutes)
+
 **Before you trust it with a repo:**
 
 - **It worked on a real library.** The official night ran on a fork of [date-fns](https://github.com/vidit-16/date-fns).
@@ -15,6 +17,28 @@ A test can run a line of code without noticing when that line is wrong. Graveyar
 - **SonarQube checks every PR separately.** That night, 19 of 19 passed.
 - **Every bug finding has a saved failing run.** You get the test, the command and the output, not just a claim.
 - **It never edits your source and never merges.** You decide what goes in.
+
+## Meet the crew
+
+Seven roles work through the night, one after the other. Three of them use a model: the Writer, the Reviewer, and the Reporter for its wording. The rest is plain code. A "survivor" is a change that your tests missed.
+
+```text
+Scout ──► Analyst ──► Writer ──► Verifier ──► Reviewer ──► Shipper ──► Reporter
+finds      ranks       writes     proves it    a different   one PR per   morning
+survivors  them        one test   by running   model judges  file         report
+```
+
+| Role | Job |
+|---|---|
+| **Scout** | Runs Stryker and collects every change the tests missed. |
+| **Analyst** | Ranks them using SonarQube data and how often each file changes. |
+| **Writer** | Writes one test, or argues that no fair test is possible, or claims the current code has a bug. |
+| **Verifier** | Plain code, no model. The test must pass on the real code and fail on the broken code. |
+| **Reviewer** | A different model from the Writer's. It reads the evidence and can reject it. |
+| **Shipper** | Combines the approved tests for each file, checks them again, opens a PR and waits for SonarQube. |
+| **Reporter** | Writes the report. The numbers always come from code, never from a model. |
+
+The Writer and the Reviewer can't be the same model, and nothing ships without passing both the Verifier and the Reviewer. The crew never merges its own PRs.
 
 ## The official night
 
@@ -63,7 +87,7 @@ A second shift ran from 02:35:08 to 08:45:23 on 23 December 2026. Its numbers ar
 
 - **It remembered.** 42 missed changes that the official night had already settled were skipped, because their source files hadn't changed.
 - **What it did.** It judged 55 missed changes and opened [17 more PRs](https://github.com/vidit-16/date-fns/pulls?q=is%3Apr+head%3Agraveyard-shift%2F2026-12-22). All 17 passed SonarQube, and their tests catch 23 missed changes.
-- **What went wrong.** The Writer's model plan ran out at 07:25, so the crew waited until the shift ended, then shipped the test it had already approved. One review was too long for a Windows command line, so that change was left unfinished. Long reviews are now passed in a file. 136 changes were never reached.
+- **What went wrong.** The Writer's model plan ran out at 07:25, so the crew waited until the shift ended, then shipped the test it had already approved. Three changes were left unfinished, one of them because its review was too long for a Windows command line. Long reviews are now passed in a file. 136 changes were never reached.
 
 Read its [report](runs/report-2026-12-22.md). The log isn't published because it contains a local folder path.
 
@@ -99,24 +123,6 @@ It prints the name of a folder in your temp directory. The report is in `project
 
 ## How the crew works
 
-```text
-Scout ──► Analyst ──► Writer ──► Verifier ──► Reviewer ──► Shipper ──► Reporter
-finds      ranks       writes     proves it    a different   one PR per   morning
-survivors  them        one test   by running   model judges  file         report
-```
-
-| Role | Job |
-|---|---|
-| **Scout** | Runs Stryker and collects every change the tests missed. |
-| **Analyst** | Ranks them using SonarQube data and how often each file changes. |
-| **Writer** | Writes one test, or argues that no fair test is possible, or claims the current code has a bug. |
-| **Verifier** | Plain code, no model. The test must pass on the real code and fail on the broken code. |
-| **Reviewer** | A different model from another provider. It reads the evidence and can reject it. |
-| **Shipper** | Combines the approved tests for each file, checks them again, opens a PR and waits for SonarQube. |
-| **Reporter** | Writes the report. The numbers always come from code, never from a model. |
-
-The Writer and the Reviewer can't be the same model, and nothing ships without passing both the Verifier and the Reviewer. The crew never merges its own PRs.
-
 ### What Omega does here
 
 The crew runs on [Omega](https://www.npmjs.com/package/@future-agi/omega-core) (`@future-agi/omega-core`). Take it away and there is no overnight run:
@@ -135,7 +141,7 @@ The crew runs on [Omega](https://www.npmjs.com/package/@future-agi/omega-core) (
 
 ## Run the real crew
 
-You need [Tirion](https://www.tirioncode.com/docs/quickstart/) on your `PATH`, signed in to [two model providers](https://www.tirioncode.com/docs/providers/).
+You need [Tirion](https://www.tirioncode.com/docs/quickstart/) on your `PATH`, signed in to at least one [model provider](https://www.tirioncode.com/docs/providers/).
 
 1. Copy the settings file: `cp .env.example .env`
 2. Set the two models. They must be different.
