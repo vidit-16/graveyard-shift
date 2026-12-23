@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bug findings from the official run: what holds up</title>
+  <meta name="description" content="Checked 22 December 2026, against the fork at 46ca1d4 (Node 24.19.0).">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Bug findings from the official run: what holds up">
+  <meta property="og:description" content="Checked 22 December 2026, against the fork at 46ca1d4 (Node 24.19.0).">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="edition notes">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <p class="masthead">Graveyard Shift</p>
+      <nav class="edition-nav" aria-label="Main navigation">
+        <a href="index.html">Back to Graveyard Shift</a>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <h1>Bug findings from the official run: what holds up</h1>
+      <p>Checked 22 December 2026, against the fork at <code>46ca1d4</code> (Node 24.19.0). The official log and report from the night of 21 December are unchanged; this note is a later, separate check.</p>
+      <p>The crew recorded <strong>9 findings</strong>: 8 marked "bug" and 1 marked "known upstream". All 9 reproduce when run directly. They are not 9 separate bugs, and they are not all new.</p>
+
+      <section>
+        <h2 id="summary">Summary</h2>
+        <table aria-labelledby="summary">
+          <thead>
+            <tr><th scope="col">Finding</th><th scope="col">Reproduces</th><th scope="col">Upstream</th><th scope="col">How to describe it</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">addBusinessDays</th><td>yes</td><td><a href="https://github.com/date-fns/date-fns/pull/4349">PR #4349</a>, open since 3 Oct, fixes exactly this</td><td>known, found independently</td></tr>
+            <tr><th scope="row">eachHourOfInterval</th><td>yes</td><td><a href="https://github.com/date-fns/date-fns/issues/4452">Issue #4452</a></td><td>known; the crew said so itself</td></tr>
+            <tr><th scope="row">eachMinuteOfInterval</th><td>yes</td><td><a href="https://github.com/date-fns/date-fns/pull/4636">PR #4636</a>, open since 17 Dec, and #4452 (table row 8)</td><td>known, found independently</td></tr>
+            <tr><th scope="row">formatDistance</th><td>yes</td><td>no match found</td><td>same cause as the next one</td></tr>
+            <tr><th scope="row">formatDistanceStrict</th><td>yes</td><td>no match found</td><td>same cause as formatDistance</td></tr>
+            <tr><th scope="row">intlFormatDistance</th><td>yes, but the expected answer is unsettled</td><td>no match found</td><td>wrong output, right answer is a maintainer's call</td></tr>
+            <tr><th scope="row">eachDayOfInterval</th><td>yes</td><td>no match found for this case</td><td>open finding</td></tr>
+            <tr><th scope="row">setMonth</th><td>yes</td><td>related: <a href="https://github.com/date-fns/date-fns/pull/4617">PR #4617</a></td><td>open finding, related work exists</td></tr>
+            <tr><th scope="row">endOfISOWeekYear</th><td>yes</td><td>related: <a href="https://github.com/date-fns/date-fns/pull/4616">PR #4616</a></td><td>open finding, related work exists</td></tr>
+          </tbody>
+        </table>
+        <p><strong>In one line:</strong> 3 are already known upstream. The other 6 come from 5 causes, and 2 of those 5 are close to open upstream work. "No match found" means my searches of issues and pull requests found nothing. It doesn't prove nobody has reported it.</p>
+      </section>
+
+      <section>
+        <h2>Why the crew's report couldn't say this</h2>
+        <p>The upstream check failed all night. With the crew's token, GitHub search answers <code>422 Query must include 'is:issue' or 'is:pull-request'</code>, and the crew sent neither. The report shows "upstream not checked", and the Reviewer had only the target's short list of known issues to go on. That is why eachMinuteOfInterval and addBusinessDays appear as bugs needing attention.</p>
+      </section>
+
+      <section>
+        <h2>Details</h2>
+        <h3>formatDistance and formatDistanceStrict: one cause</h3>
+        <p>Both put the two dates in time order <em>before</em> calling <code>normalizeDates</code>, which takes the first object it is given as the reference time zone. The docs (<code>docs/timeZones.md</code>) say the reference is the caller's first argument.</p>
+        <ul>
+          <li><code>formatDistance(07:05Z in UTC, 06:55Z in New York)</code> on 10 March 2024 gives "about 1 hour". The two are 10 minutes apart.</li>
+          <li><code>formatDistanceStrict</code> over the same clock change gives "2 days" where the first argument's zone gives "1 day".</li>
+        </ul>
+        <p>Test of the shared cause: normalizing in the caller's order first, and sorting afterwards, corrected both. Count this as <strong>one</strong> bug in two functions.</p>
+
+        <h3>intlFormatDistance: wrong output, unsettled answer</h3>
+        <p>The two times are 00:30 and 23:30 on 3 November 2024 in New York. They are exactly 24 hours apart on a 25-hour day, and <strong>both are on the same local date</strong>.</p>
+        <ul>
+          <li>Current output: "this week", or "in 0 weeks" with <code>numeric: "always"</code>. The documented table has no row that gives this.</li>
+          <li>One minute less gives "in 23 hours".</li>
+          <li>The crew's test expects "tomorrow". That follows the "1 day" row, but it is odd for two times on the same date. "In 24 hours" is just as reasonable.</li>
+        </ul>
+        <p>So the output is wrong, but don't claim "tomorrow" is the right answer.</p>
+
+        <h3>eachMinuteOfInterval: not covered by PR #4496</h3>
+        <ul>
+          <li><a href="https://github.com/date-fns/date-fns/pull/4496">PR #4496</a> fixes repeated minutes when the clocks go back. It says it does <strong>not</strong> change "the separate reversed-endpoint alignment issue", which is this finding.</li>
+          <li>PR #4636 does fix this finding. Two earlier attempts, #4220 and #4473, were closed.</li>
+        </ul>
+        <p>Output for a reversed interval ending at 13:00:33 is 13:01:33, 13:00:33. The documented minute starts are 13:02, 13:01, 13:00.</p>
+
+        <h3>addBusinessDays</h3>
+        <p>A <code>UTCDate</code> with a <code>NaN</code> amount returns a plain <code>Date</code>. PR #4349 changes that exact line.</p>
+
+        <h3>eachDayOfInterval</h3>
+        <p>In St. John's on 1 November 2009 the clocks went back at 00:01, from 1 November to 23:01 on 31 October. An interval that starts and ends at 23:30 on 31 October, after the change, returns two days: 31 October and 1 November.</p>
+        <p>Issue #4452 lists other eachDayOfInterval problems, not this one.</p>
+
+        <h3>setMonth</h3>
+        <p>Kiritimati skipped 31 December 1994. Setting 31 October 1994 to December gives 1 December; the last day that existed was 30 December.</p>
+        <p>PR #4617 fixes <code>getDaysInMonth</code> for skipped last days, which is where this starts. With that patch applied, setMonth is <strong>still wrong</strong>: it gives 1 January 1995. Mention #4617 if this is ever reported.</p>
+
+        <h3>endOfISOWeekYear</h3>
+        <p>Norfolk Island's clocks jumped 18 minutes at midnight on 1 January 1951. The function gives the end of ISO year 1950 as 30 December, a day early.</p>
+        <p>PR #4616 changes how small forward jumps resolve. With it applied, <code>getISOWeekYear</code> becomes correct for this date, but endOfISOWeekYear is <strong>still wrong</strong>: it lands on 1 January 1951.</p>
+      </section>
+
+      <section>
+        <h2>Wording to use</h2>
+        <ul>
+          <li>Say: "The crew recorded 9 findings. Three were already known upstream. The other six come from five causes that my search didn't find reported."</li>
+          <li>Don't give a count of "new bugs" anywhere.</li>
+          <li>Nothing has been posted upstream.</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -35,6 +35,33 @@ describe('runner', () => {
     expect(options?.env.GS_STRYKER_REPORT).toBe('path to report');
   });
 
+  it('starts command, repeat and Tirion workers hidden and attached on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (!platform) throw new Error('Missing process platform descriptor');
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const runner = createRunner(stateDir);
+      const command = runner.run(request);
+      child.emit('close', 0, null);
+      await command;
+      const tirion = runner.capture({ ...request, tirionRole: 'writer' });
+      child.emit('close', 0, null);
+      await tirion;
+      if (!runner.repeatTests) throw new Error('Missing repeat worker launcher');
+      const repeats = runner.repeatTests(request.cwd, 'vitest run', 'test.ts');
+      child.stdout.write('{}');
+      child.emit('close', 0, null);
+      await repeats;
+      expect(spawn.mock.calls.map(([, args, options]) => [args[0], options])).toEqual([
+        [expect.stringMatching(/[/\\]command-worker\.js$/), expect.objectContaining({ detached: false, windowsHide: true })],
+        [expect.stringMatching(/[/\\]tirion-worker\.js$/), expect.objectContaining({ detached: false, windowsHide: true })],
+        [expect.stringMatching(/[/\\]repeat-worker\.js$/), expect.objectContaining({ detached: false, windowsHide: true })],
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it('does not clip Git path listings when full stdout is requested', async () => {
     const pending = createRunner(stateDir).run({ ...request, fullStdout: true });
     const listing = 'src/path with spaces.ts\0'.repeat(3000);

@@ -1,0 +1,1086 @@
+Graveyard Shift — night of 2026-12-21 (UTC+05:30)
+00:16:10  system    logins checked: chatgpt ok; claude-plan ok until 08:15
+00:16:10  system    shift started; stop starting survivors at 06:16:10 local time
+00:31:10  system    still working: 0 survivors judged, 0 tests approved, 0 PRs open, 0 mutants killed
+00:43:38  analyst   ranked 276 survivors with SonarQube (vidit-16_date-fns, analysis of 46ca1d4bc114): first up src/parseISO/index.ts (19 code smells, 0 bugs).
+00:44:24  scout → verifier  parseISO 67:7 → false
+00:44:27  verifier  parseISO 67:7 → false -> baseline captured (3s)
+00:44:27  verifier → writer  parseISO 67:7 → false
+00:44:29  writer    parseISO 67:7 → false -> started
+00:46:10  system    still working: 0 survivors judged, 0 tests approved, 0 PRs open, 0 mutants killed
+00:46:22  writer    parseISO 67:7 → false -> test written (113s)
+00:46:22  writer → verifier  parseISO 67:7 → false
+00:48:32  verifier  parseISO 67:7 → false -> accepted (129s)
+00:48:32  verifier → reviewer  parseISO 67:7 → false
+00:48:32  reviewer  parseISO 67:7 → false -> started
+00:49:14  reviewer  parseISO 67:7 → false -> reject (41s)
+00:49:14  scout → verifier  parseISO 67:7 → false
+00:49:17  verifier  parseISO 67:7 → false -> baseline captured (3s)
+00:49:17  verifier → writer  parseISO 67:7 → false
+00:49:17  reviewer → writer  parseISO 67:7 → false
+00:49:18  writer    parseISO 67:7 → false -> started
+00:50:48  writer    parseISO 67:7 → false -> no edit (90s)
+00:50:48  writer → verifier  parseISO 67:7 → false
+00:50:48  verifier  parseISO 67:7 → false -> claim passed to review
+00:50:49  verifier → reviewer  parseISO 67:7 → false
+00:50:49  reviewer  parseISO 67:7 → false -> started
+00:51:40  reviewer  parseISO 67:7 → false -> approve (51s)
+00:51:40  system    parseISO 67:7 → false -> equivalent: With the guard removed, a missing or invalid date still gives a NaN timestamp. The timezone path returns constructFrom(…
+00:51:40  system    proof ledger: 5 entries; latest hash: ce6da856471d
+00:51:40  scout → verifier  parse 420:7 → false
+00:51:44  verifier  parse 420:7 → false -> baseline captured (4s)
+00:51:44  verifier → writer  parse 420:7 → false
+00:51:45  writer    parse 420:7 → false -> started
+00:52:46  writer    parse 420:7 → false -> test written (61s)
+00:52:46  writer → verifier  parse 420:7 → false
+00:55:31  verifier  parse 420:7 → false -> accepted (165s)
+00:55:32  verifier → reviewer  parse 420:7 → false
+00:55:32  reviewer  parse 420:7 → false -> started
+00:56:14  reviewer  parse 420:7 → false -> approve (42s)
+00:56:14  system    parse 420:7 → false -> approved: Tests documented behaviour (YYYY requires useAdditionalWeekYearTokens, otherwise RangeError) with a realistic input, cl…
+00:56:14  system    proof ledger: 8 entries; latest hash: 77f1d74060bd
+00:56:15  system    parse 422:7 → {} -> covered by the test for parse 420:7 → false
+00:56:15  system    parse 423:7 → ; -> covered by the test for parse 420:7 → false
+00:56:15  scout → verifier  formatDistance 120:9 → comparison >= 0
+00:56:18  verifier  formatDistance 120:9 → comparison >= 0 -> baseline captured (3s)
+00:56:18  verifier → writer  formatDistance 120:9 → comparison >= 0
+00:56:19  writer    formatDistance 120:9 → comparison >= 0 -> started
+00:58:06  writer    formatDistance 120:9 → comparison >= 0 -> no edit (107s)
+00:58:06  writer → verifier  formatDistance 120:9 → comparison >= 0
+00:58:44  verifier  formatDistance 120:9 → comparison >= 0 -> claim passed to review (38s)
+00:58:45  verifier → reviewer  formatDistance 120:9 → comparison >= 0
+00:58:45  reviewer  formatDistance 120:9 → comparison >= 0 -> started
+00:59:33  reviewer  formatDistance 120:9 → comparison >= 0 -> bug (48s)
+00:59:33  system    formatDistance 120:9 → comparison >= 0 -> bug: The current code swaps the arguments chronologically before normalizeDates, so the earlier date's zone (New York) becom…
+00:59:33  system    proof ledger: 13 entries; latest hash: 8cad70078436
+00:59:33  scout → verifier  intlFormatDistance 167:7 → true
+00:59:36  verifier  intlFormatDistance 167:7 → true -> baseline captured (3s)
+00:59:36  verifier → writer  intlFormatDistance 167:7 → true
+00:59:38  writer    intlFormatDistance 167:7 → true -> started
+01:00:57  writer    intlFormatDistance 167:7 → true -> no edit (79s)
+01:00:57  writer → verifier  intlFormatDistance 167:7 → true
+01:01:11  system    still working: 5 survivors judged, 1 test approved, 0 PRs open, 0 mutants killed
+01:01:31  verifier  intlFormatDistance 167:7 → true -> claim passed to review (35s)
+01:01:32  verifier → reviewer  intlFormatDistance 167:7 → true
+01:01:32  reviewer  intlFormatDistance 167:7 → true -> started
+01:02:26  reviewer  intlFormatDistance 167:7 → true -> bug (54s)
+01:02:26  system    intlFormatDistance 167:7 → true -> bug: A 24-hour distance within one 25-hour local day skips both the hour and day branches and is formatted as 0 weeks ("this…
+01:02:26  system    proof ledger: 16 entries; latest hash: ee8b430b1bd1
+01:02:26  scout → verifier  format 447:17 → {}
+01:02:29  verifier  format 447:17 → {} -> baseline captured (3s)
+01:02:30  verifier → writer  format 447:17 → {}
+01:02:31  writer    format 447:17 → {} -> started
+01:03:19  writer    format 447:17 → {} -> no edit (48s)
+01:03:19  writer → verifier  format 447:17 → {}
+01:03:19  verifier  format 447:17 → {} -> claim passed to review
+01:03:19  verifier → reviewer  format 447:17 → {}
+01:03:19  reviewer  format 447:17 → {} -> started
+01:03:51  reviewer  format 447:17 → {} -> approve (31s)
+01:03:51  system    format 447:17 → {} -> equivalent: cleanEscapedString is non-exported and its only call site guarantees the input starts with a single quote; /^'([^]*?)'?…
+01:03:51  system    proof ledger: 19 entries; latest hash: fea842d05ee0
+01:03:51  scout → verifier  formatDistanceStrict 144:9 → comparison >= 0
+01:03:54  verifier  formatDistanceStrict 144:9 → comparison >= 0 -> baseline captured (3s)
+01:03:54  verifier → writer  formatDistanceStrict 144:9 → comparison >= 0
+01:03:55  writer    formatDistanceStrict 144:9 → comparison >= 0 -> started
+01:05:41  writer    formatDistanceStrict 144:9 → comparison >= 0 -> no edit (106s)
+01:05:41  writer → verifier  formatDistanceStrict 144:9 → comparison >= 0
+01:06:15  verifier  formatDistanceStrict 144:9 → comparison >= 0 -> claim passed to review (34s)
+01:06:16  verifier → reviewer  formatDistanceStrict 144:9 → comparison >= 0
+01:06:16  reviewer  formatDistanceStrict 144:9 → comparison >= 0 -> started
+01:07:03  reviewer  formatDistanceStrict 144:9 → comparison >= 0 -> bug (47s)
+01:07:03  system    formatDistanceStrict 144:9 → comparison >= 0 -> bug: Current code swaps the arguments before normalizeDates when the first date is later, so the second argument's time zone…
+01:07:03  system    proof ledger: 22 entries; latest hash: c46195e83df2
+01:07:03  scout → verifier  addBusinessDays 54:7 → false
+01:07:06  verifier  addBusinessDays 54:7 → false -> baseline captured (3s)
+01:07:06  verifier → writer  addBusinessDays 54:7 → false
+01:07:07  writer    addBusinessDays 54:7 → false -> started
+01:08:15  writer    addBusinessDays 54:7 → false -> no edit (67s)
+01:08:15  writer → verifier  addBusinessDays 54:7 → false
+01:08:49  verifier  addBusinessDays 54:7 → false -> claim passed to review (35s)
+01:08:50  verifier → reviewer  addBusinessDays 54:7 → false
+01:08:50  reviewer  addBusinessDays 54:7 → false -> started
+01:09:38  reviewer  addBusinessDays 54:7 → false -> bug (47s)
+01:09:38  system    addBusinessDays 54:7 → false -> bug: Line 54 calls constructFrom(options?.in, NaN) without falling back to date, so a UTCDate input with a NaN amount return…
+01:09:38  system    proof ledger: 25 entries; latest hash: f82246f475c4
+01:09:38  scout → verifier  formatISO 85:20 → offset <= 0
+01:09:41  verifier  formatISO 85:20 → offset <= 0 -> baseline captured (3s)
+01:09:41  verifier → writer  formatISO 85:20 → offset <= 0
+01:09:42  writer    formatISO 85:20 → offset <= 0 -> started
+01:10:30  writer    formatISO 85:20 → offset <= 0 -> no edit (48s)
+01:10:31  writer → verifier  formatISO 85:20 → offset <= 0
+01:10:31  verifier  formatISO 85:20 → offset <= 0 -> claim passed to review
+01:10:31  verifier → reviewer  formatISO 85:20 → offset <= 0
+01:10:31  reviewer  formatISO 85:20 → offset <= 0 -> started
+01:11:00  reviewer  formatISO 85:20 → offset <= 0 -> approve (29s)
+01:11:00  system    formatISO 85:20 → offset <= 0 -> equivalent: The const offset is guarded by `offset !== 0`, which excludes both 0 and -0, the only numbers where `< 0` and `<= 0` di…
+01:11:00  system    proof ledger: 28 entries; latest hash: e86bdbcf7218
+01:11:47  reviewer → shipper  parse 420:7 → false
+01:14:18  shipper   parse -> 1 test combined, 3 survivors killed
+01:16:11  system    still working: 10 survivors judged, 1 test approved, 0 PRs open, 0 mutants killed
+01:16:50  shipper   parse -> pushed graveyard-shift/2026-12-21/parse
+01:17:30  shipper   parse -> PR #29 opened, SonarQube passed
+01:17:37  scout → verifier  lightFormat 136:7 → false
+01:17:40  verifier  lightFormat 136:7 → false -> baseline captured (3s)
+01:17:40  verifier → writer  lightFormat 136:7 → false
+01:17:42  writer    lightFormat 136:7 → false -> started
+01:18:28  writer    lightFormat 136:7 → false -> no edit (46s)
+01:18:28  writer → verifier  lightFormat 136:7 → false
+01:18:28  verifier  lightFormat 136:7 → false -> claim passed to review
+01:18:29  verifier → reviewer  lightFormat 136:7 → false
+01:18:29  reviewer  lightFormat 136:7 → false -> started
+01:19:00  reviewer  lightFormat 136:7 → false -> approve (31s)
+01:19:00  system    lightFormat 136:7 → false -> equivalent: cleanEscapedString is module-private and its only call site guarantees a leading single quote; /^'([^]*?)'?$/ matches e…
+01:19:00  system    proof ledger: 32 entries; latest hash: 401fba91b0f5
+01:19:00  scout → verifier  eachDayOfInterval 75:18 → +start >= +end
+01:19:03  verifier  eachDayOfInterval 75:18 → +start >= +end -> baseline captured (3s)
+01:19:03  verifier → writer  eachDayOfInterval 75:18 → +start >= +end
+01:19:04  writer    eachDayOfInterval 75:18 → +start >= +end -> started
+01:20:55  writer    eachDayOfInterval 75:18 → +start >= +end -> test written (111s)
+01:20:55  writer → verifier  eachDayOfInterval 75:18 → +start >= +end
+01:23:21  verifier  eachDayOfInterval 75:18 → +start >= +end -> accepted (146s)
+01:23:22  verifier → reviewer  eachDayOfInterval 75:18 → +start >= +end
+01:23:22  reviewer  eachDayOfInterval 75:18 → +start >= +end -> started
+01:24:05  reviewer  eachDayOfInterval 75:18 → +start >= +end -> reject (42s)
+01:24:05  scout → verifier  eachDayOfInterval 75:18 → +start >= +end
+01:24:08  verifier  eachDayOfInterval 75:18 → +start >= +end -> baseline captured (3s)
+01:24:08  verifier → writer  eachDayOfInterval 75:18 → +start >= +end
+01:24:08  reviewer → writer  eachDayOfInterval 75:18 → +start >= +end
+01:24:09  writer    eachDayOfInterval 75:18 → +start >= +end -> started
+01:25:37  writer    eachDayOfInterval 75:18 → +start >= +end -> no edit (88s)
+01:25:37  writer → verifier  eachDayOfInterval 75:18 → +start >= +end
+01:26:18  verifier  eachDayOfInterval 75:18 → +start >= +end -> claim passed to review (41s)
+01:26:19  verifier → reviewer  eachDayOfInterval 75:18 → +start >= +end
+01:26:19  reviewer  eachDayOfInterval 75:18 → +start >= +end -> started
+01:27:10  reviewer  eachDayOfInterval 75:18 → +start >= +end -> bug (51s)
+01:27:10  system    eachDayOfInterval 75:18 → +start >= +end -> bug: With both endpoints at 23:30 Oct 31 NST (after the 00:01 rollback), the loop compares absolute times, and Nov 1's first…
+01:27:10  system    proof ledger: 37 entries; latest hash: 99328562496e
+01:27:10  scout → verifier  eachHourOfInterval 72:18 → +start >= +end
+01:27:13  verifier  eachHourOfInterval 72:18 → +start >= +end -> baseline captured (3s)
+01:27:13  verifier → writer  eachHourOfInterval 72:18 → +start >= +end
+01:27:14  writer    eachHourOfInterval 72:18 → +start >= +end -> started
+01:28:58  writer    eachHourOfInterval 72:18 → +start >= +end -> no edit (104s)
+01:28:58  writer → verifier  eachHourOfInterval 72:18 → +start >= +end
+01:29:35  verifier  eachHourOfInterval 72:18 → +start >= +end -> claim passed to review (37s)
+01:29:36  verifier → reviewer  eachHourOfInterval 72:18 → +start >= +end
+01:29:36  reviewer  eachHourOfInterval 72:18 → +start >= +end -> started
+01:30:28  reviewer  eachHourOfInterval 72:18 → +start >= +end -> known-upstream (52s)
+01:30:28  system    eachHourOfInterval 72:18 → +start >= +end -> known-upstream: Current code snaps 02:30+11 to the ambiguous 02:00, which resolves to the second occurrence (+08) after endTime and ret…
+01:30:28  system    proof ledger: 40 entries; latest hash: 9d59ae98644c
+01:30:28  scout → verifier  eachMinuteOfInterval 77:18 → +start >= +end
+01:30:31  verifier  eachMinuteOfInterval 77:18 → +start >= +end -> baseline captured (3s)
+01:30:32  verifier → writer  eachMinuteOfInterval 77:18 → +start >= +end
+01:30:33  writer    eachMinuteOfInterval 77:18 → +start >= +end -> started
+01:31:11  system    still working: 13 survivors judged, 1 test approved, 1 PR open, 3 mutants killed
+01:31:59  writer    eachMinuteOfInterval 77:18 → +start >= +end -> no edit (86s)
+01:31:59  writer → verifier  eachMinuteOfInterval 77:18 → +start >= +end
+01:32:33  verifier  eachMinuteOfInterval 77:18 → +start >= +end -> claim passed to review (34s)
+01:32:34  verifier → reviewer  eachMinuteOfInterval 77:18 → +start >= +end
+01:32:34  reviewer  eachMinuteOfInterval 77:18 → +start >= +end -> started
+01:33:16  reviewer  eachMinuteOfInterval 77:18 → +start >= +end -> bug (43s)
+01:33:16  system    eachMinuteOfInterval 77:18 → +start >= +end -> bug: Current code rounds only `start` to the minute; for a reversed interval it steps from the unrounded `end`, so it return…
+01:33:16  system    proof ledger: 43 entries; latest hash: e19208ede11a
+01:33:16  scout → verifier  eachMonthOfInterval 74:18 → +start >= +end
+01:33:20  verifier  eachMonthOfInterval 74:18 → +start >= +end -> baseline captured (3s)
+01:33:20  verifier → writer  eachMonthOfInterval 74:18 → +start >= +end
+01:33:21  writer    eachMonthOfInterval 74:18 → +start >= +end -> started
+01:34:37  writer    eachMonthOfInterval 74:18 → +start >= +end -> test written (76s)
+01:34:37  writer → verifier  eachMonthOfInterval 74:18 → +start >= +end
+01:37:02  verifier  eachMonthOfInterval 74:18 → +start >= +end -> accepted (145s)
+01:37:02  verifier → reviewer  eachMonthOfInterval 74:18 → +start >= +end
+01:37:02  reviewer  eachMonthOfInterval 74:18 → +start >= +end -> started
+01:37:52  reviewer  eachMonthOfInterval 74:18 → +start >= +end -> reject (49s)
+01:37:52  scout → verifier  eachMonthOfInterval 74:18 → +start >= +end
+01:37:55  verifier  eachMonthOfInterval 74:18 → +start >= +end -> baseline captured (3s)
+01:37:55  verifier → writer  eachMonthOfInterval 74:18 → +start >= +end
+01:37:55  reviewer → writer  eachMonthOfInterval 74:18 → +start >= +end
+01:37:56  writer    eachMonthOfInterval 74:18 → +start >= +end -> started
+01:38:42  writer    eachMonthOfInterval 74:18 → +start >= +end -> no edit (46s)
+01:38:42  writer → verifier  eachMonthOfInterval 74:18 → +start >= +end
+01:38:42  verifier  eachMonthOfInterval 74:18 → +start >= +end -> claim passed to review
+01:38:43  verifier → reviewer  eachMonthOfInterval 74:18 → +start >= +end
+01:38:43  reviewer  eachMonthOfInterval 74:18 → +start >= +end -> started
+01:39:23  reviewer  eachMonthOfInterval 74:18 → +start >= +end -> approve (40s)
+01:39:23  system    eachMonthOfInterval 74:18 → +start >= +end -> unrealistic: normalizeDates builds both endpoints with one constructFrom reference (options.in or the first object date), so equal t…
+01:39:23  system    proof ledger: 48 entries; latest hash: 25b1ea8d4a8b
+01:39:23  scout → verifier  eachQuarterOfInterval 75:18 → +start >= +end
+01:39:26  verifier  eachQuarterOfInterval 75:18 → +start >= +end -> baseline captured (3s)
+01:39:26  verifier → writer  eachQuarterOfInterval 75:18 → +start >= +end
+01:39:27  writer    eachQuarterOfInterval 75:18 → +start >= +end -> started
+01:41:09  writer    eachQuarterOfInterval 75:18 → +start >= +end -> test written (102s)
+01:41:09  writer → verifier  eachQuarterOfInterval 75:18 → +start >= +end
+01:43:24  verifier  eachQuarterOfInterval 75:18 → +start >= +end -> accepted (135s)
+01:43:25  verifier → reviewer  eachQuarterOfInterval 75:18 → +start >= +end
+01:43:25  reviewer  eachQuarterOfInterval 75:18 → +start >= +end -> started
+01:44:25  reviewer  eachQuarterOfInterval 75:18 → +start >= +end -> reject (60s)
+01:44:25  scout → verifier  eachQuarterOfInterval 75:18 → +start >= +end
+01:44:28  verifier  eachQuarterOfInterval 75:18 → +start >= +end -> baseline captured (3s)
+01:44:28  verifier → writer  eachQuarterOfInterval 75:18 → +start >= +end
+01:44:28  reviewer → writer  eachQuarterOfInterval 75:18 → +start >= +end
+01:44:30  writer    eachQuarterOfInterval 75:18 → +start >= +end -> started
+01:45:25  writer    eachQuarterOfInterval 75:18 → +start >= +end -> no edit (56s)
+01:45:25  writer → verifier  eachQuarterOfInterval 75:18 → +start >= +end
+01:45:25  verifier  eachQuarterOfInterval 75:18 → +start >= +end -> claim passed to review
+01:45:26  verifier → reviewer  eachQuarterOfInterval 75:18 → +start >= +end
+01:45:26  reviewer  eachQuarterOfInterval 75:18 → +start >= +end -> started
+01:46:07  reviewer  eachQuarterOfInterval 75:18 → +start >= +end -> approve (41s)
+01:46:07  system    eachQuarterOfInterval 75:18 → +start >= +end -> unrealistic: Correct: normalizeDates builds both endpoints from the same context or reference date. Equal instants then share a quar…
+01:46:07  system    proof ledger: 53 entries; latest hash: a1a92d7c898b
+01:46:07  scout → verifier  eachWeekOfInterval 86:18 → +start >= +end
+01:46:10  verifier  eachWeekOfInterval 86:18 → +start >= +end -> baseline captured (3s)
+01:46:11  verifier → writer  eachWeekOfInterval 86:18 → +start >= +end
+01:46:11  system    still working: 16 survivors judged, 1 test approved, 1 PR open, 3 mutants killed
+01:46:12  writer    eachWeekOfInterval 86:18 → +start >= +end -> started
+01:47:45  writer    eachWeekOfInterval 86:18 → +start >= +end -> test written (93s)
+01:47:45  writer → verifier  eachWeekOfInterval 86:18 → +start >= +end
+01:50:11  verifier  eachWeekOfInterval 86:18 → +start >= +end -> accepted (146s)
+01:50:12  verifier → reviewer  eachWeekOfInterval 86:18 → +start >= +end
+01:50:12  reviewer  eachWeekOfInterval 86:18 → +start >= +end -> started
+01:51:05  reviewer  eachWeekOfInterval 86:18 → +start >= +end -> reject (53s)
+01:51:05  scout → verifier  eachWeekOfInterval 86:18 → +start >= +end
+01:51:08  verifier  eachWeekOfInterval 86:18 → +start >= +end -> baseline captured (3s)
+01:51:08  verifier → writer  eachWeekOfInterval 86:18 → +start >= +end
+01:51:08  reviewer → writer  eachWeekOfInterval 86:18 → +start >= +end
+01:51:09  writer    eachWeekOfInterval 86:18 → +start >= +end -> started
+01:52:08  writer    eachWeekOfInterval 86:18 → +start >= +end -> no edit (58s)
+01:52:08  writer → verifier  eachWeekOfInterval 86:18 → +start >= +end
+01:52:08  verifier  eachWeekOfInterval 86:18 → +start >= +end -> claim passed to review
+01:52:08  verifier → reviewer  eachWeekOfInterval 86:18 → +start >= +end
+01:52:08  reviewer  eachWeekOfInterval 86:18 → +start >= +end -> started
+01:52:53  reviewer  eachWeekOfInterval 86:18 → +start >= +end -> approve (45s)
+01:52:53  system    eachWeekOfInterval 86:18 → +start >= +end -> unrealistic: normalizeDates builds both endpoints with the same reference/context, so equal instants give the same startOfWeek. The…
+01:52:53  system    proof ledger: 58 entries; latest hash: caf0512ad002
+01:52:53  scout → verifier  eachYearOfInterval 74:18 → +start >= +end
+01:52:56  verifier  eachYearOfInterval 74:18 → +start >= +end -> baseline captured (3s)
+01:52:56  verifier → writer  eachYearOfInterval 74:18 → +start >= +end
+01:52:57  writer    eachYearOfInterval 74:18 → +start >= +end -> started
+01:54:36  writer    eachYearOfInterval 74:18 → +start >= +end -> test written (99s)
+01:54:36  writer → verifier  eachYearOfInterval 74:18 → +start >= +end
+01:56:37  verifier  eachYearOfInterval 74:18 → +start >= +end -> accepted (121s)
+01:56:38  verifier → reviewer  eachYearOfInterval 74:18 → +start >= +end
+01:56:38  reviewer  eachYearOfInterval 74:18 → +start >= +end -> started
+01:57:25  reviewer  eachYearOfInterval 74:18 → +start >= +end -> reject (47s)
+01:57:25  scout → verifier  eachYearOfInterval 74:18 → +start >= +end
+01:57:28  verifier  eachYearOfInterval 74:18 → +start >= +end -> baseline captured (3s)
+01:57:28  verifier → writer  eachYearOfInterval 74:18 → +start >= +end
+01:57:28  reviewer → writer  eachYearOfInterval 74:18 → +start >= +end
+01:57:29  writer    eachYearOfInterval 74:18 → +start >= +end -> started
+01:58:49  writer    eachYearOfInterval 74:18 → +start >= +end -> no edit (80s)
+01:58:49  writer → verifier  eachYearOfInterval 74:18 → +start >= +end
+01:58:49  verifier  eachYearOfInterval 74:18 → +start >= +end -> claim passed to review
+01:58:50  verifier → reviewer  eachYearOfInterval 74:18 → +start >= +end
+01:58:50  reviewer  eachYearOfInterval 74:18 → +start >= +end -> started
+01:59:30  reviewer  eachYearOfInterval 74:18 → +start >= +end -> approve (39s)
+01:59:30  system    eachYearOfInterval 74:18 → +start >= +end -> unrealistic: normalizeDates rebuilds both endpoints with the same reference (options.in or the first object date), so equal instants…
+01:59:30  system    proof ledger: 63 entries; latest hash: 0517c45afa2a
+01:59:42  scout → verifier  formatRelative 67:5 → (options?.weekSt…
+01:59:45  verifier  formatRelative 67:5 → (options?.weekSt… -> baseline captured (4s)
+01:59:45  verifier → writer  formatRelative 67:5 → (options?.weekSt…
+01:59:46  writer    formatRelative 67:5 → (options?.weekSt… -> started
+02:00:38  writer    formatRelative 67:5 → (options?.weekSt… -> test written (52s)
+02:00:38  writer → verifier  formatRelative 67:5 → (options?.weekSt…
+02:01:11  system    still working: 18 survivors judged, 1 test approved, 1 PR open, 3 mutants killed
+02:02:46  verifier  formatRelative 67:5 → (options?.weekSt… -> accepted (128s)
+02:02:47  verifier → reviewer  formatRelative 67:5 → (options?.weekSt…
+02:02:47  reviewer  formatRelative 67:5 → (options?.weekSt… -> started
+02:03:32  reviewer  formatRelative 67:5 → (options?.weekSt… -> approve (44s)
+02:03:32  system    formatRelative 67:5 → (options?.weekSt… -> approved: Tests documented fallback to locale.options.weekStartsOn (ru=Monday makes Sun Apr 6 the same week as Fri Apr 4 → 'в вос…
+02:03:32  system    proof ledger: 66 entries; latest hash: 82e188aad8cc
+02:03:32  system    formatRelative 67:5 → (options?.weekSt… #2 -> covered by the test for formatRelative 67:5 → (options?.weekSt…
+02:03:32  system    formatRelative 67:5 → (options?.weekSt… #3 -> covered by the test for formatRelative 67:5 → (options?.weekSt…
+02:03:32  system    formatRelative 96:68 → {} -> covered by the test for formatRelative 67:5 → (options?.weekSt…
+02:03:32  scout → verifier  setDefaultOptions 57:9 → true
+02:03:36  verifier  setDefaultOptions 57:9 → true -> baseline captured (4s)
+02:03:36  verifier → writer  setDefaultOptions 57:9 → true
+02:03:37  writer    setDefaultOptions 57:9 → true -> started
+02:04:29  writer    setDefaultOptions 57:9 → true -> no edit (51s)
+02:04:29  writer → verifier  setDefaultOptions 57:9 → true
+02:04:29  verifier  setDefaultOptions 57:9 → true -> claim passed to review
+02:04:30  verifier → reviewer  setDefaultOptions 57:9 → true
+02:04:30  reviewer  setDefaultOptions 57:9 → true -> started
+02:05:11  reviewer  setDefaultOptions 57:9 → true -> approve (42s)
+02:05:11  system    setDefaultOptions 57:9 → true -> unrealistic: Stored defaults are always a fresh {} literal built by setDefaultOptions (or the initial {}), and the public getDefault…
+02:05:11  system    proof ledger: 72 entries; latest hash: c8338f8b053e
+02:05:11  scout → verifier  set 55:13 → -_date
+02:05:14  verifier  set 55:13 → -_date -> baseline captured (3s)
+02:05:14  verifier → writer  set 55:13 → -_date
+02:05:16  writer    set 55:13 → -_date -> started
+02:05:57  writer    set 55:13 → -_date -> no edit (41s)
+02:05:57  writer → verifier  set 55:13 → -_date
+02:05:57  verifier  set 55:13 → -_date -> claim passed to review
+02:05:57  verifier → reviewer  set 55:13 → -_date
+02:05:57  reviewer  set 55:13 → -_date -> started
+02:06:36  reviewer  set 55:13 → -_date -> approve (38s)
+02:06:36  system    set 55:13 → -_date -> unrealistic: _date comes from toDate, so it is a Date. Unary + and - both run the same single number conversion, and negating a numb…
+02:06:36  system    proof ledger: 75 entries; latest hash: 4473ae9120ca
+02:06:36  scout → verifier  addMonths 65:7 → false
+02:06:39  verifier  addMonths 65:7 → false -> baseline captured (3s)
+02:06:39  verifier → writer  addMonths 65:7 → false
+02:06:40  writer    addMonths 65:7 → false -> started
+02:07:57  writer    addMonths 65:7 → false -> test written (77s)
+02:07:57  writer → verifier  addMonths 65:7 → false
+02:10:01  verifier  addMonths 65:7 → false -> accepted (124s)
+02:10:02  verifier → reviewer  addMonths 65:7 → false
+02:10:02  reviewer  addMonths 65:7 → false -> started
+02:10:39  reviewer  addMonths 65:7 → false -> approve (37s)
+02:10:39  system    addMonths 65:7 → false -> approved: The test checks documented intent: the code comment says the zero-amount early return keeps times near the end of DST u…
+02:10:39  system    proof ledger: 78 entries; latest hash: 351942ca1df3
+02:10:39  system    addMonths 65:16 → {} -> covered by the test for addMonths 65:7 → false
+02:10:39  scout → verifier  differenceInBusinessDays 84:16 → diff <= 0
+02:10:42  verifier  differenceInBusinessDays 84:16 → diff <= 0 -> baseline captured (3s)
+02:10:42  verifier → writer  differenceInBusinessDays 84:16 → diff <= 0
+02:10:44  writer    differenceInBusinessDays 84:16 → diff <= 0 -> started
+02:12:22  writer    differenceInBusinessDays 84:16 → diff <= 0 -> no edit (99s)
+02:12:22  writer → verifier  differenceInBusinessDays 84:16 → diff <= 0
+02:12:22  verifier  differenceInBusinessDays 84:16 → diff <= 0 -> claim passed to review
+02:12:23  verifier → reviewer  differenceInBusinessDays 84:16 → diff <= 0
+02:12:23  reviewer  differenceInBusinessDays 84:16 → diff <= 0 -> started
+02:13:15  reviewer  differenceInBusinessDays 84:16 → diff <= 0 -> approve (51s)
+02:13:15  system    differenceInBusinessDays 84:16 → diff <= 0 -> unrealistic: sign only matters inside the loop, which never runs for real same-day inputs when diff is 0. The only way to get diff 0…
+02:13:15  system    proof ledger: 82 entries; latest hash: d9534732bc62
+02:13:15  scout → verifier  differenceInMonths 53:7 → true
+02:13:18  verifier  differenceInMonths 53:7 → true -> baseline captured (3s)
+02:13:18  verifier → writer  differenceInMonths 53:7 → true
+02:13:19  writer    differenceInMonths 53:7 → true -> started
+02:14:03  writer    differenceInMonths 53:7 → true -> test written (44s)
+02:14:03  writer → verifier  differenceInMonths 53:7 → true
+02:16:05  verifier  differenceInMonths 53:7 → true -> accepted (123s)
+02:16:06  verifier → reviewer  differenceInMonths 53:7 → true
+02:16:06  reviewer  differenceInMonths 53:7 → true -> started
+02:16:11  system    still working: 27 survivors judged, 3 tests approved, 1 PR open, 3 mutants killed
+02:16:45  reviewer  differenceInMonths 53:7 → true -> approve (39s)
+02:16:45  system    differenceInMonths 53:7 → true -> approved: Apr 29 to May 28 is less than one full month, so 0 is the documented answer. Real code returns 0; the mutant sets the d…
+02:16:45  system    proof ledger: 85 entries; latest hash: ab587f87c33f
+02:16:45  system    differenceInMonths 53:7 → workingLaterDate… -> covered by the test for differenceInMonths 53:7 → true
+02:16:45  scout → verifier  formatDuration 96:31 → {}
+02:16:48  verifier  formatDuration 96:31 → {} -> baseline captured (3s)
+02:16:48  verifier → writer  formatDuration 96:31 → {}
+02:16:49  writer    formatDuration 96:31 → {} -> started
+02:17:44  writer    formatDuration 96:31 → {} -> no edit (54s)
+02:17:44  writer → verifier  formatDuration 96:31 → {}
+02:17:44  verifier  formatDuration 96:31 → {} -> claim passed to review
+02:17:44  verifier → reviewer  formatDuration 96:31 → {}
+02:17:44  reviewer  formatDuration 96:31 → {} -> started
+02:18:29  reviewer  formatDuration 96:31 → {} -> approve (45s)
+02:18:29  system    formatDuration 96:31 → {} -> unrealistic: formatDistance is a required field of Locale and of Pick<Locale,'formatDistance'> in FormatDurationOptions, so the muta…
+02:18:29  system    proof ledger: 89 entries; latest hash: c825d0eba30b
+02:18:29  scout → verifier  roundToNearestHours 73:26 → true
+02:18:32  verifier  roundToNearestHours 73:26 → true -> baseline captured (3s)
+02:18:33  verifier → writer  roundToNearestHours 73:26 → true
+02:18:34  writer    roundToNearestHours 73:26 → true -> started
+02:19:34  writer    roundToNearestHours 73:26 → true -> no edit (60s)
+02:19:34  writer → verifier  roundToNearestHours 73:26 → true
+02:19:34  verifier  roundToNearestHours 73:26 → true -> claim passed to review
+02:19:35  verifier → reviewer  roundToNearestHours 73:26 → true
+02:19:35  reviewer  roundToNearestHours 73:26 → true -> started
+02:20:29  reviewer  roundToNearestHours 73:26 → true -> reject (54s)
+02:20:29  scout → verifier  roundToNearestHours 73:26 → true
+02:20:32  verifier  roundToNearestHours 73:26 → true -> baseline captured (3s)
+02:20:32  verifier → writer  roundToNearestHours 73:26 → true
+02:20:32  reviewer → writer  roundToNearestHours 73:26 → true
+02:20:33  writer    roundToNearestHours 73:26 → true -> started
+02:21:30  writer    roundToNearestHours 73:26 → true -> test written (57s)
+02:21:30  writer → verifier  roundToNearestHours 73:26 → true
+02:21:31  verifier  roundToNearestHours 73:26 → true -> rejected (diff): The patch adds a test modifier, mock, or suppression. (1s)
+02:21:32  system    roundToNearestHours 73:26 → true -> disputed: The branch is a deliberate guard for out-of-range nearestTo, which plain JS or computed values can realistically pass.…
+02:21:32  system    proof ledger: 93 entries; latest hash: 401095c3de88
+02:22:08  reviewer → shipper  addMonths 65:7 → false
+02:24:18  shipper   addMonths -> 1 test combined, 2 survivors killed
+02:26:27  shipper   addMonths -> pushed graveyard-shift/2026-12-21/addMonths
+02:27:09  shipper   addMonths -> PR #30 opened, SonarQube passed
+02:27:10  reviewer → shipper  differenceInMonths 53:7 → true
+02:29:16  shipper   differenceInMonths -> 1 test combined, 2 survivors killed
+02:31:11  system    still working: 31 survivors judged, 4 tests approved, 2 PRs open, 5 mutants killed
+02:31:26  shipper   differenceInMonths -> pushed graveyard-shift/2026-12-21/differenceInMonths
+02:32:09  shipper   differenceInMonths -> PR #31 opened, SonarQube passed
+02:32:09  reviewer → shipper  formatRelative 67:5 → (options?.weekSt…
+02:34:22  shipper   formatRelative -> 1 test combined, 4 survivors killed
+02:36:35  shipper   formatRelative -> pushed graveyard-shift/2026-12-21/formatRelative
+02:37:34  shipper   formatRelative -> PR #32 opened, SonarQube passed
+02:37:42  scout → verifier  closestTo 88:7 → true
+02:37:45  verifier  closestTo 88:7 → true -> baseline captured (3s)
+02:37:45  verifier → writer  closestTo 88:7 → true
+02:37:46  writer    closestTo 88:7 → true -> started
+02:38:33  writer    closestTo 88:7 → true -> no edit (47s)
+02:38:33  writer → verifier  closestTo 88:7 → true
+02:38:33  verifier  closestTo 88:7 → true -> claim passed to review
+02:38:34  verifier → reviewer  closestTo 88:7 → true
+02:38:34  reviewer  closestTo 88:7 → true -> started
+02:39:14  reviewer  closestTo 88:7 → true -> approve (39s)
+02:39:14  system    closestTo 88:7 → true -> unrealistic: When index is undefined (empty dates array), the mutant returns dates_[undefined], which looks up the property 'undefin…
+02:39:14  system    proof ledger: 99 entries; latest hash: 67e063cabd85
+02:39:14  scout → verifier  eachWeekendOfInterval 76:10
+02:39:17  verifier  eachWeekendOfInterval 76:10 -> baseline captured (3s)
+02:39:17  verifier → writer  eachWeekendOfInterval 76:10
+02:39:18  writer    eachWeekendOfInterval 76:10 -> started
+02:40:08  writer    eachWeekendOfInterval 76:10 -> no edit (50s)
+02:40:08  writer → verifier  eachWeekendOfInterval 76:10
+02:40:08  verifier  eachWeekendOfInterval 76:10 -> claim passed to review
+02:40:08  verifier → reviewer  eachWeekendOfInterval 76:10
+02:40:08  reviewer  eachWeekendOfInterval 76:10 -> started
+02:41:05  reviewer  eachWeekendOfInterval 76:10 -> approve (57s)
+02:41:05  system    eachWeekendOfInterval 76:10 -> equivalent: The extra iteration passes undefined to isWeekend. Through toDate/constructFrom this becomes new Date(undefined), or ne…
+02:41:05  system    proof ledger: 102 entries; latest hash: 1e7c29ef99c9
+02:41:05  scout → verifier  formatRFC3339 78:18 → tzOffset <= 0
+02:41:08  verifier  formatRFC3339 78:18 → tzOffset <= 0 -> baseline captured (3s)
+02:41:09  verifier → writer  formatRFC3339 78:18 → tzOffset <= 0
+02:41:10  writer    formatRFC3339 78:18 → tzOffset <= 0 -> started
+02:41:34  writer    formatRFC3339 78:18 → tzOffset <= 0 -> no edit (24s)
+02:41:34  writer → verifier  formatRFC3339 78:18 → tzOffset <= 0
+02:41:34  verifier  formatRFC3339 78:18 → tzOffset <= 0 -> claim passed to review
+02:41:34  verifier → reviewer  formatRFC3339 78:18 → tzOffset <= 0
+02:41:34  reviewer  formatRFC3339 78:18 → tzOffset <= 0 -> started
+02:42:10  reviewer  formatRFC3339 78:18 → tzOffset <= 0 -> approve (35s)
+02:42:10  system    formatRFC3339 78:18 → tzOffset <= 0 -> equivalent: Line 78 is only reached inside `if (tzOffset !== 0)`, which also excludes -0. For every non-zero number, and for NaN (w…
+02:42:10  system    proof ledger: 105 entries; latest hash: 7091ef5e9bec
+02:42:10  scout → verifier  areIntervalsOverlapping 80:12
+02:42:13  verifier  areIntervalsOverlapping 80:12 -> baseline captured (3s)
+02:42:13  verifier → writer  areIntervalsOverlapping 80:12
+02:42:14  writer    areIntervalsOverlapping 80:12 -> started
+02:42:54  writer    areIntervalsOverlapping 80:12 -> test written (40s)
+02:42:54  writer → verifier  areIntervalsOverlapping 80:12
+02:44:53  verifier  areIntervalsOverlapping 80:12 -> accepted (119s)
+02:44:53  verifier → reviewer  areIntervalsOverlapping 80:12
+02:44:53  reviewer  areIntervalsOverlapping 80:12 -> started
+02:45:33  reviewer  areIntervalsOverlapping 80:12 -> approve (40s)
+02:45:34  system    areIntervalsOverlapping 80:12 -> approved: Tests documented inclusive-adjacency behaviour (left start equals right end) that no existing test covers; the existing…
+02:45:34  system    proof ledger: 108 entries; latest hash: 3bae66ac0cf2
+02:45:34  scout → verifier  max 50:20 → result <= date_
+02:45:37  verifier  max 50:20 → result <= date_ -> baseline captured (3s)
+02:45:37  verifier → writer  max 50:20 → result <= date_
+02:45:38  writer    max 50:20 → result <= date_ -> started
+02:46:11  system    still working: 35 survivors judged, 5 tests approved, 4 PRs open, 11 mutants killed
+02:46:51  writer    max 50:20 → result <= date_ -> test written (73s)
+02:46:51  writer → verifier  max 50:20 → result <= date_
+02:48:50  verifier  max 50:20 → result <= date_ -> accepted (118s)
+02:48:50  verifier → reviewer  max 50:20 → result <= date_
+02:48:50  reviewer  max 50:20 → result <= date_ -> started
+02:49:32  reviewer  max 50:20 → result <= date_ -> reject (42s)
+02:49:32  scout → verifier  max 50:20 → result <= date_
+02:49:35  verifier  max 50:20 → result <= date_ -> baseline captured (3s)
+02:49:35  verifier → writer  max 50:20 → result <= date_
+02:49:35  reviewer → writer  max 50:20 → result <= date_
+02:49:37  writer    max 50:20 → result <= date_ -> started
+02:50:18  writer    max 50:20 → result <= date_ -> no edit (41s)
+02:50:18  writer → verifier  max 50:20 → result <= date_
+02:50:18  verifier  max 50:20 → result <= date_ -> claim passed to review
+02:50:19  verifier → reviewer  max 50:20 → result <= date_
+02:50:19  reviewer  max 50:20 → result <= date_ -> started
+02:51:04  reviewer  max 50:20 → result <= date_ -> approve (45s)
+02:51:04  system    max 50:20 → result <= date_ -> unrealistic: max always returns constructFrom(context, result), where context is fixed by options.in or the first object date and do…
+02:51:04  system    proof ledger: 113 entries; latest hash: 54453ea0b4ac
+02:51:04  scout → verifier  min 50:20 → result >= date_
+02:51:07  verifier  min 50:20 → result >= date_ -> baseline captured (3s)
+02:51:07  verifier → writer  min 50:20 → result >= date_
+02:51:08  writer    min 50:20 → result >= date_ -> started
+02:52:13  writer    min 50:20 → result >= date_ -> test written (64s)
+02:52:13  writer → verifier  min 50:20 → result >= date_
+02:54:11  verifier  min 50:20 → result >= date_ -> accepted (118s)
+02:54:12  verifier → reviewer  min 50:20 → result >= date_
+02:54:12  reviewer  min 50:20 → result >= date_ -> started
+02:54:57  reviewer  min 50:20 → result >= date_ -> reject (45s)
+02:54:57  scout → verifier  min 50:20 → result >= date_
+02:55:00  verifier  min 50:20 → result >= date_ -> baseline captured (3s)
+02:55:00  verifier → writer  min 50:20 → result >= date_
+02:55:00  reviewer → writer  min 50:20 → result >= date_
+02:55:02  writer    min 50:20 → result >= date_ -> started
+02:56:10  writer    min 50:20 → result >= date_ -> no edit (68s)
+02:56:10  writer → verifier  min 50:20 → result >= date_
+02:56:10  verifier  min 50:20 → result >= date_ -> claim passed to review
+02:56:10  verifier → reviewer  min 50:20 → result >= date_
+02:56:10  reviewer  min 50:20 → result >= date_ -> started
+02:56:56  reviewer  min 50:20 → result >= date_ -> approve (45s)
+02:56:56  system    min 50:20 → result >= date_ -> unrealistic: Inputs and output all go through one fixed context, and the result is rebuilt from its time value with constructFrom(co…
+02:56:56  system    proof ledger: 118 entries; latest hash: 87531565fbcb
+02:56:56  scout → verifier  closestIndexTo 50:15 → -date_
+02:56:59  verifier  closestIndexTo 50:15 → -date_ -> baseline captured (3s)
+02:56:59  verifier → writer  closestIndexTo 50:15 → -date_
+02:57:00  writer    closestIndexTo 50:15 → -date_ -> started
+02:57:43  writer    closestIndexTo 50:15 → -date_ -> no edit (43s)
+02:57:43  writer → verifier  closestIndexTo 50:15 → -date_
+02:57:43  verifier  closestIndexTo 50:15 → -date_ -> claim passed to review
+02:57:44  verifier → reviewer  closestIndexTo 50:15 → -date_
+02:57:44  reviewer  closestIndexTo 50:15 → -date_ -> started
+02:58:19  reviewer  closestIndexTo 50:15 → -date_ -> approve (34s)
+02:58:19  system    closestIndexTo 50:15 → -date_ -> equivalent: Unary + and - both convert the Date to a number the same way, and negating a number never changes whether it is NaN, so…
+02:58:19  system    proof ledger: 121 entries; latest hash: b0d1b8f5a6a1
+02:58:19  scout → verifier  formatISO9075 58:53 → ""
+02:58:22  verifier  formatISO9075 58:53 → "" -> baseline captured (3s)
+02:58:22  verifier → writer  formatISO9075 58:53 → ""
+02:58:23  writer    formatISO9075 58:53 → "" -> started
+02:58:55  writer    formatISO9075 58:53 → "" -> no edit (33s)
+02:58:56  writer → verifier  formatISO9075 58:53 → ""
+02:58:56  verifier  formatISO9075 58:53 → "" -> claim passed to review
+02:58:56  verifier → reviewer  formatISO9075 58:53 → ""
+02:58:56  reviewer  formatISO9075 58:53 → "" -> started
+02:59:28  reviewer  formatISO9075 58:53 → "" -> approve (31s)
+02:59:28  system    formatISO9075 58:53 → "" -> equivalent: representation is only used in the !== 'time' and !== 'date' checks (lines 66 and 76). Both 'complete' and '' pass both…
+02:59:28  system    proof ledger: 124 entries; latest hash: e6e2f96f20cc
+03:00:02  reviewer → shipper  areIntervalsOverlapping 80:12
+03:01:11  system    still working: 39 survivors judged, 5 tests approved, 4 PRs open, 11 mutants killed
+03:02:05  shipper   areIntervalsOverlapping -> 1 test combined, 1 survivor killed
+03:04:08  shipper   areIntervalsOverlapping -> pushed graveyard-shift/2026-12-21/areIntervalsOverlapping
+03:04:50  shipper   areIntervalsOverlapping -> PR #33 opened, SonarQube passed
+03:04:57  scout → verifier  getOverlappingDaysInIntervals 56:25
+03:05:00  verifier  getOverlappingDaysInIntervals 56:25 -> baseline captured (3s)
+03:05:00  verifier → writer  getOverlappingDaysInIntervals 56:25
+03:05:01  writer    getOverlappingDaysInIntervals 56:25 -> started
+03:05:59  writer    getOverlappingDaysInIntervals 56:25 -> no edit (58s)
+03:05:59  writer → verifier  getOverlappingDaysInIntervals 56:25
+03:05:59  verifier  getOverlappingDaysInIntervals 56:25 -> claim passed to review
+03:06:00  verifier → reviewer  getOverlappingDaysInIntervals 56:25
+03:06:00  reviewer  getOverlappingDaysInIntervals 56:25 -> started
+03:06:42  reviewer  getOverlappingDaysInIntervals 56:25 -> approve (42s)
+03:06:42  system    getOverlappingDaysInIntervals 56:25 -> unrealistic: With the mutation, the only new case is leftStart === rightEnd. Then overlapLeft and overlapRight are the same instant…
+03:06:42  system    proof ledger: 128 entries; latest hash: 5dabefe47efa
+03:06:42  scout → verifier  getWeekOfMonth 50:7 → false
+03:06:46  verifier  getWeekOfMonth 50:7 → false -> baseline captured (3s)
+03:06:46  verifier → writer  getWeekOfMonth 50:7 → false
+03:06:47  writer    getWeekOfMonth 50:7 → false -> started
+03:08:15  writer    getWeekOfMonth 50:7 → false -> no edit (88s)
+03:08:15  writer → verifier  getWeekOfMonth 50:7 → false
+03:08:15  verifier  getWeekOfMonth 50:7 → false -> claim passed to review
+03:08:16  verifier → reviewer  getWeekOfMonth 50:7 → false
+03:08:16  reviewer  getWeekOfMonth 50:7 → false -> started
+03:08:56  reviewer  getWeekOfMonth 50:7 → false -> approve (40s)
+03:08:56  system    getWeekOfMonth 50:7 → false -> unrealistic: The claim holds: valid dates never trigger the guard, and for invalid dates startOfMonth returns an invalid date withou…
+03:08:56  system    proof ledger: 131 entries; latest hash: 2dbfe8b49d6c
+03:08:56  scout → verifier  setMonth 53:34 → true
+03:09:01  verifier  setMonth 53:34 → true -> baseline captured (4s)
+03:09:01  verifier → writer  setMonth 53:34 → true
+03:09:02  writer    setMonth 53:34 → true -> started
+03:11:07  writer    setMonth 53:34 → true -> no edit (125s)
+03:11:07  writer → verifier  setMonth 53:34 → true
+03:11:47  verifier  setMonth 53:34 → true -> claim passed to review (40s)
+03:11:48  verifier → reviewer  setMonth 53:34 → true
+03:11:48  reviewer  setMonth 53:34 → true -> started
+03:12:40  reviewer  setMonth 53:34 → true -> bug (52s)
+03:12:40  system    setMonth 53:34 → true -> bug: getDaysInMonth asks for the month's last day via setFullYear(y, m+1, 0); in Kiritimati Dec 31 1994 does not exist, so i…
+03:12:40  system    proof ledger: 134 entries; latest hash: e1fd34122136
+03:12:40  scout → verifier  interval 67:13 → -_start
+03:12:44  verifier  interval 67:13 → -_start -> baseline captured (4s)
+03:12:44  verifier → writer  interval 67:13 → -_start
+03:12:45  writer    interval 67:13 → -_start -> started
+03:13:15  writer    interval 67:13 → -_start -> no edit (30s)
+03:13:15  writer → verifier  interval 67:13 → -_start
+03:13:15  verifier  interval 67:13 → -_start -> claim passed to review
+03:13:16  verifier → reviewer  interval 67:13 → -_start
+03:13:16  reviewer  interval 67:13 → -_start -> started
+03:13:56  reviewer  interval 67:13 → -_start -> approve (40s)
+03:13:56  system    interval 67:13 → -_start -> equivalent: _start is always a Date (or Date subclass) from normalizeDates/constructFrom; unary + and - both call ToPrimitive(numbe…
+03:13:56  system    proof ledger: 137 entries; latest hash: 69998f31405b
+03:13:56  scout → verifier  roundToNearestMinutes 67:7 → false
+03:13:59  verifier  roundToNearestMinutes 67:7 → false -> baseline captured (3s)
+03:13:59  verifier → writer  roundToNearestMinutes 67:7 → false
+03:14:00  writer    roundToNearestMinutes 67:7 → false -> started
+03:14:56  writer    roundToNearestMinutes 67:7 → false -> test written (55s)
+03:14:56  writer → verifier  roundToNearestMinutes 67:7 → false
+03:14:56  verifier  roundToNearestMinutes 67:7 → false -> rejected (diff): The patch adds a test modifier, mock, or suppression. (1s)
+03:14:57  scout → verifier  roundToNearestMinutes 67:7 → false
+03:15:00  verifier  roundToNearestMinutes 67:7 → false -> baseline captured (3s)
+03:15:00  verifier → writer  roundToNearestMinutes 67:7 → false
+03:15:01  writer    roundToNearestMinutes 67:7 → false -> started
+03:16:05  writer    roundToNearestMinutes 67:7 → false -> test written (64s)
+03:16:05  writer → verifier  roundToNearestMinutes 67:7 → false
+03:16:11  system    still working: 43 survivors judged, 5 tests approved, 5 PRs open, 12 mutants killed
+03:18:03  verifier  roundToNearestMinutes 67:7 → false -> accepted (118s)
+03:18:04  verifier → reviewer  roundToNearestMinutes 67:7 → false
+03:18:04  reviewer  roundToNearestMinutes 67:7 → false -> started
+03:18:49  reviewer  roundToNearestMinutes 67:7 → false -> approve (45s)
+03:18:49  system    roundToNearestMinutes 67:7 → false -> approved: Tests the intended lower-bound guard (nearestTo < 1 returns Invalid Date), which no existing test covers. 0.5 is a deli…
+03:18:49  system    proof ledger: 141 entries; latest hash: 67b449feddaf
+03:18:49  system    roundToNearestMinutes 67:7 → false #2 -> covered by the test for roundToNearestMinutes 67:7 → false
+03:18:50  system    roundToNearestMinutes 67:7 → nearestTo < 1 &&… -> covered by the test for roundToNearestMinutes 67:7 → false
+03:18:50  scout → verifier  add 91:5 → true
+03:18:53  verifier  add 91:5 → true -> baseline captured (3s)
+03:18:53  verifier → writer  add 91:5 → true
+03:18:54  writer    add 91:5 → true -> started
+03:20:43  writer    add 91:5 → true -> test written (109s)
+03:20:43  writer → verifier  add 91:5 → true
+03:22:44  verifier  add 91:5 → true -> accepted (121s)
+03:22:45  verifier → reviewer  add 91:5 → true
+03:22:45  reviewer  add 91:5 → true -> started
+03:23:36  reviewer  add 91:5 → true -> reject (51s)
+03:23:36  scout → verifier  add 91:5 → true
+03:23:39  verifier  add 91:5 → true -> baseline captured (3s)
+03:23:39  verifier → writer  add 91:5 → true
+03:23:39  reviewer → writer  add 91:5 → true
+03:23:41  writer    add 91:5 → true -> started
+03:24:50  writer    add 91:5 → true -> no edit (70s)
+03:24:50  writer → verifier  add 91:5 → true
+03:24:50  verifier  add 91:5 → true -> claim passed to review
+03:24:51  verifier → reviewer  add 91:5 → true
+03:24:51  reviewer  add 91:5 → true -> started
+03:25:29  reviewer  add 91:5 → true -> reject (38s)
+03:25:29  system    add 91:5 → true -> rejected-by-reviewer: Counterexample: add(validDate, { months: NaN }). The original line skips addMonths because NaN || 0 is falsy and return…
+03:25:29  system    proof ledger: 148 entries; latest hash: 8e0c3018cf1d
+03:25:29  scout → verifier  addDays 65:7 → false
+03:25:32  verifier  addDays 65:7 → false -> baseline captured (3s)
+03:25:32  verifier → writer  addDays 65:7 → false
+03:25:33  writer    addDays 65:7 → false -> started
+03:27:08  writer    addDays 65:7 → false -> test written (95s)
+03:27:09  writer → verifier  addDays 65:7 → false
+03:29:29  verifier  addDays 65:7 → false -> accepted (140s)
+03:29:30  verifier → reviewer  addDays 65:7 → false
+03:29:30  reviewer  addDays 65:7 → false -> started
+03:30:08  reviewer  addDays 65:7 → false -> approve (39s)
+03:30:09  system    addDays 65:7 → false -> approved: Deterministically checks the documented intent of the zero-amount early return (no shift within the repeated DST hour)…
+03:30:09  system    proof ledger: 151 entries; latest hash: a0443bcf4fe9
+03:30:09  scout → verifier  differenceInDays 108:5
+03:30:12  verifier  differenceInDays 108:5 -> baseline captured (3s)
+03:30:12  verifier → writer  differenceInDays 108:5
+03:30:13  writer    differenceInDays 108:5 -> started
+03:31:02  writer    differenceInDays 108:5 -> test written (49s)
+03:31:02  writer → verifier  differenceInDays 108:5
+03:31:11  system    still working: 48 survivors judged, 7 tests approved, 5 PRs open, 12 mutants killed
+03:33:01  verifier  differenceInDays 108:5 -> accepted (119s)
+03:33:01  verifier → reviewer  differenceInDays 108:5
+03:33:01  reviewer  differenceInDays 108:5 -> started
+03:33:46  reviewer  differenceInDays 108:5 -> approve (45s)
+03:33:46  system    differenceInDays 108:5 -> approved: 23h59m apart (4 Sep 12:30 to 5 Sep 12:29) is less than a full day, so 0 is the correct, documented result. Here the min…
+03:33:46  system    proof ledger: 154 entries; latest hash: 35a040af96f6
+03:33:55  system    ship:5 stopped: exit 1: GitHub returned HTTP 503.; retrying in 10s
+03:34:12  system    ship:5 stopped: exit 1: GitHub returned HTTP 503.; retrying in 20s
+03:35:10  reviewer → shipper  addDays 65:7 → false
+03:37:38  shipper   addDays -> 1 test combined, 1 survivor killed
+03:40:07  shipper   addDays -> pushed graveyard-shift/2026-12-21/addDays
+03:40:52  shipper   addDays -> PR #34 opened, SonarQube passed
+03:40:52  reviewer → shipper  differenceInDays 108:5
+03:42:56  shipper   differenceInDays -> 1 test combined, 1 survivor killed
+03:45:01  shipper   differenceInDays -> pushed graveyard-shift/2026-12-21/differenceInDays
+03:45:45  shipper   differenceInDays -> PR #35 opened, SonarQube passed
+03:45:46  reviewer → shipper  roundToNearestMinutes 67:7 → false
+03:46:12  system    still working: 49 survivors judged, 8 tests approved, 7 PRs open, 14 mutants killed
+03:47:50  shipper   roundToNearestMinutes -> 1 test combined, 3 survivors killed
+03:49:56  shipper   roundToNearestMinutes -> pushed graveyard-shift/2026-12-21/roundToNearestMinutes
+03:50:41  shipper   roundToNearestMinutes -> PR #36 opened, SonarQube passed
+03:50:50  scout → verifier  endOfWeek 59:5
+03:50:53  verifier  endOfWeek 59:5 -> baseline captured (3s)
+03:50:53  verifier → writer  endOfWeek 59:5
+03:50:54  writer    endOfWeek 59:5 -> started
+03:51:57  writer    endOfWeek 59:5 -> test written (62s)
+03:51:57  writer → verifier  endOfWeek 59:5
+03:53:57  verifier  endOfWeek 59:5 -> accepted (121s)
+03:53:58  verifier → reviewer  endOfWeek 59:5
+03:53:58  reviewer  endOfWeek 59:5 -> started
+03:54:46  reviewer  endOfWeek 59:5 -> approve (48s)
+03:54:46  system    endOfWeek 59:5 -> approved: Locale.options is optional, so a default locale without options is valid input. The real code falls back to Sunday, whi…
+03:54:46  system    proof ledger: 160 entries; latest hash: 074b02a03c7c
+03:54:46  scout → verifier  getWeekYear 67:5
+03:54:49  verifier  getWeekYear 67:5 -> baseline captured (3s)
+03:54:49  verifier → writer  getWeekYear 67:5
+03:54:50  writer    getWeekYear 67:5 -> started
+03:55:38  writer    getWeekYear 67:5 -> test written (48s)
+03:55:38  writer → verifier  getWeekYear 67:5
+03:57:45  verifier  getWeekYear 67:5 -> accepted (128s)
+03:57:46  verifier → reviewer  getWeekYear 67:5
+03:57:46  reviewer  getWeekYear 67:5 -> started
+03:58:32  reviewer  getWeekYear 67:5 -> approve (46s)
+03:58:32  system    getWeekYear 67:5 -> approved: The locale type is Pick<Locale,'options'> with options optional, so { locale: {} } is valid input. The test checks the…
+03:58:32  system    proof ledger: 163 entries; latest hash: efac246c207d
+03:58:32  scout → verifier  isThisWeek 48:18 → true
+03:58:36  verifier  isThisWeek 48:18 → true -> baseline captured (3s)
+03:58:36  verifier → writer  isThisWeek 48:18 → true
+03:58:37  writer    isThisWeek 48:18 → true -> started
+04:00:07  writer    isThisWeek 48:18 → true -> test written (91s)
+04:00:08  writer → verifier  isThisWeek 48:18 → true
+04:01:11  system    still working: 51 survivors judged, 10 tests approved, 8 PRs open, 17 mutants killed
+04:02:05  verifier  isThisWeek 48:18 → true -> accepted (117s)
+04:02:06  verifier → reviewer  isThisWeek 48:18 → true
+04:02:06  reviewer  isThisWeek 48:18 → true -> started
+04:02:58  reviewer  isThisWeek 48:18 → true -> reject (52s)
+04:02:58  scout → verifier  isThisWeek 48:18 → true
+04:03:01  verifier  isThisWeek 48:18 → true -> baseline captured (3s)
+04:03:01  verifier → writer  isThisWeek 48:18 → true
+04:03:01  reviewer → writer  isThisWeek 48:18 → true
+04:03:02  writer    isThisWeek 48:18 → true -> started
+04:04:21  writer    isThisWeek 48:18 → true -> no edit (78s)
+04:04:21  writer → verifier  isThisWeek 48:18 → true
+04:04:21  verifier  isThisWeek 48:18 → true -> claim passed to review
+04:04:22  verifier → reviewer  isThisWeek 48:18 → true
+04:04:22  reviewer  isThisWeek 48:18 → true -> started
+04:05:02  reviewer  isThisWeek 48:18 → true -> approve (40s)
+04:05:02  system    isThisWeek 48:18 → true -> unrealistic: constructNow(true) still gives a plain Date for Date.now(), and isSameWeek's normalizeDates rebuilds both dates with op…
+04:05:02  system    proof ledger: 168 entries; latest hash: 0e95f3dbdae7
+04:05:02  scout → verifier  parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:05:06  verifier  parseJSON 48:5 → /(\d{4})-(\d{2})… -> baseline captured (3s)
+04:05:06  verifier → writer  parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:05:07  writer    parseJSON 48:5 → /(\d{4})-(\d{2})… -> started
+04:06:06  writer    parseJSON 48:5 → /(\d{4})-(\d{2})… -> test written (59s)
+04:06:06  writer → verifier  parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:08:14  verifier  parseJSON 48:5 → /(\d{4})-(\d{2})… -> accepted (128s)
+04:08:15  verifier → reviewer  parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:08:15  reviewer  parseJSON 48:5 → /(\d{4})-(\d{2})… -> started
+04:08:53  reviewer  parseJSON 48:5 → /(\d{4})-(\d{2})… -> approve (38s)
+04:08:53  system    parseJSON 48:5 → /(\d{4})-(\d{2})… -> approved: Tests the hours-only offset form (+02), which the regex deliberately supports through its optional minutes group and th…
+04:08:53  system    proof ledger: 171 entries; latest hash: a42d7d91243f
+04:08:53  system    parseJSON 48:5 → /(\d{4})-(\d{2})… #2 -> covered by the test for parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:08:53  scout → verifier  startOfWeek 61:5
+04:08:57  verifier  startOfWeek 61:5 -> baseline captured (3s)
+04:08:57  verifier → writer  startOfWeek 61:5
+04:08:58  writer    startOfWeek 61:5 -> started
+04:09:58  writer    startOfWeek 61:5 -> test written (60s)
+04:09:58  writer → verifier  startOfWeek 61:5
+04:12:12  verifier  startOfWeek 61:5 -> accepted (134s)
+04:12:13  verifier → reviewer  startOfWeek 61:5
+04:12:13  reviewer  startOfWeek 61:5 -> started
+04:12:57  reviewer  startOfWeek 61:5 -> approve (44s)
+04:12:57  system    startOfWeek 61:5 -> approved: Locale.options is optional by type, so a default locale without options is valid; the test covers the default-locale fa…
+04:12:57  system    proof ledger: 175 entries; latest hash: e7857344de2c
+04:12:57  scout → verifier  transpose 56:5 → true
+04:13:00  verifier  transpose 56:5 → true -> baseline captured (3s)
+04:13:00  verifier → writer  transpose 56:5 → true
+04:13:01  writer    transpose 56:5 → true -> started
+04:14:05  writer    transpose 56:5 → true -> no edit (64s)
+04:14:05  writer → verifier  transpose 56:5 → true
+04:14:05  verifier  transpose 56:5 → true -> claim passed to review
+04:14:06  verifier → reviewer  transpose 56:5 → true
+04:14:06  reviewer  transpose 56:5 → true -> started
+04:15:03  reviewer  transpose 56:5 → true -> reject (58s)
+04:15:03  scout → verifier  transpose 56:5 → true
+04:15:06  verifier  transpose 56:5 → true -> baseline captured (3s)
+04:15:06  verifier → writer  transpose 56:5 → true
+04:15:06  reviewer → writer  transpose 56:5 → true
+04:15:08  writer    transpose 56:5 → true -> started
+04:16:07  writer    transpose 56:5 → true -> test written (60s)
+04:16:07  writer → verifier  transpose 56:5 → true
+04:16:08  verifier  transpose 56:5 → true -> rejected (diff): The patch adds a test modifier, mock, or suppression. (1s)
+04:16:09  system    transpose 56:5 → true -> disputed: The claim's 'only affects' list is incomplete. With null or undefined as the constructor, the original returns a plain…
+04:16:09  system    proof ledger: 179 entries; latest hash: d8978ebe4b10
+04:16:09  scout → verifier  differenceInCalendarISOWeeks 59:5
+04:16:11  system    still working: 56 survivors judged, 12 tests approved, 8 PRs open, 17 mutants killed
+04:16:12  verifier  differenceInCalendarISOWeeks 59:5 -> baseline captured (3s)
+04:16:12  verifier → writer  differenceInCalendarISOWeeks 59:5
+04:16:13  writer    differenceInCalendarISOWeeks 59:5 -> started
+04:17:06  writer    differenceInCalendarISOWeeks 59:5 -> test written (53s)
+04:17:06  writer → verifier  differenceInCalendarISOWeeks 59:5
+04:19:03  verifier  differenceInCalendarISOWeeks 59:5 -> accepted (116s)
+04:19:04  verifier → reviewer  differenceInCalendarISOWeeks 59:5
+04:19:04  reviewer  differenceInCalendarISOWeeks 59:5 -> started
+04:20:00  reviewer  differenceInCalendarISOWeeks 59:5 -> approve (56s)
+04:20:00  system    differenceInCalendarISOWeeks 59:5 -> approved: The mutant only changes the sign of a zero result (it shifts by at most 28h, under half a week), so a -0 check is the o…
+04:20:00  system    proof ledger: 182 entries; latest hash: dabd46106142
+04:20:00  scout → verifier  endOfISOWeekYear 55:3
+04:20:03  verifier  endOfISOWeekYear 55:3 -> baseline captured (3s)
+04:20:03  verifier → writer  endOfISOWeekYear 55:3
+04:20:04  writer    endOfISOWeekYear 55:3 -> started
+04:21:46  writer    endOfISOWeekYear 55:3 -> no edit (102s)
+04:21:47  writer → verifier  endOfISOWeekYear 55:3
+04:22:25  verifier  endOfISOWeekYear 55:3 -> claim passed to review (38s)
+04:22:25  verifier → reviewer  endOfISOWeekYear 55:3
+04:22:25  reviewer  endOfISOWeekYear 55:3 -> started
+04:23:24  reviewer  endOfISOWeekYear 55:3 -> bug (59s)
+04:23:25  system    endOfISOWeekYear 55:3 -> bug: ISO year 1950 ends Sunday 1950-12-31, but in Pacific/Norfolk the current code returns 1950-12-30T23:59:59.999+11:12, a…
+04:23:25  system    proof ledger: 185 entries; latest hash: 2f57e67c3b64
+04:23:56  reviewer → shipper  differenceInCalendarISOWeeks 59:5
+04:25:58  shipper   differenceInCalendarISOWeeks -> 1 test combined, 1 survivor killed
+04:28:02  shipper   differenceInCalendarISOWeeks -> pushed graveyard-shift/2026-12-21/differenceInCalendarISOWeeks
+04:29:02  shipper   differenceInCalendarISOWeeks -> PR #37 opened, SonarQube passed
+04:29:02  reviewer → shipper  endOfWeek 59:5
+04:31:09  shipper   endOfWeek -> 1 test combined, 1 survivor killed
+04:31:11  system    still working: 58 survivors judged, 13 tests approved, 9 PRs open, 18 mutants killed
+04:33:15  shipper   endOfWeek -> pushed graveyard-shift/2026-12-21/endOfWeek
+04:34:01  shipper   endOfWeek -> PR #38 opened, SonarQube passed
+04:34:01  reviewer → shipper  getWeekYear 67:5
+04:36:09  shipper   getWeekYear -> 1 test combined, 1 survivor killed
+04:38:18  shipper   getWeekYear -> pushed graveyard-shift/2026-12-21/getWeekYear
+04:39:19  shipper   getWeekYear -> PR #39 opened, SonarQube passed
+04:39:19  reviewer → shipper  parseJSON 48:5 → /(\d{4})-(\d{2})…
+04:41:31  shipper   parseJSON -> 1 test combined, 2 survivors killed
+04:43:43  shipper   parseJSON -> pushed graveyard-shift/2026-12-21/parseJSON
+04:44:29  shipper   parseJSON -> PR #40 opened, SonarQube passed
+04:44:29  reviewer → shipper  startOfWeek 61:5
+04:46:12  system    still working: 58 survivors judged, 13 tests approved, 12 PRs open, 22 mutants killed
+04:46:51  shipper   startOfWeek -> 1 test combined, 1 survivor killed
+04:49:13  shipper   startOfWeek -> pushed graveyard-shift/2026-12-21/startOfWeek
+04:50:00  shipper   startOfWeek -> PR #41 opened, SonarQube passed
+04:50:07  scout → verifier  isDate 35:5
+04:50:10  verifier  isDate 35:5 -> baseline captured (3s)
+04:50:10  verifier → writer  isDate 35:5
+04:50:11  writer    isDate 35:5 -> started
+04:51:15  writer    isDate 35:5 -> test written (64s)
+04:51:15  writer → verifier  isDate 35:5
+04:51:16  verifier  isDate 35:5 -> rejected (diff): The patch adds a test modifier. (1s)
+04:51:17  scout → verifier  isDate 35:5
+04:51:20  verifier  isDate 35:5 -> baseline captured (3s)
+04:51:20  verifier → writer  isDate 35:5
+04:51:21  writer    isDate 35:5 -> started
+04:52:22  writer    isDate 35:5 -> test written (61s)
+04:52:22  writer → verifier  isDate 35:5
+04:52:23  verifier  isDate 35:5 -> rejected (diff): A proposed test may not launch or dynamically load code outside the test runner. (1s)
+04:52:24  system    isDate 35:5 -> stubborn
+04:52:24  system    proof ledger: 193 entries; latest hash: 7882af3bc656
+04:52:24  scout → verifier  isExists 29:5 → true
+04:52:27  verifier  isExists 29:5 → true -> baseline captured (3s)
+04:52:27  verifier → writer  isExists 29:5 → true
+04:52:28  writer    isExists 29:5 → true -> started
+04:53:11  writer    isExists 29:5 → true -> test written (42s)
+04:53:11  writer → verifier  isExists 29:5 → true
+04:55:02  verifier  isExists 29:5 → true -> accepted (111s)
+04:55:02  verifier → reviewer  isExists 29:5 → true
+04:55:02  reviewer  isExists 29:5 → true -> started
+04:55:42  reviewer  isExists 29:5 → true -> approve (40s)
+04:55:42  system    isExists 29:5 → true -> approved: isExists(2018, 1.5, 15) builds Feb 15, 2018, so only the month check rejects it; the mutant returns true. No existing t…
+04:55:42  system    proof ledger: 196 entries; latest hash: 8e31bcca7092
+04:55:42  scout → verifier  startOfISOWeekYear 54:3
+04:55:46  verifier  startOfISOWeekYear 54:3 -> baseline captured (3s)
+04:55:46  verifier → writer  startOfISOWeekYear 54:3
+04:55:47  writer    startOfISOWeekYear 54:3 -> started
+04:57:49  writer    startOfISOWeekYear 54:3 -> refused an access request outside its folder (shell); the call did not complete
+04:57:50  writer    startOfISOWeekYear 54:3 -> left unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files. (123s)
+04:57:50  system    startOfISOWeekYear 54:3 -> unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files.
+04:57:50  scout → verifier  getISOWeekYear 40:3
+04:57:53  verifier  getISOWeekYear 40:3 -> baseline captured (3s)
+04:57:53  verifier → writer  getISOWeekYear 40:3
+04:57:54  writer    getISOWeekYear 40:3 -> started
+04:59:56  writer    getISOWeekYear 40:3 -> left unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files. (122s)
+04:59:56  system    getISOWeekYear 40:3 -> unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files.
+04:59:56  scout → verifier  isThisHour 37:18 → true
+05:00:00  verifier  isThisHour 37:18 → true -> baseline captured (3s)
+05:00:00  verifier → writer  isThisHour 37:18 → true
+05:00:01  writer    isThisHour 37:18 → true -> started
+05:01:11  system    still working: 60 survivors judged, 14 tests approved, 13 PRs open, 23 mutants killed
+05:01:33  writer    isThisHour 37:18 → true -> test written (92s)
+05:01:33  writer → verifier  isThisHour 37:18 → true
+05:03:30  verifier  isThisHour 37:18 → true -> accepted (117s)
+05:03:31  verifier → reviewer  isThisHour 37:18 → true
+05:03:31  reviewer  isThisHour 37:18 → true -> started
+05:04:23  reviewer  isThisHour 37:18 → true -> reject (51s)
+05:04:23  scout → verifier  isThisHour 37:18 → true
+05:04:26  verifier  isThisHour 37:18 → true -> baseline captured (3s)
+05:04:26  verifier → writer  isThisHour 37:18 → true
+05:04:26  reviewer → writer  isThisHour 37:18 → true
+05:04:27  writer    isThisHour 37:18 → true -> started
+05:05:59  writer    isThisHour 37:18 → true -> no edit (92s)
+05:05:59  writer → verifier  isThisHour 37:18 → true
+05:05:59  verifier  isThisHour 37:18 → true -> claim passed to review
+05:06:00  verifier → reviewer  isThisHour 37:18 → true
+05:06:00  reviewer  isThisHour 37:18 → true -> started
+05:06:43  reviewer  isThisHour 37:18 → true -> approve (43s)
+05:06:43  system    isThisHour 37:18 → true -> unrealistic: constructNow(true) yields new Date(Date.now()), the same moment as the original; isSameHour's normalizeDates then rebui…
+05:06:43  system    proof ledger: 203 entries; latest hash: 957ece24fe40
+05:06:43  scout → verifier  isThisISOWeek 38:18 → true
+05:06:46  verifier  isThisISOWeek 38:18 → true -> baseline captured (3s)
+05:06:47  verifier → writer  isThisISOWeek 38:18 → true
+05:06:48  writer    isThisISOWeek 38:18 → true -> started
+05:08:06  writer    isThisISOWeek 38:18 → true -> test written (79s)
+05:08:06  writer → verifier  isThisISOWeek 38:18 → true
+05:10:02  verifier  isThisISOWeek 38:18 → true -> accepted (115s)
+05:10:02  verifier → reviewer  isThisISOWeek 38:18 → true
+05:10:02  reviewer  isThisISOWeek 38:18 → true -> started
+05:10:53  reviewer  isThisISOWeek 38:18 → true -> reject (51s)
+05:10:53  scout → verifier  isThisISOWeek 38:18 → true
+05:10:56  verifier  isThisISOWeek 38:18 → true -> baseline captured (3s)
+05:10:56  verifier → writer  isThisISOWeek 38:18 → true
+05:10:56  reviewer → writer  isThisISOWeek 38:18 → true
+05:10:57  writer    isThisISOWeek 38:18 → true -> started
+05:12:30  writer    isThisISOWeek 38:18 → true -> test written (93s)
+05:12:31  writer → verifier  isThisISOWeek 38:18 → true
+05:14:26  verifier  isThisISOWeek 38:18 → true -> accepted (115s)
+05:14:27  verifier → reviewer  isThisISOWeek 38:18 → true
+05:14:27  reviewer  isThisISOWeek 38:18 → true -> started
+05:15:17  reviewer  isThisISOWeek 38:18 → true -> reject (50s)
+05:15:17  system    isThisISOWeek 38:18 → true -> rejected-by-reviewer: The mutant constructNow(true) is observably equivalent: isSameWeek's normalizeDates rebuilds both dates from the first…
+05:15:17  system    proof ledger: 208 entries; latest hash: cd7a299f7701
+05:15:17  scout → verifier  isThisMonth 36:18 → true
+05:15:20  verifier  isThisMonth 36:18 → true -> baseline captured (3s)
+05:15:20  verifier → writer  isThisMonth 36:18 → true
+05:15:22  writer    isThisMonth 36:18 → true -> started
+05:16:12  system    still working: 62 survivors judged, 14 tests approved, 13 PRs open, 23 mutants killed
+05:17:25  writer    isThisMonth 36:18 → true -> test written (124s)
+05:17:25  writer → verifier  isThisMonth 36:18 → true
+05:19:22  verifier  isThisMonth 36:18 → true -> accepted (116s)
+05:19:23  verifier → reviewer  isThisMonth 36:18 → true
+05:19:23  reviewer  isThisMonth 36:18 → true -> started
+05:20:18  reviewer  isThisMonth 36:18 → true -> approve (56s)
+05:20:19  system    isThisMonth 36:18 → true -> approved: Test checks the intended behaviour that options.in is applied to the current date. The existing tz-based test can't cat…
+05:20:19  system    proof ledger: 211 entries; latest hash: ad42516a8bc7
+05:20:19  system    isThisMonth 36:18 → false -> covered by the test for isThisMonth 36:18 → true
+05:20:19  system    isThisMonth 36:18 → options?.in && d… -> covered by the test for isThisMonth 36:18 → true
+05:20:19  scout → verifier  isThisQuarter 36:18 → true
+05:20:22  verifier  isThisQuarter 36:18 → true -> baseline captured (3s)
+05:20:22  verifier → writer  isThisQuarter 36:18 → true
+05:20:23  writer    isThisQuarter 36:18 → true -> started
+05:21:59  writer    isThisQuarter 36:18 → true -> test written (96s)
+05:21:59  writer → verifier  isThisQuarter 36:18 → true
+05:23:55  verifier  isThisQuarter 36:18 → true -> accepted (116s)
+05:23:56  verifier → reviewer  isThisQuarter 36:18 → true
+05:23:56  reviewer  isThisQuarter 36:18 → true -> started
+05:24:47  reviewer  isThisQuarter 36:18 → true -> reject (51s)
+05:24:47  scout → verifier  isThisQuarter 36:18 → true
+05:24:50  verifier  isThisQuarter 36:18 → true -> baseline captured (3s)
+05:24:50  verifier → writer  isThisQuarter 36:18 → true
+05:24:50  reviewer → writer  isThisQuarter 36:18 → true
+05:24:52  writer    isThisQuarter 36:18 → true -> started
+05:26:12  writer    isThisQuarter 36:18 → true -> no edit (80s)
+05:26:12  writer → verifier  isThisQuarter 36:18 → true
+05:26:12  verifier  isThisQuarter 36:18 → true -> claim passed to review
+05:26:12  verifier → reviewer  isThisQuarter 36:18 → true
+05:26:12  reviewer  isThisQuarter 36:18 → true -> started
+05:26:57  reviewer  isThisQuarter 36:18 → true -> approve (44s)
+05:26:57  system    isThisQuarter 36:18 → true -> unrealistic: Correct: with the mutation, now becomes a plain Date, but isSameQuarter's normalizeDates rebuilds both dates with the f…
+05:26:57  system    proof ledger: 218 entries; latest hash: 888f578eb718
+05:27:36  reviewer → shipper  isExists 29:5 → true
+05:29:36  shipper   isExists -> 1 test combined, 1 survivor killed
+05:31:13  system    still working: 66 survivors judged, 15 tests approved, 13 PRs open, 23 mutants killed
+05:31:35  shipper   isExists -> pushed graveyard-shift/2026-12-21/isExists
+05:32:23  shipper   isExists -> PR #42 opened, SonarQube passed
+05:32:23  reviewer → shipper  isThisMonth 36:18 → true
+05:34:25  shipper   isThisMonth -> 1 test combined, 3 survivors killed
+05:36:29  shipper   isThisMonth -> pushed graveyard-shift/2026-12-21/isThisMonth
+05:37:16  shipper   isThisMonth -> PR #43 opened, SonarQube passed
+05:37:27  writer    startOfISOWeekYear 54:3 -> started
+05:39:25  writer    startOfISOWeekYear 54:3 -> left unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files. (118s)
+05:39:25  system    startOfISOWeekYear 54:3 -> unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files.
+05:39:26  writer    getISOWeekYear 40:3 -> started
+05:41:27  writer    getISOWeekYear 40:3 -> left unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files. (121s)
+05:41:27  system    getISOWeekYear 40:3 -> unfinished: Writer stopped early: Tirion reached --max-model-requests without changing files.
+05:41:27  scout → verifier  isThisYear 36:18 → true
+05:41:31  verifier  isThisYear 36:18 → true -> baseline captured (3s)
+05:41:31  verifier → writer  isThisYear 36:18 → true
+05:41:32  writer    isThisYear 36:18 → true -> started
+05:42:11  system    network unavailable; waiting
+05:42:17  system    network restored
+05:43:00  writer    isThisYear 36:18 → true -> test written (88s)
+05:43:00  writer → verifier  isThisYear 36:18 → true
+05:44:56  verifier  isThisYear 36:18 → true -> accepted (116s)
+05:44:57  verifier → reviewer  isThisYear 36:18 → true
+05:44:57  reviewer  isThisYear 36:18 → true -> started
+05:45:55  reviewer  isThisYear 36:18 → true -> reject (58s)
+05:45:55  scout → verifier  isThisYear 36:18 → true
+05:45:58  verifier  isThisYear 36:18 → true -> baseline captured (3s)
+05:45:58  verifier → writer  isThisYear 36:18 → true
+05:45:58  reviewer → writer  isThisYear 36:18 → true
+05:45:59  writer    isThisYear 36:18 → true -> started
+05:46:12  system    still working: 66 survivors judged, 15 tests approved, 15 PRs open, 27 mutants killed
+05:46:50  writer    isThisYear 36:18 → true -> no edit (50s)
+05:46:50  writer → verifier  isThisYear 36:18 → true
+05:46:50  verifier  isThisYear 36:18 → true -> claim passed to review
+05:46:50  verifier → reviewer  isThisYear 36:18 → true
+05:46:50  reviewer  isThisYear 36:18 → true -> started
+05:47:31  reviewer  isThisYear 36:18 → true -> approve (41s)
+05:47:32  system    isThisYear 36:18 → true -> equivalent: isSameYear is called without options, so normalizeDates takes its reference from the first argument, which is always a…
+05:47:32  system    proof ledger: 227 entries; latest hash: 4e25284c4129
+05:47:32  scout → verifier  isToday 36:18 → true
+05:47:35  verifier  isToday 36:18 → true -> baseline captured (3s)
+05:47:35  verifier → writer  isToday 36:18 → true
+05:47:36  writer    isToday 36:18 → true -> started
+05:48:52  writer    isToday 36:18 → true -> test written (76s)
+05:48:52  writer → verifier  isToday 36:18 → true
+05:50:46  verifier  isToday 36:18 → true -> accepted (115s)
+05:50:47  verifier → reviewer  isToday 36:18 → true
+05:50:47  reviewer  isToday 36:18 → true -> started
+05:51:33  reviewer  isToday 36:18 → true -> reject (46s)
+05:51:33  scout → verifier  isToday 36:18 → true
+05:51:36  verifier  isToday 36:18 → true -> baseline captured (3s)
+05:51:36  verifier → writer  isToday 36:18 → true
+05:51:36  reviewer → writer  isToday 36:18 → true
+05:51:37  writer    isToday 36:18 → true -> started
+05:52:53  writer    isToday 36:18 → true -> no edit (75s)
+05:52:53  writer → verifier  isToday 36:18 → true
+05:52:53  verifier  isToday 36:18 → true -> claim passed to review
+05:52:54  verifier → reviewer  isToday 36:18 → true
+05:52:54  reviewer  isToday 36:18 → true -> started
+05:53:43  reviewer  isToday 36:18 → true -> approve (50s)
+05:53:44  system    isToday 36:18 → true -> equivalent: constructNow(true) yields a plain Date of the current instant; isSameDay (called without options) normalizes the second…
+05:53:44  system    proof ledger: 232 entries; latest hash: 0bbe41d79ee1
+05:53:44  scout → verifier  isTomorrow 36:26 → true
+05:53:47  verifier  isTomorrow 36:26 → true -> baseline captured (3s)
+05:53:47  verifier → writer  isTomorrow 36:26 → true
+05:53:48  writer    isTomorrow 36:26 → true -> started
+05:54:50  writer    isTomorrow 36:26 → true -> test written (61s)
+05:54:50  writer → verifier  isTomorrow 36:26 → true
+05:56:46  verifier  isTomorrow 36:26 → true -> accepted (117s)
+05:56:47  verifier → reviewer  isTomorrow 36:26 → true
+05:56:47  reviewer  isTomorrow 36:26 → true -> started
+05:57:39  reviewer  isTomorrow 36:26 → true -> approve (52s)
+05:57:39  system    isTomorrow 36:26 → true -> approved: Tests the intended behaviour that 'tomorrow' is a calendar day in the given timezone across the New York spring-forward…
+05:57:39  system    proof ledger: 235 entries; latest hash: e8aaba1b0ec7
+05:57:39  system    isTomorrow 36:26 → false -> covered by the test for isTomorrow 36:26 → true
+05:57:40  system    isTomorrow 36:26 → options?.in && d… -> covered by the test for isTomorrow 36:26 → true
+05:57:40  scout → verifier  isYesterday 37:26 → true
+05:57:43  verifier  isYesterday 37:26 → true -> baseline captured (3s)
+05:57:43  verifier → writer  isYesterday 37:26 → true
+05:57:44  writer    isYesterday 37:26 → true -> started
+05:58:50  writer    isYesterday 37:26 → true -> test written (66s)
+05:58:50  writer → verifier  isYesterday 37:26 → true
+06:00:47  verifier  isYesterday 37:26 → true -> accepted (117s)
+06:00:48  verifier → reviewer  isYesterday 37:26 → true
+06:00:48  reviewer  isYesterday 37:26 → true -> started
+06:01:12  system    still working: 71 survivors judged, 16 tests approved, 15 PRs open, 27 mutants killed
+06:01:39  reviewer  isYesterday 37:26 → true -> approve (52s)
+06:01:40  system    isYesterday 37:26 → true -> approved: The test checks intended behaviour: with the `in` option, 'yesterday' is counted in that timezone, including across New…
+06:01:40  system    proof ledger: 240 entries; latest hash: fb2c8fe12b69
+06:01:40  system    isYesterday 37:26 → false -> covered by the test for isYesterday 37:26 → true
+06:01:40  system    isYesterday 37:26 → options?.in && d… -> covered by the test for isYesterday 37:26 → true
+06:01:40  scout → verifier  lastDayOfWeek 43:5
+06:01:43  verifier  lastDayOfWeek 43:5 -> baseline captured (3s)
+06:01:43  verifier → writer  lastDayOfWeek 43:5
+06:01:45  writer    lastDayOfWeek 43:5 -> started
+06:02:34  writer    lastDayOfWeek 43:5 -> test written (49s)
+06:02:34  writer → verifier  lastDayOfWeek 43:5
+06:04:34  verifier  lastDayOfWeek 43:5 -> accepted (120s)
+06:04:34  verifier → reviewer  lastDayOfWeek 43:5
+06:04:34  reviewer  lastDayOfWeek 43:5 -> started
+06:05:17  reviewer  lastDayOfWeek 43:5 -> approve (42s)
+06:05:17  system    lastDayOfWeek 43:5 -> approved: Locale.options is optional, so { locale: {} } is a valid input whose intended result is the default week start; the exp…
+06:05:17  system    proof ledger: 245 entries; latest hash: 4c100219f84b
+06:05:17  scout → verifier  setDay 55:5
+06:05:20  verifier  setDay 55:5 -> baseline captured (3s)
+06:05:20  verifier → writer  setDay 55:5
+06:05:22  writer    setDay 55:5 -> started
+06:06:10  writer    setDay 55:5 -> test written (48s)
+06:06:10  writer → verifier  setDay 55:5
+06:08:11  verifier  setDay 55:5 -> accepted (122s)
+06:08:12  verifier → reviewer  setDay 55:5
+06:08:12  reviewer  setDay 55:5 -> started
+06:08:53  reviewer  setDay 55:5 -> approve (41s)
+06:08:53  system    setDay 55:5 -> approved: Locale.options is optional in the types, so `locale: {}` is a valid, realistic input. The test checks the documented fa…
+06:08:53  system    proof ledger: 248 entries; latest hash: 1785ceb8035b
+06:08:53  scout → verifier  setYear 45:13 → -date_
+06:08:56  verifier  setYear 45:13 → -date_ -> baseline captured (3s)
+06:08:57  verifier → writer  setYear 45:13 → -date_
+06:08:58  writer    setYear 45:13 → -date_ -> started
+06:09:53  writer    setYear 45:13 → -date_ -> no edit (56s)
+06:09:53  writer → verifier  setYear 45:13 → -date_
+06:09:53  verifier  setYear 45:13 → -date_ -> claim passed to review
+06:09:54  verifier → reviewer  setYear 45:13 → -date_
+06:09:54  reviewer  setYear 45:13 → -date_ -> started
+06:10:32  reviewer  setYear 45:13 → -date_ -> approve (38s)
+06:10:33  system    setYear 45:13 → -date_ -> unrealistic: Correct: both versions convert date_ the same way (hint 'number', one valueOf call), and negating a number never change…
+06:10:33  system    proof ledger: 251 entries; latest hash: 679781d29ee5
+06:10:33  scout → verifier  getDaysInYear 33:20 → -_date
+06:10:36  verifier  getDaysInYear 33:20 → -_date -> baseline captured (3s)
+06:10:36  verifier → writer  getDaysInYear 33:20 → -_date
+06:10:37  writer    getDaysInYear 33:20 → -_date -> started
+06:11:28  writer    getDaysInYear 33:20 → -_date -> no edit (51s)
+06:11:28  writer → verifier  getDaysInYear 33:20 → -_date
+06:11:28  verifier  getDaysInYear 33:20 → -_date -> claim passed to review
+06:11:29  verifier → reviewer  getDaysInYear 33:20 → -_date
+06:11:29  reviewer  getDaysInYear 33:20 → -_date -> started
+06:12:04  reviewer  getDaysInYear 33:20 → -_date -> approve (35s)
+06:12:05  system    getDaysInYear 33:20 → -_date -> unrealistic: Unary + and - both run ToPrimitive with the number hint and agree on NaN for every Number or Number-coercible value, an…
+06:12:05  system    proof ledger: 254 entries; latest hash: f4e0083603db
+06:12:40  reviewer → shipper  isTomorrow 36:26 → true
+06:14:46  shipper   isTomorrow -> 1 test combined, 3 survivors killed
+06:16:12  system    still working: 78 survivors judged, 19 tests approved, 15 PRs open, 27 mutants killed
+06:16:53  shipper   isTomorrow -> pushed graveyard-shift/2026-12-21/isTomorrow
+06:17:57  shipper   isTomorrow -> PR #44 opened, SonarQube passed
+06:17:57  reviewer → shipper  isYesterday 37:26 → true
+06:20:00  shipper   isYesterday -> 1 test combined, 3 survivors killed
+06:22:19  shipper   isYesterday -> pushed graveyard-shift/2026-12-21/isYesterday
+06:23:08  shipper   isYesterday -> PR #45 opened, SonarQube passed
+06:23:08  reviewer → shipper  lastDayOfWeek 43:5
+06:25:22  shipper   lastDayOfWeek -> 1 test combined, 1 survivor killed
+06:27:28  shipper   lastDayOfWeek -> pushed graveyard-shift/2026-12-21/lastDayOfWeek
+06:28:34  shipper   lastDayOfWeek -> PR #46 opened, SonarQube passed
+06:28:34  reviewer → shipper  setDay 55:5
+06:30:42  shipper   setDay -> 1 test combined, 1 survivor killed
+06:31:12  system    still working: 78 survivors judged, 19 tests approved, 18 PRs open, 34 mutants killed
+06:32:51  shipper   setDay -> pushed graveyard-shift/2026-12-21/setDay
+06:33:41  shipper   setDay -> PR #47 opened, SonarQube passed
+06:33:42  system    writer time: 102.16 min (85 activities)
+06:33:42  system    verifier time: 82.52 min (164 activities)
+06:33:42  system    reviewer time: 57.05 min (76 activities)
+06:33:42  system    shipping time: 97.99 min (19 deliveries)
+06:33:42  system    paused: 0 min; network wait: 0 min
+06:39:15  system    Night over: report-2026-12-21.html written; exit status 0; shift 00:16:10–06:39:15 local (6h 23m 5s); 78 survivors judged, 35 mutants killed, 19 tests approved, 19 PRs.

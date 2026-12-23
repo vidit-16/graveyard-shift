@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteOmegaDurableTaskJournalStore } from '@future-agi/omega-core';
 import { journalRecords, openScoutJournal } from '../journal.js';
+import { ledgerPath, openProofLedger } from '../ledger.js';
 import { ModelInterruption } from '../tirion.js';
 import { collectEvidence } from '../reporter/facts.js';
 import { planCalls } from './limits.js';
@@ -78,9 +79,46 @@ describe('night shift', () => {
   it('finishes an empty night and refuses to re-run a completed shift', async () => {
     expect(await runNight(options, services)).toBe('finished');
     expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
+    expect(existsSync(join(options.stateDir, 'earlier'))).toBe(false);
     expect(messages).toContain('no survivors left to hunt');
     expect(await runNight(options, services)).toBe('already finished');
     expect(jobs).toHaveLength(5);
+  });
+
+  it('passes journaled copies to Hunt after a restart without copying the source again', async () => {
+    const earlier = mkdtempSync(join(tmpdir(), 'gs-night-source-'));
+    try {
+      const ledger = openProofLedger(earlier);
+      ledger.close?.();
+      writeFileSync(join(earlier, 'outcomes.jsonl'), 'first snapshot');
+      const configured = { ...options, earlierStates: [earlier] };
+      services.afterStep = (id) => { if (id === 'start') throw new Error('interrupted'); };
+      await expect(runNight(configured, services)).rejects.toThrow('interrupted');
+      writeFileSync(join(earlier, 'outcomes.jsonl'), 'updated original');
+      delete services.afterStep;
+      await expect(runNight(configured, services)).resolves.toBe('finished');
+      const copy = join(options.stateDir, 'earlier', '1');
+      expect(jobs.find(({ phase }) => phase === 'hunt')?.earlierCopies).toEqual([copy]);
+      expect(readFileSync(join(copy, 'outcomes.jsonl'), 'utf8')).toBe('first snapshot');
+      expect((await journalRecords(options.stateDir, 'earlier-states')).filter(({ status }) => status === 'succeeded')).toHaveLength(1);
+      // A replay must not silently proceed if the completed snapshot has become corrupt.
+      writeFileSync(ledgerPath(copy), 'broken copy');
+      now += 24 * 60 * 60_000;
+      jobs.length = 0;
+      await expect(runNight(configured, services)).rejects.toThrow(/earlier state proof ledger failed its integrity check/i);
+      expect(jobs).toEqual([]);
+    } finally { rmSync(earlier, { recursive: true, force: true }); }
+  });
+
+  it('refuses a corrupt earlier ledger before creating the shift or running any workers', async () => {
+    const earlier = mkdtempSync(join(tmpdir(), 'gs-night-corrupt-'));
+    try {
+      writeFileSync(ledgerPath(earlier), 'not SQLite');
+      await expect(runNight({ ...options, earlierStates: [earlier] }, services)).rejects.toThrow(/earlier state proof ledger failed its integrity check/i);
+      expect(jobs).toEqual([]);
+      expect(await journalRecords(options.stateDir, 'night:demo')).toEqual([]);
+      expect(services.checkLogins).not.toHaveBeenCalled();
+    } finally { rmSync(earlier, { recursive: true, force: true }); }
   });
 
   it('checks logins before recording the start or scanning', async () => {

@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadEnv, parseScoutSettings } from '../config.js';
+import { isEntryPoint } from '../entry.js';
 import { ledgerPath, verifyLedger } from '../ledger.js';
 import { nightLabel } from '../scout/log.js';
 import type { Fetch } from '../shipper/remote.js';
@@ -126,6 +126,6 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd(), fe
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main();
 }

@@ -1,0 +1,116 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runDiscordTest } from './discord-test.js';
+import { sendDiscord } from './discord.js';
+import { makeSnapshot } from './snapshot.js';
+
+vi.mock('./snapshot.js', () => ({ makeSnapshot: vi.fn() }));
+
+const webhook = 'https://discord.com/api/webhooks/123/private-fixture';
+const date = '2026-12-20';
+const attachments = [
+  { name: `graveyard-shift-${date}.png`, type: 'image/png', bytes: Buffer.from('png fixture') },
+  { name: `graveyard-shift-${date}.pdf`, type: 'application/pdf', bytes: Buffer.from('pdf fixture') },
+];
+
+beforeEach(() => { vi.mocked(makeSnapshot).mockReset().mockResolvedValue({ attachments }); });
+afterEach(() => { vi.useRealTimers(); });
+
+function multipart(request: RequestInit | undefined) {
+  const body = request?.body;
+  if (!(body instanceof FormData)) throw new Error('Expected multipart body');
+  return body;
+}
+
+function payload(form: FormData): unknown {
+  const json = form.get('payload_json');
+  if (typeof json !== 'string') throw new Error('Missing JSON payload');
+  return JSON.parse(json) as unknown;
+}
+
+describe('Discord attachments', () => {
+  it.each([400, 413])('retries once with just the message after HTTP %i', async (status) => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const note = vi.fn();
+    await expect(sendDiscord(webhook, 'Test: @everyone', 'report.html', date, fetcher, note)).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const form = multipart(fetcher.mock.calls[0]?.[1]);
+    expect(payload(form)).toEqual({
+      content: 'Test: @everyone', allowed_mentions: { parse: [] }, attachments: attachments.map(({ name }, id) => ({ id, filename: name })),
+    });
+    for (const [id, { name, type, bytes }] of attachments.entries()) {
+      const file = form.get(`files[${String(id)}]`);
+      expect(file).toMatchObject({ name, type });
+      if (!(file instanceof Blob)) throw new Error('Missing attachment');
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+    }
+    const request = fetcher.mock.calls[1]?.[1];
+    expect(request?.body).toBe(JSON.stringify({ content: 'Test: @everyone', allowed_mentions: { parse: [] } }));
+    expect(note.mock.calls).toEqual([[`Discord attachments incomplete: Discord rejected attachments (HTTP ${String(status)})`]]);
+  });
+
+  it('does not retry an unclear response', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    await expect(sendDiscord(webhook, 'Test:', 'report.html', date, fetcher)).resolves.toBe('HTTP 503');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { kind: 'attachment', files: attachments, timeout: 30_000 },
+    { kind: 'text-only', files: [], timeout: 10_000 },
+  ])('bounds $kind sends without retrying or exposing the webhook', async ({ files, timeout }) => {
+    vi.useFakeTimers();
+    vi.mocked(makeSnapshot).mockResolvedValue({ attachments: files });
+    const fetcher = vi.fn<typeof fetch>((_url, request) => new Promise((_resolve, reject) => {
+      request?.signal?.addEventListener('abort', () => { reject(new Error(webhook)); });
+    }));
+    const result = sendDiscord(webhook, 'Test:', 'report.html', date, fetcher);
+    await vi.advanceTimersByTimeAsync(timeout - 1);
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe('timed out');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('discord-test command', () => {
+  let cwd: string;
+  let newest: string;
+  let older: string;
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'gs-discord-cli-test-'));
+    mkdirSync(join(cwd, 'runs'));
+    newest = join(cwd, 'runs', `report-${date}.html`);
+    older = join(cwd, 'runs', 'report-2026-12-19.html');
+    writeFileSync(newest, '<h1>new</h1>');
+    writeFileSync(older, '<h1>old</h1>');
+    utimesSync(older, 100, 100);
+  });
+  afterEach(() => { rmSync(cwd, { recursive: true, force: true }); });
+
+  it('sends a test message for the newest report or an explicit path without creating a journal', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(runDiscordTest([], cwd, webhook, fetcher)).resolves.toBe('Sent.');
+    await expect(runDiscordTest([older], cwd, webhook, fetcher)).resolves.toBe('Sent.');
+    expect(vi.mocked(makeSnapshot).mock.calls).toEqual([[newest, date], [older, '2026-12-19']]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const form = multipart(fetcher.mock.calls[0]?.[1]);
+    expect(payload(form)).toMatchObject({ content: `Test: Graveyard Shift\nReport: report-${date}.html` });
+    expect(readdirSync(cwd)).toEqual(['runs']);
+  });
+
+  it('dry run saves both files without sending or creating a journal', async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const folder = await runDiscordTest(['--dry-run'], cwd, undefined, fetcher);
+    if (!folder) throw new Error('Missing dry-run folder');
+    try {
+      for (const { name, bytes } of attachments) expect(readFileSync(join(folder, name))).toEqual(bytes);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(readdirSync(cwd)).toEqual(['runs']);
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+  });
+});

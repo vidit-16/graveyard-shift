@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import { analysisScores } from '../analyst/index.js';
 import type { PlanRole } from '../crew.js';
 import type { HuntSettings } from '../config.js';
+import { prepareEarlierStates } from '../earlier-states.js';
 import { activity, openScoutJournal, type ScoutJournal } from '../journal.js';
 import { openProofLedger, recordVerdict } from '../ledger.js';
 import { huntMailbox } from '../mailbox.js';
@@ -14,42 +15,23 @@ import { cleanInterruptedReferences, referenceCopies } from '../scout/references
 import { createLog, createNightLog, oneLine, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
 import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
-import { mutationExcerpt, survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
+import { mutationExcerpt, survivorKey, survivorLabels } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
 import { requireStep, type JournaledAttempt, type ReadStep, type RoleLog, type Step } from './attempt.js';
 import type { ReviewCall } from '../reviewer/index.js';
 import { decide } from './decision.js';
+import { earlierRulings } from './rulings.js';
 import { huntIdentity, publishOutcome, type Outcome } from './results.js';
 import { orderCandidates } from './order.js';
+import { loadCandidates } from './candidates.js';
 
-type Candidate = Survivor & { key: string };
-interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[] }
+export { loadCandidates } from './candidates.js';
 
 function candidateIdentity(stepId: string): string {
   if (stepId.startsWith('src/')) return stepId;
   const start = stepId.indexOf(':src/');
   return start < 0 ? '' : stepId.slice(start + 1);
-}
-
-function legacyKey({ file, line, column, mutatorName, replacement }: Survivor): string {
-  return `${file}:${String(line)}:${String(column)}:${mutatorName}:${shortHash(replacement)}`;
-}
-
-export function loadCandidates(stateDir: string, target: string): Summary {
-  const summary = JSON.parse(readFileSync(join(stateDir, 'survivors.json'), 'utf8')) as Summary;
-  if (summary.target !== undefined && summary.target !== target) throw new Error(`survivors.json is for ${summary.target}, not ${target}. Run Scout for ${target}.`);
-  if (summary.sha !== undefined && !commitPattern.test(summary.sha)) throw new Error('Invalid Scout commit in survivors.json.');
-  if (!Array.isArray(summary.survivors)) throw new Error('survivors.json must contain a survivors array.');
-  for (const item of summary.survivors) {
-    if (!item.file.startsWith('src/') || /[\\:,\r\n]/.test(item.file) || posix.normalize(item.file) !== item.file ||
-        [item.line, item.column, item.endLine, item.endColumn].some((value) => !Number.isSafeInteger(value) || value < 1) ||
-        item.endLine < item.line || (item.endLine === item.line && item.endColumn < item.column) ||
-        (item.key !== survivorKey(item) && item.key !== legacyKey(item))) {
-      throw new Error('Invalid survivor path, range, or key in survivors.json.');
-    }
-  }
-  return summary;
 }
 
 function loggedActivity(log: Log, id: string, handler: OmegaDurableTaskStepHandler): OmegaDurableTaskStepDefinition {
@@ -91,6 +73,8 @@ export type Unfinished = { key: string; error?: string; queued?: true };
 export type QueuedPermission = { reason: string; role?: PlanRole };
 export type HuntOptions = { admit?: (key: string) => Promise<boolean>; night?: string; sha?: string; excluded?: ReadonlySet<string>;
   priority?: (key: string, waitingForReview: boolean) => number;
+  showRestart?: boolean;
+  earlierCopies?: readonly string[];
   recordTime?: (sample: import('../night/time.js').Timing) => Promise<void>;
   queuedPermission?: (key: string) => QueuedPermission | undefined;
   onResult?: (key: string, kind: 'finished' | 'technical' | 'timeout' | 'deadline' | 'permission' | 'permission-requeued' | 'request', reason?: string, role?: PlanRole, detail?: string, selected?: HuntSettings['writer']) => Promise<void>;
@@ -128,11 +112,15 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
   const { stateDir, target: name } = settings;
   const log = createLog(projectDir, 'hunt');
   const night = createNightLog(projectDir, options.night, options.night ? name : undefined);
+  const showRestart = options.showRestart ?? !options.night;
   const withReason = (message: string, reason?: string) => reason ? `${message}: ${reason}` : message;
   const start = Date.now();
   log('hunt', 'started', 0);
+  let releaseNight: (() => void) | undefined;
   try {
     mkdirSync(stateDir, { recursive: true });
+    if (!options.earlierCopies && settings.earlierStates?.length) releaseNight = acquireLock(join(stateDir, 'night-owner.sqlite'));
+    const earlierCopies = options.earlierCopies ?? await prepareEarlierStates(stateDir, settings.earlierStates);
     const unlock = acquireLock(join(stateDir, 'hunt-owner.sqlite'));
     try {
       // The same lock guards all command workers, including any orphan of a killed Hunt.
@@ -150,7 +138,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       const logLabel = survivorLabels(summary.survivors, true);
       if (options.sha && summary.sha !== options.sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
       if (summary.survivors.length === 0) {
-        if (!options.night && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
+        if (showRestart && night.resumed) night.write('system', 'picked up again, 0 finished steps kept');
         log('hunt', 'finished', Date.now() - start);
         return [];
       }
@@ -176,11 +164,17 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           history.set(identity, { failures, error: step.error ?? 'Unknown journal failure' });
         }
         // A prompt change can reopen Writer attempts, but does not invalidate coverage at this commit.
-        const survivorKeys = new Set(summary.survivors.map(survivorKey));
+        const survivorsByKey = new Map(summary.survivors.map((item) => [survivorKey(item), item]));
+        function reviewSurvivor(key: string) {
+          const item = survivorsByKey.get(key);
+          // Old Scout summaries have correct positions but truncated excerpts and keys.
+          return !item || key === item.key ? item : { ...item, key,
+            ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+        }
         const priorCoverage = new Map<string, string>();
         for (const id of completedSteps) {
           const key = id.slice(0, id.lastIndexOf(':'));
-          if (!survivorKeys.has(key) || id === huntIdentity(key, promptHash)) continue;
+          if (!survivorsByKey.has(key) || id === huntIdentity(key, promptHash)) continue;
           const prior = await journal.completedResult(id) as Outcome | undefined;
           if (prior?.verdict === 'covered') priorCoverage.set(key, id);
         }
@@ -194,7 +188,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
           if (!completedSteps.has(identity)) unfinished.set(key, { key, ...(previous?.error ? { error: previous.error } : {}) });
           return { item, key, identity, failures: previous?.failures ?? 0, score: scores[key] ?? 0 };
         })).sort((a, b) => ready && options.priority ? options.priority(a.key, ready.has(a.identity)) - options.priority(b.key, ready.has(b.identity)) : 0);
-        if (!options.night && night.resumed) {
+        if (showRestart && night.resumed) {
           const identities = new Set(candidates.map(({ identity }) => identity));
           const setupIds = new Set(setup.map(({ stepId }) => stepId));
           const kept = [...completedSteps].filter((id) => setupIds.has(id) || identities.has(candidateIdentity(id))).length;
@@ -255,9 +249,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               continue;
             }
             if (needsReset) await resetPackage(git, packageDir, true);
-            // Old Scout summaries have correct positions but truncated excerpts and keys.
-            const survivor = key === item.key ? item : { ...item, key,
-              ...mutationExcerpt(readFileSync(join(packageDir, item.file), 'utf8').split(/\r?\n/), item) };
+            const survivor = reviewSurvivor(key) ?? item;
             const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {
               let interruption: ModelInterruption | undefined;
@@ -300,7 +292,8 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               const { diff, ...decision } = await decide({ runner, git, settings, worktree, packagePath: target.packageDir,
                 projectDir, target, survivor, identity, others: candidates.filter((candidate) =>
                   candidate.key !== key && candidate.item.file === item.file && !completedSteps.has(candidate.identity)).map(({ item }) => item),
-                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog,
+                writerTemplate, reviewerTemplate, step, read, handoff, log: roleLog, hasStep: (id) => journal.hasStep(id),
+                earlierRulings: () => earlierRulings(stateDir, name, sha, survivor, reviewSurvivor, earlierCopies),
                 callOptions(role) {
                   const previousStop = retryPermission && (!retryPermission.role || retryPermission.role === role) ? retryPermission.reason : undefined;
                   if (previousStop) retryPermission = undefined;
@@ -403,5 +396,5 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
     log('hunt', 'failed', duration, message);
     night.write('system', withReason('hunt -> failed', message), duration);
     throw error;
-  }
+  } finally { releaseNight?.(); }
 }

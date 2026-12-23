@@ -1,0 +1,80 @@
+Graveyard Shift — Rehearsal — night of 2026-12-22 (UTC+05:30)
+12:59:52  system    logins checked: chatgpt ok; claude-plan ok until 19:59
+12:59:52  system    Rehearsal: shift started; stop starting survivors at 13:24:52 local time
+13:02:09  analyst   Rehearsal. No SonarQube project configured; ranked using Git churn and mutation kind only.
+13:03:43  scout → verifier  set 55:13 → -_date
+13:03:57  verifier  set 55:13 → -_date -> baseline captured (14s)
+13:03:57  verifier → writer  set 55:13 → -_date
+13:04:00  writer    set 55:13 → -_date -> started
+13:05:19  writer    set 55:13 → -_date -> no edit (79s)
+13:05:19  writer → verifier  set 55:13 → -_date
+13:05:19  verifier  set 55:13 → -_date -> claim passed to review
+13:05:20  verifier → reviewer  set 55:13 → -_date
+13:05:20  reviewer  set 55:13 → -_date -> started
+13:06:17  reviewer  set 55:13 → -_date -> approve (57s)
+13:06:17  system    set 55:13 → -_date -> equivalent: _date is always a Date (or Date subclass) from toDate/constructFrom; unary + and - both coerce it with the number hint,…
+13:06:17  system    proof ledger: 3 entries; latest hash: d81b489335be
+13:06:17  scout → verifier  differenceInDays 108:5
+13:06:23  verifier  differenceInDays 108:5 -> baseline captured (6s)
+13:06:23  verifier → writer  differenceInDays 108:5
+13:06:25  writer    differenceInDays 108:5 -> started
+13:07:14  system    restarted after the process stopped (last recorded activity 13:06:25); 32 finished steps kept, none redone
+13:07:29  writer    differenceInDays 108:5 -> started
+13:08:32  writer    differenceInDays 108:5 -> test written (63s)
+13:08:32  writer → verifier  differenceInDays 108:5
+13:11:40  verifier  differenceInDays 108:5 -> accepted (188s)
+13:11:41  verifier → reviewer  differenceInDays 108:5
+13:11:41  reviewer  differenceInDays 108:5 -> started
+13:12:26  reviewer  differenceInDays 108:5 -> approve (45s)
+13:12:26  system    differenceInDays 108:5 -> approved: Checks the documented full-local-day truncation with same-hour times one minute short. Real code returns 0 and the muta…
+13:12:26  system    proof ledger: 6 entries; latest hash: 708aad7ffe1f
+13:12:26  scout → verifier  setDay 55:5
+13:12:34  verifier  setDay 55:5 -> baseline captured (8s)
+13:12:34  verifier → writer  setDay 55:5
+13:12:36  writer    setDay 55:5 -> started
+13:14:34  writer    setDay 55:5 -> test written (119s)
+13:14:35  writer → verifier  setDay 55:5
+13:18:41  verifier  setDay 55:5 -> accepted (247s)
+13:18:43  verifier → reviewer  setDay 55:5
+13:18:43  reviewer  setDay 55:5 -> started
+13:19:37  reviewer  setDay 55:5 -> approve (54s)
+13:19:37  system    setDay 55:5 -> approved: Locale.options is optional by type and Sunday is the documented default week start, so falling back for locale: {} is i…
+13:19:37  system    proof ledger: 9 entries; latest hash: 2a02626d6eb3
+13:19:37  scout → verifier  setYear 45:13 → -date_
+13:19:46  verifier  setYear 45:13 → -date_ -> baseline captured (8s)
+13:19:46  verifier → writer  setYear 45:13 → -date_
+13:19:48  writer    setYear 45:13 → -date_ -> started
+13:20:56  writer    setYear 45:13 → -date_ -> no edit (68s)
+13:20:56  writer → verifier  setYear 45:13 → -date_
+13:20:56  verifier  setYear 45:13 → -date_ -> claim passed to review
+13:20:57  verifier → reviewer  setYear 45:13 → -date_
+13:20:57  reviewer  setYear 45:13 → -date_ -> started
+13:21:55  reviewer  setYear 45:13 → -date_ -> approve (58s)
+13:21:55  system    setYear 45:13 → -date_ -> unrealistic: toDate yields a Date whose numeric value is NaN under unary minus exactly when it is NaN under unary plus, with identic…
+13:21:55  system    proof ledger: 12 entries; latest hash: 08b542ab3d18
+13:21:55  scout → verifier  differenceInDays 109:5
+13:22:02  verifier  differenceInDays 109:5 -> baseline captured (7s)
+13:22:02  verifier → writer  differenceInDays 109:5
+13:22:04  writer    differenceInDays 109:5 -> started
+13:22:15  system    still working: 4 survivors judged, 2 tests approved, 0 PRs open, 0 mutants killed
+13:23:12  writer    differenceInDays 109:5 -> test written (68s)
+13:23:12  writer → verifier  differenceInDays 109:5
+13:27:28  verifier  differenceInDays 109:5 -> accepted (256s)
+13:27:30  verifier → reviewer  differenceInDays 109:5
+13:27:30  reviewer  differenceInDays 109:5 -> started
+13:27:38  reviewer  differenceInDays 109:5 -> left unfinished: night deadline reached (8s)
+13:28:48  reviewer → shipper  differenceInDays 108:5
+13:31:03  shipper   differenceInDays -> 1 test combined, 1 survivor killed
+13:33:14  shipper   differenceInDays -> pushed graveyard-shift/2026-12-22/differenceInDays
+13:33:15  shipper   differenceInDays -> local PR opened, SonarQube not run
+13:33:15  reviewer → shipper  setDay 55:5
+13:35:29  shipper   setDay -> 1 test combined, 1 survivor killed
+13:37:15  system    still working: 4 survivors judged, 2 tests approved, 1 PR open, 1 mutant killed
+13:37:44  shipper   setDay -> pushed graveyard-shift/2026-12-22/setDay
+13:37:44  shipper   setDay -> local PR opened, SonarQube not run
+13:37:45  system    writer time: 6.61 min (5 activities)
+13:37:45  system    verifier time: 12.24 min (10 activities)
+13:37:45  system    reviewer time: 3.69 min (5 activities)
+13:37:45  system    shipping time: 8.93 min (2 deliveries)
+13:37:45  system    paused: 0 min; network wait: 0 min
+13:39:17  system    Night over: report-2026-12-22-drill.html written; exit status 0; shift 12:59:52–13:39:17 local (0h 39m 24s); 4 survivors judged, 2 mutants killed, 2 tests approved, 2 PRs.

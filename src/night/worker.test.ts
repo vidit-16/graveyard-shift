@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import type { HuntOptions } from '../hunt/index.js';
 import type { ModelSettings } from '../config.js';
+import { summarizeSurvivors } from '../scout/survivors.js';
+import { fixtureRunner, git, mutant } from '../shipper/fixture.test-support.js';
 import type { ShipOptions } from '../shipper/index.js';
 import type { Job, Phase } from './index.js';
 import { chatgptSignOut } from './login.test-support.js';
@@ -14,6 +16,7 @@ import { parseNightSettings, type NightSettings } from './settings.js';
 const boundary = vi.hoisted(() => ({ settings: vi.fn(), scout: vi.fn(), candidates: vi.fn(), hunt: vi.fn(), ship: vi.fn(), analyst: vi.fn(), report: vi.fn() }));
 vi.mock('./settings.js', async (load) => ({ ...await load<typeof import('./settings.js')>(), loadNightSettings: boundary.settings }));
 vi.mock('../scout/index.js', () => ({ runScout: boundary.scout }));
+vi.mock('../scout/runner.js', async (load) => ({ ...await load<typeof import('../scout/runner.js')>(), createRunner: () => fixtureRunner() }));
 vi.mock('../hunt/index.js', () => ({ runHunt: boundary.hunt, loadCandidates: boundary.candidates }));
 vi.mock('../shipper/index.js', () => ({ runShip: boundary.ship }));
 vi.mock('../analyst/index.js', () => ({ runAnalyst: boundary.analyst }));
@@ -54,11 +57,11 @@ const logs = () => readdirSync(join(dir, 'runs')).map((name) => readFileSync(joi
 
 const getExitCode = () => process.exitCode;
 
-async function worker(phase: Phase, id: string = phase) {
+async function worker(phase: Phase, id: string = phase, earlierCopies?: string[]) {
   const argv = process.argv;
   const exit = process.exitCode;
   try {
-    process.argv = [process.execPath, 'worker.js', JSON.stringify({ phase, id, limit: 4, shift }), String(process.pid)];
+    process.argv = [process.execPath, 'worker.js', JSON.stringify({ phase, id, limit: 4, shift, earlierCopies }), String(process.pid)];
     process.exitCode = undefined;
     vi.resetModules();
     await import('./worker.js');
@@ -88,6 +91,31 @@ it('journals each phase once and runs no Hunt or Analyst without a completed sca
     expect(await scout.completedResult('scout')).toEqual({ sha: 'scanned', batchIds: [] });
     expect(await scout.completedResult('analyst')).toEqual({ note: 'ranked' });
   } finally { scout.close(); }
+}, 30_000);
+
+it('passes the journaled exclusions to Hunt on each round with earlier copies', async () => {
+  const clone = join(dir, 'work', 'fixture', 'scout');
+  const copy = join(dir, 'earlier');
+  mkdirSync(join(clone, 'src/add'), { recursive: true });
+  mkdirSync(copy);
+  writeFileSync(join(clone, 'src/add/index.ts'), 'a + b\n');
+  await git(['init', '--quiet'], clone);
+  await git(['add', '--', '.'], clone);
+  await git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--quiet', '-m', 'Scan'], clone);
+  const sha = (await git(['rev-parse', 'HEAD'], clone)).trim();
+  const survivors = summarizeSurvivors([mutant(1)]);
+  const key = survivors[0]?.key;
+  const summary = JSON.stringify({ target: 'fixture', sha, survivors });
+  writeFileSync(join(dir, 'survivors.json'), summary);
+  writeFileSync(join(copy, 'survivors.json'), summary);
+  writeFileSync(join(copy, 'outcomes.jsonl'), JSON.stringify({ target: 'fixture', sha, key, verdict: 'equivalent' }));
+  boundary.candidates.mockReturnValue({ sha, survivors });
+  expect(await worker('scout')).toBeUndefined();
+  expect(await worker('hunt', 'hunt:1', [copy])).toBeUndefined();
+  rmSync(copy, { recursive: true });
+  expect(await worker('hunt', 'hunt:2', [copy])).toBeUndefined();
+  expect(boundary.hunt.mock.calls.map((call) => (call[5] as HuntOptions).excluded)).toEqual([new Set([key]), new Set([key])]);
+  expect(logs().match(/system +1 survivor skipped: settled by the earlier night/g)).toHaveLength(1);
 }, 30_000);
 
 it('records ChatGPT sign-in separately, passes the recheck time to the parent, and ships independently', async () => {

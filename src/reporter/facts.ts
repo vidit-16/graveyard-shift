@@ -12,6 +12,7 @@ import type { PriorCoverage } from '../night/coverage.js';
 import type { PhaseResult, Shift } from '../night/index.js';
 import { pauseHistory, type ModelCall, type Pause } from '../night/limits.js';
 import { admissionMarker, resultMarker, type SurvivorResult } from '../night/queue.js';
+import { settledBreakdown, settledStep, type SettledSurvivors } from '../night/settled.js';
 import { survivorKey, survivorLabels, type Survivor } from '../scout/survivors.js';
 import type { ShipResult } from '../shipper/index.js';
 import type { KnownIssue } from '../scout/target.js';
@@ -261,14 +262,17 @@ function shipAccess(night: Row[], ship: Row[], shift: Shift): AccountSignal[] {
 }
 
 export type Evidence = Awaited<ReturnType<typeof collectEvidence>>;
-export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes'> & {
+type ReportHole = Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
+  Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string };
+export type DemoApproval = { preview: string; titles: string[]; holes: (ReportHole & { functionName?: string })[] };
+export type Facts = Omit<Evidence, 'calls' | 'shipping' | 'incidents' | 'holes' | 'outcomes' | 'waitingReviews' | 'next' | 'pushFailures' | 'averageRoleMinutes' | 'firstRejectionTimes'> & {
   outcomes: (Omit<Evidence['outcomes'][number], 'reviewRejections'> & { reviewRejections?: string[] })[];
   shipping: (Shipment & { detail?: PRFacts; receiptId?: string })[]; incidents: Incident[];
-  holes: (Omit<Evidence['holes'][number], 'base' | 'file' | 'line' | 'replacement' | 'mutator' | keyof MutationPosition> &
-    Partial<MutationPosition> & { base?: string; file?: string; line?: number; year?: number; replacement?: string; mutator?: string })[];
+  holes: ReportHole[];
   waitingReviews?: ReviewWork[]; next?: NextSurvivor | null; pushFailures?: PushFailure[]; averageRoleMinutes?: RoleMinutes;
   calls: ModelCall[]; measurement: Measurement; finished: number; ledger: { count: number; latestHash: string | null };
   timeline?: Span[]; knownIssues?: KnownIssue[]; nightLogName?: string; timeZone?: string; pushRemote?: string;
+  demo?: { scout: string; replies: string[]; previews: string[]; killedKeys: string[]; approvals?: DemoApproval[] };
 };
 export type Incident = { time: number; text: string };
 
@@ -290,6 +294,25 @@ function pendingReviews(rows: Row[], shift: Shift, admitted: Set<string>, judged
   });
 }
 
+export type RejectionTime = { key: string; time: number };
+
+function firstRejectionTimes(hunt: Row[], verdicts: Iterable<{ outcome: Outcome; time: number; epochId: string }>): RejectionTime[] {
+  const reviews = successful(hunt).filter(({ stepId }) => stepId.startsWith('review:1:'));
+  return [...verdicts].flatMap(({ outcome, time, epochId }) => {
+    const first = outcome.attempts.find(({ number }) => number === 1)?.review;
+    if (first?.decision !== 'reject') return [];
+    const suffix = `:${huntIdentity(outcome.key, outcome.promptHash)}`;
+    const matching = reviews.flatMap((row) => {
+      if (row.epochId !== epochId || !row.stepId.endsWith(suffix)) return [];
+      const review = row.result as { decision?: { decision: string; reason: string } } | null;
+      const at = Date.parse(row.updatedAt);
+      return review?.decision?.decision === 'reject' && review.decision.reason === first.reason && at <= time ? [at] : [];
+    });
+    const [at] = matching;
+    return matching.length === 1 && at !== undefined ? [{ key: outcome.key, time: at }] : [];
+  });
+}
+
 export async function collectEvidence(stateDir: string, target: string, shift: Shift, reviewerAccounts: string[] = []) {
   const task = (phase: string, date?: string) => journalRecords(stateDir, `${phase}:${target}`, date);
   const [night, child, scout, hunt, ship] = await Promise.all([task('night', shift.date), task('night-phase', shift.date), task('scout'), task('hunt'), task('ship')]);
@@ -301,9 +324,9 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const survivors = successful(scout).filter(({ stepId, epochId }) => batchIds.includes(stepId) && epochId === sha)
     .flatMap(({ result }) => result as Survivor[]);
   const verdicts = new Map(inShift(successful(hunt), shift).filter(({ stepId }) => stepId.startsWith('src/'))
-    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result, updatedAt }) => {
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(({ result, updatedAt, epochId }) => {
       const outcome = result as Outcome;
-      return [outcome.key, { outcome, time: Date.parse(updatedAt) }];
+      return [outcome.key, { outcome, time: Date.parse(updatedAt), epochId }];
     }));
   const labelFor = survivorLabels(survivors);
   const outcomes = [...verdicts.values()].map(({ outcome, time }) => ({ ...describeOutcome(outcome, labelFor), time }));
@@ -413,19 +436,29 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
   const failedShipments = inShift(successful(ship), shift).filter(({ stepId }) => stepId === 'finished')
     .flatMap(({ result }) => result as ShipResult[]).filter(({ pr, error, dropped }) => !pr && (error || dropped.length));
   const keys = new Set(survivors.map(survivorKey));
-  const prior = find(childSteps, 'prior-coverage') as PriorCoverage | undefined;
+  const prior = (find(childSteps, 'prior-coverage-with-earlier-states') ?? find(childSteps, 'prior-coverage-v2') ??
+    find(childSteps, 'prior-coverage')) as PriorCoverage | undefined;
   const priorKeys = new Set([...(prior?.open ?? []), ...(prior?.merged ?? [])].filter((key) => keys.has(key)));
   const seen = new Set(successful(hunt).filter(({ epochId, stepId }) => epochId === sha && stepId.startsWith('src/'))
     .map(({ result }) => (result as Outcome).key));
-  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !prior?.unknown.includes(key));
-  const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
+  const unknown = new Set(prior?.unknown);
+  const closedKeys = new Set(prior?.closedSurvivors);
+  const leftAlone = [...closedKeys].filter((key) => keys.has(key) && !priorKeys.has(key) && !unknown.has(key) && !seen.has(key) && !admitted.has(key));
   const shippedMutants = new Set(resolvedShips.flatMap(({ base, survivors: items }) => items.map((key) => JSON.stringify([base, key]))));
+  const settled = find(childSteps, settledStep) as SettledSurvivors | undefined;
+  // Credit actual work and PR coverage first if the same key appears in both records.
+  const skipped = new Map(settled?.skipped.filter(({ key }) => keys.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key) &&
+    !admitted.has(key) && !judged.has(key) && !shippedMutants.has(JSON.stringify([sha, key]))).map((entry) => [entry.key, entry]));
+  const outstanding = [...keys].filter((key) => !seen.has(key) && !priorKeys.has(key) && !unknown.has(key) && !closedKeys.has(key) && !skipped.has(key));
+  const approvals = outcomes.filter(({ verdict }) => verdict === 'approved');
   const testCounts = shipping.flatMap(({ detail }) => detail.addedTests === null ? [] : [detail.addedTests]);
   const lineCounts = shipping.flatMap(({ detail }) => detail.addedLines === null ? [] : [detail.addedLines]);
   const ranking = savedRanking(stateDir, target, sha);
   const rankingOffReason = ranking?.source !== 'sonar-and-churn'
     ? /(?:^|\. )([^.;]+); ranked using Git churn and mutation kind only\./.exec(ranking?.note ?? analysis)?.[1] : undefined;
+  const rejectionTimes = firstRejectionTimes(hunt, verdicts.values());
   return { target, shift, sha, batchIds, analysis, outcomes, calls, models: summarizeCalls(calls), incidents, shipping, failedShipments, holes, prior: prior ?? null, outstanding,
+    ...(rejectionTimes.length ? { firstRejectionTimes: rejectionTimes } : {}),
     ...(rankingOffReason ? { rankingOffReason } : {}),
     pauses: pauseGroups, waits, leftUnfinished, accountIssues, phaseSpans: phaseSpans(night),
     next: nextSurvivor(ranking, survivors, outstanding) ?? null,
@@ -436,5 +469,7 @@ export async function collectEvidence(stateDir: string, target: string, shift: S
       newTests: testCounts.length === shipping.length ? testCounts.reduce((sum, n) => sum + n, 0) : null,
       addedLines: lineCounts.length === shipping.length ? lineCounts.reduce((sum, n) => sum + n, 0) : null,
       judged: outcomes.length, approvals: approvals.length, approvedTests: approvals.reduce((sum, item) => sum + (item.approvedTests ?? 0), 0),
-      coveredByPriorPR: priorKeys.size, unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
+      coveredByPriorPR: priorKeys.size, ...(prior?.closedSurvivors ? { leftAloneByClosedPR: leftAlone.length } : {}),
+      ...(settled ? { settledEarlier: skipped.size, settledEarlierByVerdict: settledBreakdown([...skipped.values()]) } : {}),
+      unknownApprovedTestCounts: approvals.filter(({ approvedTests }) => approvedTests === null).length, prs: shipping.length } };
 }

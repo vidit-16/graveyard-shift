@@ -1,7 +1,8 @@
 import { redactLocalPaths } from '../local-paths.js';
 import { redactSignInFile } from '../tirion.js';
 import { humanFix } from '../night/attention.js';
-import { counted, oneLine } from '../scout/log.js';
+import { settledDetail } from '../night/settled.js';
+import { counted, oneLine, previewedPRs } from '../scout/log.js';
 import { fileLabel } from '../shipper/delivery.js';
 import type { Facts } from './facts.js';
 import type { Score } from './measure.js';
@@ -24,6 +25,15 @@ export const percent = (value: Score | null) => value?.percent === null || value
 export const clockFor = ({ timeZone }: Facts) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
 export const gateLabel = (gate: Gate) => gate.replaceAll('-', ' ');
 export const numberOrUnknown = (count: number | null | undefined) => count == null ? 'not recorded' : String(count);
+
+export function closedPRLine(count: number | undefined) {
+  return count ? `${counted(count, 'survivor')} left alone because you closed ${count === 1 ? 'its pull request' : 'their pull requests'}.` : '';
+}
+
+export function settledEarlierLine({ settledEarlier, settledEarlierByVerdict }: Facts['counts']) {
+  return settledEarlier === undefined ? ''
+    : `${counted(settledEarlier, 'survivor')} skipped because the earlier night had already settled ${settledEarlier === 1 ? 'it' : 'them'}${settledDetail(settledEarlierByVerdict ?? {})}.`;
+}
 
 function duration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -148,7 +158,7 @@ function unclosed(facts: Facts) {
   ]);
 }
 
-const receiptAnchor = (id: string) => /^[0-9a-f]{64}-\d+$/.test(id) ? `receipt-${id}` : '';
+export const receiptAnchor = (id: string) => /^[0-9a-f]{64}-\d+$/.test(id) ? `receipt-${id}` : '';
 const sentence = (text: string) => escapeHtml(/[.!?…]$/.test(text) ? text : `${text}.`);
 const htmlList = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
 const collapsed = (title: string, items: string[]) => items.length
@@ -160,13 +170,13 @@ function receiptLink(outcome: Facts['outcomes'][number]) {
   return anchor ? ` <a href="#${anchor}">Run receipt</a>.` : '';
 }
 
-function hasBugProof(outcome: Facts['outcomes'][number]) {
+export function hasBugProof(outcome: Facts['outcomes'][number]) {
   return Boolean(outcome.receipts?.some(({ id, result, exitCode, command, output }) =>
     id === outcome.receiptId && receiptAnchor(id) && result === 'reproduced' && exitCode === 1 && command.trim() && output.trim()));
 }
 
 // The archived afternoon claims predate separate fields for the trigger and promised behavior.
-const legacyBugSummaries = new Map([
+export const legacyBugSummaries = new Map([
   ['src/formatDistanceStrict/index.ts:144:9:144:23:EqualityOperator:3a0ffd38d888', ['The first date is later, and the two time zones count a different number of days between the dates.', 'Use the first date’s time zone as the reference.']],
   ['src/addBusinessDays/index.ts:54:7:54:20:ConditionalExpression:fcbcf165908d', ['The date is a special date type and the number of days is invalid.', 'Keep the input’s date type even when the result is an invalid date.']],
   ['src/eachDayOfInterval/index.ts:75:18:75:31:EqualityOperator:33691606361a', ['Clocks roll back across midnight and the interval ends in the repeated hour.', 'List days only through the day on which the interval ends.']],
@@ -198,28 +208,32 @@ export function bugAttention(facts: Facts) {
     `${htmlList(rows.slice(0, visible))}${collapsed(more > 0 ? `and ${counted(more, 'more bug')}` : '', rows.slice(visible))}</li>` : '';
 }
 
-export function bugRecords(facts: Facts) {
+export function bugRecords(facts: Facts, prose = escapeHtml, knownOnFront = false) {
+  const text = (value: string) => prose(/[.!?…]$/.test(value) ? value : `${value}.`);
   const settled: string[] = [];
   const other: string[] = [];
   const receipts = new Map<string, string>();
   for (const [index, outcome] of facts.outcomes.entries()) {
     const { verdict, label, upstream, reason } = outcome;
-    const name = escapeHtml(label);
-    if (verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
-      settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${sentence(reason)}${receiptLink(outcome)}`);
-    } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${sentence(reason)}${receiptLink(outcome)}`);
-    else if (verdict === 'possible-bug') other.push(`<span id="older-claim-${String(index)}">${name} — not settled (older run): ${escapeHtml(oneLine(reason))}</span>`);
+    const name = prose(label);
+    if (!knownOnFront && verdict === 'known-upstream' && upstream && /^https?:\/\//i.test(upstream) && hasBugProof(outcome)) {
+      settled.push(`${name} — <a href="${escapeHtml(upstream)}">Known bug, reported upstream</a>: ${text(reason)}${receiptLink(outcome)}`);
+    } else if (verdict === 'not-a-bug') settled.push(`${name} — Not a bug: ${text(reason)}${receiptLink(outcome)}`);
+    else if (verdict === 'possible-bug') other.push(`<span id="older-claim-${String(index)}">${name} — not settled (older run): ${prose(oneLine(reason))}</span>`);
+    else if (knownOnFront && verdict === 'needs-maintainer') other.push(`${name} — Needs a maintainer: ${text(reason)}${receiptLink(outcome)}`);
     else if (verdict === 'not-reproduced') other.push(`${name} — not reproduced: the assertion passed on current code.${receiptLink(outcome)}`);
     for (const receipt of outcome.receipts ?? []) {
       const anchor = receiptAnchor(receipt.id);
       if (!anchor) continue;
-      receipts.set(anchor, `<details id="${anchor}"><summary>${name} · Run receipt ${escapeHtml(receipt.id)}</summary>` +
-        `<p><code>${escapeHtml(receipt.command)}</code> · Exit ${receipt.exitCode === null ? 'not available' : String(receipt.exitCode)}` +
+      receipts.set(anchor, `<details id="${anchor}"><summary>${name} · Run receipt ${escapeHtml(knownOnFront ? receipt.id.slice(0, 12) : receipt.id)}</summary>` +
+        (knownOnFront ? `<p>Receipt ID: <code>${escapeHtml(receipt.id)}</code></p>` : '') + `<p><code>${escapeHtml(receipt.command)}</code> · Exit ${receipt.exitCode === null ? 'not available' : String(receipt.exitCode)}` +
         `${receipt.upstreamStatus ? ` · ${escapeHtml(receipt.upstreamStatus === 'checked' ? 'upstream checked' : receipt.upstreamStatus)}` : ''}</p>` +
         `<pre>${escapeHtml(receipt.output)}</pre></details>`);
     }
   }
-  return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...receipts.values()].filter(Boolean).join('\n');
+  // Keep each receipt outside the toggle so a fragment can reveal it even when the list is closed.
+  const runs = knownOnFront && receipts.size ? [`<section><h2>Run receipts</h2><details class="receipt-index"><summary aria-controls="receipt-list">${counted(receipts.size, 'run receipt')}</summary></details><div id="receipt-list">${[...receipts.values()].join('\n')}</div></section>`] : [...receipts.values()];
+  return [collapsed('Known upstream and not bugs', settled), collapsed('Other bug claims', other), ...runs].filter(Boolean).join('\n');
 }
 
 const reviewerRejection = 'Reviewer rejected:';
@@ -349,24 +363,29 @@ function tokenCounts({ input_tokens: input, cached_input_tokens: cached, output_
 }
 
 export function renderReport(facts: Facts): string {
-  const { counts, measurement, shift, ledger } = facts;
-  const accountStory = !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
-  const headline = accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped during this shift.');
+  const { counts, measurement, shift, ledger, demo } = facts;
+  const accountStory = !demo && !counts.prs && !facts.shipping.length && facts.accountIssues.some(({ end }) => end === null) ? frontStory(facts) : null;
+  const headline = demo ? `${previewedPRs(demo.previews.length)}.` :
+    accountStory?.headline ?? (counts.prs ? `Opened ${counted(counts.prs, 'test PR')} for ${facts.target}.` : 'No tests were shipped during this shift.');
   const gateCounts = ['passed', 'failed', 'no-verdict', 'not-run'].map((gate) => `${String(facts.shipping.filter((item) => item.gate === gate).length)} ${gate}`);
   const timeline = timelineTotals(facts.timeline ?? []);
   const problemList = problems(facts);
   const decisions = reviewDecisions(facts);
   const reviewDetails = collapsed(escapeHtml(reviewRejectionSummary(decisions.length)),
     decisions.map(({ label, reason }) => `${escapeHtml(label)}: ${sentence(reason)}`));
-  return redactLocalPaths(redactSignInFile([`# ${headline}`, accountStory?.lede ?? '',
-    '## Results', facts.analysis, `Mutation score: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
+  return redactLocalPaths(redactSignInFile([`# ${facts.demo ? 'Demo — ' : ''}${headline}`,
+    facts.demo ? `Demo — recorded replies, sample library; ${oneLine(facts.demo.scout)}.` : '',
+    ...(facts.demo ? [...facts.demo.replies, ...facts.demo.previews].map(escapeHtml) : []), accountStory?.lede ?? '',
+    '## Results', facts.analysis, `${demo ? 'Projected mutation score with approved tests' : 'Mutation score'}: ${percent(measurement.before)} → ${percent(measurement.after)}.`,
     `Files scanned for this comparison (${String(measurement.files.length)}): ${measurement.files.join(', ') || 'none'}.`, measurement.error ?? '',
-    `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`,
+    `${counted(counts.approvedTests, 'test')} approved in ${counted(counts.approvals, 'proposal')}${demo ? '.' : `; ${counted(counts.prs, 'PR')} opened. SonarQube: ${gateCounts.join(', ')}.`}`,
     `${counted(counts.started, 'survivor')} started, ${String(counts.finished)} finished, ${String(counts.unfinished)} left unfinished.`,
     `${counted(counts.judged, 'survivor')} judged in total, including ${String(facts.outcomes.filter(({ verdict }) => verdict === 'covered').length)} covered by a test written for another survivor.`,
     `${counted(counts.coveredByPriorPR, 'survivor')} already covered by an open PR (including merged PRs).`,
+    closedPRLine(counts.leftAloneByClosedPR), settledEarlierLine(counts),
     counts.unknownApprovedTestCounts ? `Test counts unavailable for ${String(counts.unknownApprovedTestCounts)} approved proposals.` : '',
-    `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
+    `${demo ? `Mutants killed by approved tests: ${String(demo.killedKeys.length)}` :
+      `Shipped new tests: ${numberOrUnknown(counts.newTests)}; mutants killed by shipped tests: ${numberOrUnknown(counts.killed)}`}. Never reached: ${numberOrUnknown(counts.neverReached)}.`,
     reviewDetails, '## Needs you', attention(facts), '## Holes closed', list(facts.shipping.map(({ pr, detail, gate }, index) => {
       const time = detail?.openedAt == null ? 'time not recorded' : clockFor(facts).format(detail.openedAt);
       const counts = detail ? ` ${detail.function}: ${counted(detail.mutants, 'mutant')}, opened ${time}; added tests: ${numberOrUnknown(detail.addedTests)}, added lines: ${numberOrUnknown(detail.addedLines)}.` : '';

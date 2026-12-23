@@ -24,7 +24,8 @@ export type Survivor = {
   status: 'Survived' | 'NoCoverage';
 };
 
-export function survivorKey({ file, line, column, endLine, endColumn, mutatorName, replacement }: Survivor): string {
+export function survivorKey({ file, line, column, endLine, endColumn, mutatorName, replacement }:
+  Pick<Survivor, 'file' | 'line' | 'column' | 'endLine' | 'endColumn' | 'mutatorName' | 'replacement'>): string {
   return `${file}:${String(line)}:${String(column)}:${String(endLine)}:${String(endColumn)}:${mutatorName}:${shortHash(replacement)}`;
 }
 

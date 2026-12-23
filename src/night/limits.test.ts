@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journalRecords, openScoutJournal } from '../journal.js';
 import type { CaptureRunner } from '../scout/runner.js';
-import { callTirion, ModelInterruption, parseTirionResult, redactSignInFile, safeModelError, type TirionRun } from '../tirion.js';
+import { callTirion, folderReminder, ModelInterruption, parseTirionResult, redactSignInFile, safeModelError, type TirionRun } from '../tirion.js';
 import { claimDeadlineReview, nightStep } from './index.js';
 import { chatgptSignOut } from './login.test-support.js';
 import { humanFix } from './attention.js';
@@ -268,7 +268,9 @@ describe('provider pauses', () => {
     } finally { journal.close(); }
   });
 
-  it.each(['reviewer', 'reporter', 'health', 'writer'] as const)('sets tool permissions for %s', async (role) => {
+  it.each([
+    ['reviewer', '12'], ['reporter', '12'], ['health', '1'], ['writer', '20'],
+  ] as const)('sets tool permissions and model-request limits for %s', async (role, maxRequests) => {
     let hooks = '';
     const capture = vi.fn<CaptureRunner['capture']>(({ args }) => {
       hooks = readFileSync(args[args.indexOf('--hooks-config') + 1] ?? '', 'utf8');
@@ -284,9 +286,41 @@ describe('provider pauses', () => {
     expect(args.flatMap((flag, i) => flag === '--deny-tool' ? [args[i + 1]] : [])).toEqual(
       role === 'writer' ? [] : ['shell', 'cargo_verify', 'cargo_refresh_facts']);
     expect(args[args.indexOf('--timeout') + 1]).toBe(role === 'health' ? '15' : '180');
+    expect(args[args.indexOf('--max-model-requests') + 1]).toBe(maxRequests);
     expect(args[1]).toContain('read-only copies of related packages in .graveyard-reference/ when present. Use relative paths and never search outside this folder.');
     if (role !== 'writer') expect(args[args.indexOf('--mode') + 1]).toBe('ask');
     else expect(args).not.toContain('--mode');
+  });
+
+  it.each(['completes', 'fails to start'])('passes a long prompt in a private file that is removed when Tirion %s', async (ending) => {
+    const prompt = `@${'long “prompt” → '.repeat(3000)}`;
+    let path = '';
+    let held = '';
+    const capture = vi.fn<CaptureRunner['capture']>(({ args }) => {
+      path = args[1]?.slice(1) ?? '';
+      held = readFileSync(path, 'utf8');
+      return ending === 'completes' ? Promise.resolve(result(good)) : Promise.reject(new Error('spawn ENOENT'));
+    });
+    const call = callTirion({ capture }, 'fake-tirion', 'reviewer', model('reviewer'), 'medium', cwd, cwd, prompt);
+    if (ending === 'completes') await expect(call).resolves.toMatchObject({ status: 'completed' });
+    else await expect(call).rejects.toMatchObject({ kind: 'provider', message: 'Could not start Tirion (fake-tirion): spawn ENOENT' });
+    const args = capture.mock.calls[0]?.[0].args ?? [];
+    expect(args.slice(0, 2)).toEqual(['-p', `@${path}`]);
+    expect(isAbsolute(path)).toBe(true);
+    expect(held).toBe(`${prompt}\n\n${folderReminder}`);
+    expect(Math.max(...args.map((arg) => arg.length))).toBeLessThanOrEqual(20_000);
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(join(path, '..'))).toBe(false);
+  });
+
+  it.each([
+    ['unchanged', 'Review @this.', 'Review @this.'],
+    ['with its leading @ escaped', '@file is literal text.', '@@file is literal text.'],
+    ['unchanged at exactly 20,000 characters', 'x'.repeat(20_000 - 2 - folderReminder.length), 'x'.repeat(20_000 - 2 - folderReminder.length)],
+  ])('passes a short prompt %s', async (_name, prompt, expected) => {
+    const { capture } = setup();
+    await callTirion({ capture }, 'fake-tirion', 'reviewer', model('reviewer'), 'medium', cwd, cwd, prompt);
+    expect(capture.mock.calls[0]?.[0].args.slice(0, 2)).toEqual(['-p', `${expected}\n\n${folderReminder}`]);
   });
 
   it('records health calls separately and abandons a repeat request error without another wait', async () => {

@@ -8,6 +8,7 @@ import { openProofLedger, recordShipment, verifyLedger } from '../ledger.js';
 import { nightStep, runNight, type NightServices } from '../night/index.js';
 import { chatgptSignOut } from '../night/login.test-support.js';
 import { parseNightSettings } from '../night/settings.js';
+import { settledStep } from '../night/settled.js';
 import { nightDate, nightLabel } from '../scout/log.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 import type { CaptureRunner } from '../scout/runner.js';
@@ -18,12 +19,16 @@ import { compareReports } from './measure.js';
 import { renderPage } from './page.js';
 import { publicationRestarts, scoutPackage, withLineAges, withReceipts } from './publication.js';
 import { clockFor, renderReport } from './render.js';
+import { makeSnapshot } from './snapshot.js';
+
+vi.mock('./snapshot.js', () => ({ makeSnapshot: vi.fn() }));
 
 let cwd: string;
 let discordTest: Promise<void> | undefined;
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'gs-report-'));
   discordTest = undefined;
+  vi.mocked(makeSnapshot).mockReset().mockResolvedValue({ attachments: [], warning: 'no browser found' });
 });
 afterEach(async () => {
   // Vitest does not cancel a timed-out test; let its journal and ledger finally blocks run first.
@@ -121,6 +126,14 @@ describe('morning report', () => {
     let onStarted = () => {};
     const started = new Promise<void>((resolve) => { onStarted = resolve; });
     let publishedAtSend = false;
+    vi.mocked(makeSnapshot).mockImplementation(() => {
+      const ledger = openProofLedger(settings.stateDir);
+      try {
+        expect(ledger.list().at(-1)?.decision.metadata?.reportHtml).toBe(createHash('sha256').update(readFileSync(`${report}.html`)).digest('hex'));
+        expect(ledger.list().at(-1)?.decision.metadata?.nightLog).toBe(createHash('sha256').update(readFileSync(log)).digest('hex'));
+        return Promise.resolve({ attachments: [], warning: 'no browser found' });
+      } finally { ledger.close?.(); }
+    });
     const fetcher = vi.fn((_url: Parameters<typeof fetch>[0], request?: RequestInit): Promise<Response> => {
       publishedAtSend = ['json', 'md', 'html'].every((ext) => existsSync(`${report}.${ext}`)) &&
         readFileSync(log, 'utf8').trimEnd().split('\n').at(-1)?.includes('Night over:') === true;
@@ -174,8 +187,10 @@ describe('morning report', () => {
       }
     } finally { vi.useRealTimers(); }
     expect(fetcher).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
+    expect(makeSnapshot).toHaveBeenCalledTimes(scenario === 'off' ? 0 : 1);
     if (scenario !== 'off') expect(publishedAtSend).toBe(true);
     const logText = readFileSync(log, 'utf8');
+    expect(logText.match(/Discord attachments incomplete: no browser found/g) ?? []).toHaveLength(scenario === 'off' ? 0 : 1);
     expect(logText.trimEnd().split('\n').at(-1)).toContain('exit status 0');
     if (scenario === 'success' || scenario === 'off') expect(logText).not.toContain('Discord message not sent:');
     else {
@@ -206,17 +221,22 @@ describe('morning report', () => {
     const start = Date.UTC(2026, 11, 20, 23, 1);
     const item = facts.shipping[0];
     if (!item) throw new Error('Expected a shipped PR in the report fixture');
-    const content = discordMessage('date-fns', { ...facts, timeZone: 'UTC', shift: { ...facts.shift, start }, finished: Date.UTC(2026, 11, 21, 7, 12),
+    const report: Facts = { ...facts, timeZone: 'UTC', shift: { ...facts.shift, date: '2026-12-20', start }, finished: Date.UTC(2026, 11, 21, 7, 12),
       counts: { ...facts.counts, killed: 53, approvedTests: 23, prs: 23 },
       outcomes: facts.outcomes.slice(0, 2).map((outcome) => ({ ...outcome, verdict: 'needs-maintainer' })),
-      shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] },
-    '/crew/runs/report-2026-12-20.html');
+      shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] };
+    const file = '/crew/runs/report-2026-12-20.html';
+    const content = discordMessage('date-fns', { ...report, pushRemote: 'file:///crew/local.git' }, file);
     expect(content.split('\n')).toEqual([
       'Graveyard Shift — date-fns, 23:01–07:12 (8h 11m)',
       '53 mutants killed, 23 tests approved, 23 PRs opened',
       'Needs you: check 2 bugs, review 1 PR',
       'Report: report-2026-12-20.html',
     ]);
+    const remote = { ...report, pushRemote: 'https://github.com/example/fork.git' };
+    expect(discordMessage('date-fns', remote, file).split('\n')).toEqual([...content.split('\n'),
+      'PRs: https://github.com/example/fork/pulls?q=is%3Apr+is%3Aopen+head%3Agraveyard-shift%2F2026-12-20']);
+    expect(discordMessage('date-fns', { ...remote, shipping: [], counts: { ...remote.counts, prs: 0 } }, file)).not.toContain('PRs:');
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {
@@ -305,7 +325,8 @@ describe('morning report', () => {
         expect(facts.accountIssues).toMatchObject([{ service: 'ChatGPT', account: 'chatgpt', start: time(39), end: null, reviews: [{ key, kind: 'test' }] }]);
         expect(facts.pauses).toEqual([]);
         const html = readFileSync(`${path}.html`, 'utf8');
-        expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.<small>Signed out since');
+        expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.</li>');
+        expect(html).toContain('<small>Signed out since 22:39; 1 tested survivor is waiting for review.');
         expect(text).toContain('Sign in to ChatGPT: run `tirion auth login chatgpt` — about 1 minute. Signed out since 22:39; 1 tested survivor is waiting for review.');
         expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play/);
         expect(facts.calls).toContainEqual(expect.objectContaining({ reason: 'No ChatGPT sign-in at <sign-in file> · sign in again' }));
@@ -355,6 +376,92 @@ describe('morning report', () => {
       expect(renderReport(facts)).toContain(`Signed out since ${clockFor(facts).format(start)}`);
     } finally { child.close(); scout.close(); hunt.close(); }
   });
+
+  it('uses the recorded first rejection time only in the live HTML report', async () => {
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' }, cwd);
+    const start = Date.now() - 1000;
+    const shift = { date: nightDate(start), start, deadline: start + 60_000, roundSize: 3, max: null };
+    const key = 'src/example/index.ts:17:3';
+    const decision = { decision: 'reject', reason: 'The assertion missed the point.' };
+    const approval = { decision: 'approve', reason: 'The test checks the result.' };
+    const hunt = await openScoutJournal(settings.stateDir, 'hunt:demo', 'base');
+    try {
+      await nightStep(hunt, `review:1:reviewer:1:${key}:prompt`, () => ({ decision }));
+      await nightStep(hunt, `${key}:prompt`, () => ({ key, sha: 'base', promptHash: 'prompt', verdict: 'approved', review: approval,
+        attempts: [{ number: 1, review: decision, verification: { verdict: 'accepted' } },
+          { number: 3, review: approval, verification: { verdict: 'accepted', addedTests: 1 } }] }));
+    } finally { hunt.close(); }
+    const child = await openScoutJournal(settings.stateDir, 'night-phase:demo', shift.date);
+    const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
+    try { await runReporter(cwd, settings, child, shift, runner); }
+    finally { child.close(); }
+    const report = join(cwd, 'runs', `report-${nightLabel(shift.date, 'demo')}`);
+    expect(readFileSync(`${report}.html`, 'utf8')).toMatch(/<p class="best-moment">At \d\d:\d\d the Reviewer turned down a test for example\./);
+    expect(readFileSync(`${report}.json`, 'utf8')).not.toContain('firstRejectionTimes');
+    expect(readFileSync(`${report}.md`, 'utf8')).not.toContain('the Reviewer turned down');
+  });
+
+  it('counts closed PR exclusions separately in Markdown and JSON without changing legacy reports', async () => {
+    const start = Date.now() - 1000;
+    const shift = { date: nightDate(start), start, deadline: start + 60_000, roundSize: 8, max: null };
+    mkdirSync(join(cwd, 'targets'));
+    writeFileSync(join(cwd, 'targets', 'demo.json'), JSON.stringify({ repo: 'local', packageDir: '.', mutate: [] }));
+    const settings = parseNightSettings({ GS_TARGET: 'demo', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+      GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' }, cwd);
+    const { stateDir } = settings;
+    const child = await openScoutJournal(stateDir, 'night-phase:demo', shift.date);
+    const scout = await openScoutJournal(stateDir, 'scout:demo', 'base');
+    try {
+      const items: Survivor[] = ['open', 'merged', 'closedA', 'closedB', 'unknown', 'unreached', 'settledA', 'settledB'].map((name) => ({
+        file: `src/${name}/index.ts`, line: 1, column: 1, endLine: 1, endColumn: 2, mutatorName: 'ArithmeticOperator',
+        replacement: '-', originalLine: 'a + b', mutatedLine: 'a - b', status: 'Survived',
+      }));
+      const [open, merged, closedA, closedB, unknown, unreached, settledA, settledB] = items.map(survivorKey);
+      if (!open || !merged || !closedA || !closedB || !unknown || !unreached || !settledA || !settledB) throw new Error('Missing coverage fixtures');
+      await nightStep(scout, 'batch:one', () => items);
+      await nightStep(child, 'scout', () => ({ sha: 'base', batchIds: ['batch:one'] }));
+      const legacy = { open: [open], merged: [merged], closed: ['https://github.com/owner/fork/pull/1'], unknown: [unknown] };
+      await nightStep(child, 'prior-coverage', () => legacy);
+      const old = await collectEvidence(stateDir, 'demo', shift);
+      expect(old.counts).toMatchObject({ coveredByPriorPR: 2, neverReached: 5 });
+      expect(old.counts).not.toHaveProperty('leftAloneByClosedPR');
+      const oldFacts: Facts = { ...old, finished: shift.deadline, ledger: { count: 0, latestHash: null }, measurement: { files: [], before: null, after: null, error: null } };
+      expect(renderReport(oldFacts)).not.toContain('left alone because you closed');
+
+      await nightStep(child, 'prior-coverage-v2', () => ({ ...legacy, closed: [], closedSurvivors: [closedA, closedB, closedA, open, unknown, 'not-in-scan'] }));
+      writeFileSync(join(stateDir, 'analysis.json'), JSON.stringify({ target: 'demo', sha: 'base', source: 'churn-and-mutation', survivors: { [settledA]: 100 } }));
+      const legacyEvidence = await collectEvidence(stateDir, 'demo', shift);
+      const legacyFacts = { ...oldFacts, ...legacyEvidence };
+      expect(legacyEvidence.counts).not.toHaveProperty('settledEarlier');
+      expect(legacyEvidence.counts).not.toHaveProperty('settledEarlierByVerdict');
+      expect(legacyEvidence.next?.file).toBe('src/settledA/index.ts');
+      expect(renderReport(legacyFacts)).toContain('2 survivors left alone because you closed their pull requests.');
+      expect(renderReport(legacyFacts)).not.toContain('earlier night had already settled');
+      expect(renderPage(legacyFacts)).not.toMatch(/earlier night had already settled|left alone because you closed/);
+      await nightStep(child, settledStep, () => ({ skipped: [
+        { key: settledA, verdict: 'equivalent' }, { key: settledB, verdict: 'disputed' },
+        { key: closedA, verdict: 'equivalent' }, { key: open, verdict: 'equivalent' }, { key: unknown, verdict: 'equivalent' },
+      ], changed: [unreached] }));
+      const runner: CaptureRunner = { run: () => Promise.reject(new Error('Unexpected command')), capture: () => Promise.reject(new Error('Unexpected model call')) };
+      await runReporter(cwd, settings, child, shift, runner);
+      const path = join(cwd, 'runs', `report-${nightLabel(shift.date, 'demo')}`);
+      const facts = JSON.parse(readFileSync(`${path}.json`, 'utf8')) as Facts;
+      expect(facts.counts).toMatchObject({ coveredByPriorPR: 2, leftAloneByClosedPR: 2, neverReached: 1, started: 0, judged: 0, killed: 0,
+        settledEarlier: 2, settledEarlierByVerdict: { equivalent: 1, disputed: 1 } });
+      expect(facts.outcomes).toEqual([]);
+      expect(facts.outstanding).toEqual([unreached]);
+      expect(facts.next?.file).toBe('src/unreached/index.ts');
+      const markdown = readFileSync(`${path}.md`, 'utf8');
+      expect(markdown).toContain('2 survivors already covered by an open PR');
+      const closed = '2 survivors left alone because you closed their pull requests.';
+      const settled = '2 survivors skipped because the earlier night had already settled them (1 equivalent, 1 disputed).';
+      expect(markdown).toContain(`${closed}\n\n${settled}`);
+      expect(readFileSync(`${path}.html`, 'utf8')).toContain(`${closed}</td></tr>\n<tr><th scope="row">Settled earlier</th><td>${settled}`);
+    } finally { child.close(); scout.close(); }
+  }, 30_000);
 
   it('keeps shipment proof and reads the age of the recorded line at the scanned commit', async () => {
     const state = join(cwd, 'state');

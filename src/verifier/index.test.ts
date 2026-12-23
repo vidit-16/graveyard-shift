@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Command } from '../scout/runner.js';
 import type { Survivor } from '../scout/survivors.js';
-import { mutantStatus, verify, type FailedCheck } from './index.js';
+import { mutantStatus, repeatTests, verify, type FailedCheck } from './index.js';
+
+vi.mock('node:os', { spy: true });
+vi.mocked(availableParallelism).mockReturnValue(8);
 
 const survivor: Survivor = {
   file: 'src/add/index.ts', line: 9, column: 5, endLine: 9, endColumn: 7,
@@ -102,14 +105,16 @@ describe('Verifier', () => {
       } else {
         const isSuite = !args.includes(testFile);
         vitestRuns++;
+        const output = args.find((arg) => arg.startsWith('--outputFile='));
+        if (!output) throw new Error('Missing output path');
+        const path = join(dir, output.slice('--outputFile='.length));
         if ((failure === 'suite' && isSuite) || (failure === 'repeat' && vitestRuns === 4) || (failure === 'test' && vitestRuns === 1)) {
-          writeFileSync(join(dir, 'node_modules/.graveyard-vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [
+          writeFileSync(path, JSON.stringify({ testResults: [{ assertionResults: [
             { fullName: 'add new case', status: 'failed', failureMessages: ['Expected 1, received 2'] },
           ] }] }));
           throw new Error(testError);
         }
-        const output = args.find((arg) => arg.startsWith('--outputFile='));
-        if (output) writeFileSync(join(dir, output.slice('--outputFile='.length)), vitestRuns === 1 ? results : repeatResults);
+        writeFileSync(path, vitestRuns === 1 ? results : repeatResults);
       }
       return '';
     });
@@ -150,7 +155,7 @@ describe('Verifier', () => {
 
   it.each([
     ['diff', 'src/sneaky.ts', 2], ['test', 'add new case: Expected 1, received 2', 4], ['mutant', 'was Survived', 7],
-    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 9], ['suite', 'add new case: Expected 1, received 2', 28],
+    ['repeat', 'Run 2/20 failed:\nadd new case: Expected 1, received 2', 12], ['suite', 'add new case: Expected 1, received 2', 28],
   ] as const)('stops on a failed %s check with short evidence', async (failedCheck, evidence, calls) => {
     const { result, run } = runWith(failedCheck);
     const verification = await result;
@@ -163,6 +168,41 @@ describe('Verifier', () => {
     const { result, run } = runWith('test', { testError: `${'diagnostic '.repeat(200)}${code}` });
     await expect(result).rejects.toThrow(code);
     expect(run.mock.calls.some(([request]) => request.args.includes('stryker'))).toBe(false);
+  });
+
+  it('uses distinct reports, stops launching on failure, and drains lower-numbered repeats', async () => {
+    const paths = new Set<string>();
+    const active: (() => void)[] = [];
+    const run = vi.fn(async ({ args }: Command) => {
+      const path = args.find((arg) => arg.startsWith('--outputFile='))?.split('=')[1];
+      if (!path) throw new Error('Missing report path');
+      paths.add(path);
+      const number = paths.size;
+      await new Promise<void>((resolve) => active.push(resolve));
+      writeFileSync(join(dir, path), number <= 2 ? JSON.stringify({ testResults: [{ assertionResults: [
+        { status: 'failed', fullName: `repeat ${String(number)}` },
+      ] }] }) : vitestReport(baseline));
+      return '';
+    });
+    const complete = vi.fn();
+    const result = repeatTests({ run }, dir, 'npx vitest run', testFile).then((value) => { complete(); return value; });
+    expect(active).toHaveLength(4);
+    expect(paths.size).toBe(4);
+    active[1]?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const finish of active.slice(2)) finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(complete).not.toHaveBeenCalled();
+    active[0]?.();
+    await expect(result).resolves.toMatchObject({ run: 1, failure: 'repeat 1: No error details reported.' });
+    expect(readdirSync(join(dir, 'node_modules'))).toEqual([]);
+  });
+
+  it('cleans every started repeat report after an infrastructure failure', async () => {
+    const { result } = runWith('repeat', { testError: 'ENOSPC' });
+    await expect(result).rejects.toThrow('ENOSPC');
+    expect(readdirSync(join(dir, 'node_modules'))).toEqual([]);
   });
 
   it('does not mistake a different end position for the target', () => {

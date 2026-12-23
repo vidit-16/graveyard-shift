@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { ConfigError } from '../config.js';
 import { collectEvidence } from '../reporter/facts.js';
 import { runReporter } from '../reporter/index.js';
 import { verifyLedger } from '../ledger.js';
@@ -60,6 +61,41 @@ it.each([
   try { parseNightSettings({ GS_DISCORD_WEBHOOK: value }, '.'); }
   catch (error) { failure = error; }
   expect(failure).toMatchObject({ name: 'ConfigError', message: 'GS_DISCORD_WEBHOOK must be a Discord HTTPS webhook URL.' });
+});
+
+it.each([undefined, '0', '1', ' 1 '])('validates the closed PR retry setting (%s)', (value) => {
+  const settings = parseNightSettings({ GS_TARGET: 'date-fns', GS_SHIP: 'local', GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w',
+    GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r', GS_RETRY_CLOSED_PRS: value }, join(import.meta.dirname, '..', '..'));
+  expect(settings.retryClosedPRs).toBe(value?.trim() === '1');
+});
+
+it.each(['', 'true', '2', '-1', '1.0'])('rejects an invalid closed PR retry setting (%#)', (value) => {
+  expect(() => parseNightSettings({ GS_RETRY_CLOSED_PRS: value }, '.')).toThrow('GS_RETRY_CLOSED_PRS must be 0 or 1.');
+});
+
+it('resolves earlier states in order and rejects invalid folders before startup', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gs-earlier-settings-'));
+  const cwd = join(import.meta.dirname, '..', '..');
+  const current = join(root, 'current');
+  const nested = join(current, 'nested');
+  const old = join(root, 'older');
+  const recent = join(root, 'recent');
+  const empty = join(root, 'empty');
+  const env = { GS_STATE_DIR: current, GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'w', GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'r' };
+  const parse = (list?: string) => parseNightSettings({ ...env, GS_EARLIER_STATES: list }, cwd).hunt.earlierStates;
+  try {
+    for (const dir of [current, nested, old, recent, empty]) mkdirSync(dir);
+    for (const dir of [current, nested, old, recent]) writeFileSync(join(dir, 'proof-ledger.sqlite'), 'fixture');
+    expect(parse()).toBeUndefined();
+    expect(parse(` ${relative(cwd, old)} ${delimiter} ${recent} `)).toEqual([realpathSync(old), realpathSync(recent)]);
+    for (const [list, reason] of [[join(root, 'absent'), 'not an accessible folder'], [empty, 'proof-ledger.sqlite'],
+      [current, 'current state folder'], [nested, 'current state folder'], [`${old}${delimiter}${relative(cwd, old)}`, 'listed twice']] as const) {
+      let failure: unknown;
+      try { parse(list); } catch (error) { failure = error; }
+      expect(failure).toBeInstanceOf(ConfigError);
+      expect((failure as ConfigError).message).toContain(reason);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 it('opts in to Discord only through the crew .env', () => {

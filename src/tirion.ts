@@ -201,6 +201,19 @@ export async function checkModelHealth(runner: Pick<CaptureRunner, 'capture'>, c
   } finally { await input.cleanup(); }
 }
 
+// Windows limits a whole command line to 32,767 characters.
+const maxPromptArgument = 20_000;
+
+function promptArgument(prompt: string, folder: string): string {
+  if (prompt.length > maxPromptArgument) {
+    const path = join(folder, 'prompt.txt');
+    writeFileSync(path, prompt, { mode: 0o600 });
+    return `@${path}`;
+  }
+  // Tirion reads "@path" as a file and "@@" as a literal "@".
+  return prompt.startsWith('@') ? `@${prompt}` : prompt;
+}
+
 export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command: string, role: TirionRole,
   model: ModelSettings, effort: Effort, cwd: string, outputDir: string, prompt: string, options: CallOptions = {}): Promise<TirionRun> {
   mkdirSync(outputDir, { recursive: true });
@@ -213,14 +226,16 @@ export async function callTirion(runner: Pick<CaptureRunner, 'capture'>, command
     writeFileSync(hooksPath, JSON.stringify(permissionHooks()), { mode: 0o600 });
     cleanup = await options.references?.(cwd);
     const fullPrompt = [prompt, folderReminder, ...(options.previousStop ? [retryMessage(options.previousStop)] : [])].join('\n\n');
+    const promptArg = promptArgument(fullPrompt, hooks);
     try {
       execution = await runner.capture({
         command, tirionRole: role,
-        args: ['-p', fullPrompt, '--hooks-config', hooksPath, '--build-provider-profile', model.profile, '--build-base-model', model.model,
+        args: ['-p', promptArg, '--hooks-config', hooksPath, '--build-provider-profile', model.profile, '--build-base-model', model.model,
           '--reasoning-effort', effort, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask',
           ...(role === 'writer' ? ['--access', 'workspace'] : ['--mode', 'ask', '--access', 'manual',
             '--deny-tool', 'shell', '--deny-tool', 'cargo_verify', '--deny-tool', 'cargo_refresh_facts']),
-          '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : '12', '--no-subagents', '--ephemeral', '-C', cwd],
+          '--timeout', String(tirionTimeout(role)), '--max-model-requests', role === 'health' ? '1' : role === 'writer' ? '20' : '12',
+          '--no-subagents', '--ephemeral', '-C', cwd],
         cwd,
       });
     } catch (error) {

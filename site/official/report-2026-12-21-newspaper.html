@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Graveyard Shift — date-fns · 2026-12-21</title>
+<style>
+:root{font-size:16px;color-scheme:light;--paper:#f4eee0;--ink:#1b1714;--soft:#5a5148;--red:#8b1a1a;--hair:#1b171455}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.42 "Times New Roman",Times,"Liberation Serif",serif;font-variant-numeric:lining-nums;overflow-wrap:anywhere}
+main{max-width:80rem;margin-inline:auto;padding:.85rem clamp(1rem,3vw,2.25rem) 2.5rem}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0}
+a{color:inherit;text-underline-offset:.16em}a:hover{color:var(--red)}
+a:focus-visible,summary:focus-visible,code:focus-visible{outline:2px solid var(--red);outline-offset:3px}
+.masthead{text-align:center;font-weight:bold;font-size:clamp(2.4rem,8vw,6.1rem);line-height:.98;letter-spacing:-.04em;padding:.06em 0 .13em}
+.edition{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.15rem 1rem;border-top:4px double;border-bottom:1px solid;padding:.33rem 0;font-size:1rem}
+.edition strong{color:var(--red)}
+.glossary,.next{margin-top:.5rem;font-size:1rem}
+.front{display:grid;grid-template-columns:minmax(0,19fr) minmax(0,59fr) minmax(0,22fr);grid-template-rows:auto 1fr;grid-template-areas:'numbers story desk' 'numbers deaths desk';margin-top:1rem}
+.front:not(:has(.desk)){grid-template-columns:minmax(0,1fr) minmax(0,3fr);grid-template-areas:'numbers story' 'numbers deaths'}
+.front:has(.desk):not(:has(.deaths)){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:'story story' 'numbers desk';row-gap:1rem}
+.front:has(.desk):not(:has(.deaths)) .lead{padding:0;border:0}
+.front>*{min-width:0}
+.lead,.deaths{padding-inline:clamp(.85rem,2vw,1.4rem);border-inline-start:1px solid var(--hair)}
+.lead{grid-area:story}
+.deaths{grid-area:deaths;margin:0;padding-top:1rem}
+.desk{grid-area:desk;align-self:stretch;padding-inline-start:clamp(.85rem,2vw,1.4rem);border-inline-start:1px solid var(--hair)}
+.figures{grid-area:numbers;padding-inline-end:clamp(.85rem,2vw,1.4rem)}
+h1{font-size:clamp(2.2rem,5.4vw,4.35rem);line-height:.98;letter-spacing:-.035em;text-align:center;text-wrap:balance}
+.standfirst{font-size:1.3rem;font-style:italic;text-align:center;text-wrap:balance;line-height:1.25;margin:.55rem auto .65rem}
+.story{columns:2;column-gap:1.5rem;column-rule:1px solid var(--hair);hyphens:manual;text-align:justify;margin-top:.7rem}
+/* A column break needs two lines on both sides, so paragraphs up to three lines stay together. */
+.story p{orphans:2;widows:2}
+.story p+p{margin-top:.45rem}
+.story p:first-child::first-letter{float:left;font-size:3.8rem;font-weight:bold;line-height:.8;padding:.1em .1em 0 0}
+h2{font-size:1.15rem;line-height:1.15;border-top:3px solid;border-bottom:1px solid;padding:.25rem 0;margin-bottom:.5rem}
+h3{font-size:1.3rem;line-height:1.13;text-wrap:balance}
+.desk section:first-child{margin-top:0}
+.needs ol,section ul{padding-left:1.3rem;margin-top:.3rem}
+.needs li+li,section li+li{margin-top:.22rem}
+.needs ol>li{padding:0 0 .4rem;border-bottom:1px solid var(--hair)}
+.needs ol>li::marker{font-weight:bold}
+.action-notes{margin-top:.45rem}
+.action-notes small{display:block;font-size:1rem}
+.pr-links{list-style:none;padding:0;margin:.12rem 0 0;display:flex;flex-wrap:wrap;gap:.06rem .7rem}
+.pr-links li{margin:0}
+.numbers div{padding:.25rem 0 .4rem;border-bottom:1px solid var(--hair);min-width:0}
+.numbers dt,code,pre{font-size:1rem}
+.numbers dd{font-size:1.95rem;font-weight:bold;line-height:1.05}
+.numbers .measure dd{font-size:1.25rem}
+.verdicts div{display:flex;justify-content:space-between;gap:.5rem;padding:.25rem 0;border-bottom:1px solid var(--hair)}
+.verdicts dd{font-weight:bold;white-space:nowrap;flex:none}
+section{margin-top:1.25rem}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{border-top:1px solid var(--hair);text-align:left;vertical-align:top;padding:.25rem .55rem .25rem 0}
+tbody th{width:37%;font-weight:normal}
+tbody tr:last-child{border-bottom:1px solid var(--hair)}
+.test-tables,.bug-briefs{display:grid;gap:.75rem 1.2rem}
+.test-tables{grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));align-items:start}
+.scorecard thead th:first-child{width:25%}
+.test-tables table{table-layout:auto}
+.test-tables th:last-child,.test-tables td:last-child{width:1%;padding-right:0;overflow-wrap:normal}
+.test-tables a{overflow-wrap:anywhere}
+.test-tables .numbered-pr{white-space:nowrap}
+.bug-briefs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.45rem}
+.assertion-line{overflow-x:auto}
+.assertion-line code{font-size:1rem;letter-spacing:-.03em;white-space:pre-wrap;overflow-wrap:normal}
+.assertion-piece{display:inline-block;max-inline-size:100%;vertical-align:top;white-space:normal}
+.assertion-piece span{white-space:pre}
+.bug-briefs article{border-inline-start:1px solid var(--hair);padding-inline-start:.7rem}
+.bug-briefs p+p,.note{margin-top:.3rem}
+.note{color:var(--soft)}
+.known-bugs{margin-top:.65rem}
+.notices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.65rem;margin-top:.45rem}
+.notice{border-top:1px solid var(--hair);padding-top:.38rem;min-width:0}
+.notice-source{white-space:pre-wrap;overflow-wrap:normal}
+.notice-source[data-line]::before{content:attr(data-line) ' │ ';user-select:none}
+.notice-piece{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
+.notice>.notice-source{display:block;margin-top:.3rem}
+.notice .operator-change{margin-top:.3rem;font-size:1.35em;font-weight:bold}
+.operator-change code{font-size:inherit}
+.notice .proof{font-size:1rem;margin-top:.22rem}
+summary{cursor:pointer;font-weight:bold;margin-top:.3rem}
+.receipt-index:not([open])+#receipt-list>details:not(:target){display:none}
+#receipt-list>details:target>summary{outline:2px solid var(--red);outline-offset:3px}
+pre{max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}
+code{font-family:Consolas,Menlo,"Liberation Mono",monospace;overflow-wrap:anywhere}
+footer{border-top:4px double;margin-top:1rem;padding-top:.4rem;font-size:1rem}
+@media(max-width: 58rem){
+.front,.front:not(:has(.desk)){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto;grid-template-areas:'story story' 'numbers desk' 'deaths deaths';row-gap:1.25rem}
+.front:not(:has(.desk)){grid-template-areas:'story story' 'numbers numbers' 'deaths deaths'}
+.lead,.deaths{padding:0;border:0}
+.bug-briefs{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+}
+@media(max-width: 40rem){
+.front,.front:not(:has(.desk)){grid-template-columns:minmax(0,1fr);grid-template-areas:'story' 'desk' 'numbers' 'deaths'}
+.front:not(:has(.desk)){grid-template-areas:'story' 'numbers' 'deaths'}
+.front:has(.desk):not(:has(.deaths)){grid-template-columns:minmax(0,1fr);grid-template-areas:'story' 'desk' 'numbers'}
+.desk,.figures{padding:0;border:0}
+.story{columns:1;text-align:left;hyphens:manual}
+.numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1rem}
+.bug-briefs,.test-tables,.notices{grid-template-columns:minmax(0,1fr)}
+.bug-briefs article{border-inline-start:0;padding-inline-start:0;border-bottom:1px solid var(--hair);padding-bottom:.5rem}
+}
+@media print{
+:root{--paper:#fff;--ink:#000;--soft:#000;--red:#000;--hair:#000}
+.notice,.bug-briefs article,tr{break-inside:avoid}
+.receipt-index:not([open])+#receipt-list{display:none}
+}
+</style>
+</head>
+<body><main>
+
+<header><p class="masthead">The Graveyard Shift</p>
+<p class="edition"><strong>Night Edition · IST · ₹0</strong><time datetime="2026-12-21">Tuesday, 22 December 2026</time><span>date-fns</span><span>00:16–06:39</span></p></header>
+<div class="front"><article class="lead"><h1>35 mutants buried.</h1><p class="standfirst">3 got away, and 196 were never reached.</p><div class="story"><p>In <code>difference<wbr>In<wbr>Days</code>, a <code>-</code> could become a <code>+</code> and every ex&shy;ist&shy;ing test still passed. A new test now catches it.</p><p>When work started at 00:16, 276 sur&shy;vi&shy;vors were waiting. One model wrote the pro&shy;pos&shy;als, code checked the tests, and a dif&shy;fer&shy;ent model re&shy;viewed the work. The crew judged 78 sur&shy;vi&shy;vors and opened 19 pull re&shy;quests. The crew merged nothing.</p><p class="best-moment">The Reviewer turned down a test for each<wbr>Day<wbr>Of<wbr>Interval. The Writer went back and re&shy;turned with a pos&shy;si&shy;ble bug and a failing run. At 01:27 the Reviewer ac&shy;cepted it as a pos&shy;si&shy;ble bug. The main&shy;tain&shy;ers have not con&shy;firmed it.</p></div>
+<p class="glossary">A mutant is a small deliberate bug. A survivor is one your tests didn't notice.</p></article>
+<div class="desk"><aside class="needs"><h2>Needs you</h2><ol><li><a href="#new-tests">Review 19 PRs</a>: 162 lines total, tests only — about 16 minutes.</li><li>Review 2 waiting proposals — about 20 minutes.</li><li>Pick up 2 unfinished survivors — about 20 minutes.</li><li><a href="#possible-bugs">Check 8 possible bugs</a> — about 80 minutes.</li></ol><details class="action-notes"><summary>Action details</summary><ul><li><strong>Action 1.</strong> <ul class="pr-links" aria-label="Pull requests"><li><a href="https://github.com/vidit-16/date-fns/pull/29">#29</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/30">#30</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/31">#31</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/32">#32</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/33">#33</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/34">#34</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/35">#35</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/36">#36</a></li></ul><details><summary>and 11 more PRs</summary><ul class="pr-links" aria-label="Pull requests"><li><a href="https://github.com/vidit-16/date-fns/pull/37">#37</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/38">#38</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/39">#39</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/40">#40</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/41">#41</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/42">#42</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/43">#43</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/44">#44</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/45">#45</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/46">#46</a></li><li><a href="https://github.com/vidit-16/date-fns/pull/47">#47</a></li></ul></details></li><li><strong>Action 2.</strong> <ul><li>roundToNearestHours line 73 → true (disputed): The changed branch is reachable only with <code>nearestTo</code> outside the documented range of 1–12.</li></ul><details><summary>and 1 more</summary><ul><li>transpose line 56 → true (disputed): The mutation only affects non-function inputs whose <code>prototype.constructor</code> points back to the input itself, or whose <code>prototype</code> getter throws. Neither is documented behavior for a reference date.</li></ul></details></li><li><strong>Action 3.</strong> 2 survivors were unfinished when the shift ended; the next shift picks them up.</li></ul></details></aside><section><h2>What went wrong</h2><ul><li>196 survivors were never reached. 2 survivors were unfinished when the shift ended.</li><li>The upstream check did not finish for 9 of 9 findings.</li><li>03:33 and 03:34 — GitHub returned HTTP 503 while a PR was being shipped. The crew tried again.</li><li>05:39 — startOfISOWeekYear line 54: unfinished: the Writer used all its model requests before finding an answer.</li></ul><details><summary>and 2 more</summary><ul><li>05:41 — getISOWeekYear line 40: unfinished: the Writer used all its model requests before finding an answer.</li><li>05:42 to 05:42 (&lt;1 min): network unavailable; waiting</li></ul></details></section></div>
+<aside class="figures"><h2>The night in numbers</h2><dl class="numbers">
+<div><dt>Survivors judged</dt><dd>78</dd></div>
+<div><dt>Tests shipped</dt><dd>19</dd></div>
+<div><dt>Mutants killed</dt><dd>35</dd></div>
+<div class="measure"><dt>Mutation score · 19 files touched</dt><dd>88.77% → 94.15%</dd></div>
+<div class="measure"><dt>Time worked (elapsed)</dt><dd>6 h 23 min</dd></div>
+<div><dt>Never reached</dt><dd>196</dd></div>
+</dl><section><h2>How the 78 were judged</h2><dl class="verdicts"><div><dt>new test written</dt><dd>19</dd></div><div><dt>caught by another new test</dt><dd>16</dd></div><div><dt>harmless, no difference</dt><dd>11</dd></div><div><dt>no realistic use</dt><dd>18</dd></div><div><dt>possible bug</dt><dd>8</dd></div><div><dt>known bug, reported upstream</dt><dd>1</dd></div><div><dt>still disputed</dt><dd>2</dd></div><div><dt>no test passed verification</dt><dd>1</dd></div><div><dt>turned down by the Reviewer</dt><dd>2</dd></div></dl></section></aside>
+<section class="deaths"><h2>Deaths</h2><p>Until tonight, no test would notice if any of these lines broke.</p><div class="notices"><article class="notice"><h3>difference<wbr>In<wbr>Days</h3><p class="operator-change"><code>-</code> became <code>+</code></p><p>A small bug at line 108 passed away on 22 December.</p><p class="mutation">Caught by the test “does not count a day one minute short”.</p><code class="notice-source" tabindex="0" data-line="108"><span class="notice-piece">laterDate.</span><wbr><span class="notice-piece">getMinutes(</span><wbr><span class="notice-piece">)</span> <span class="notice-piece"><u>-</u></span><wbr> <span class="notice-piece">earlierDate.</span><wbr><span class="notice-piece">getMinutes(</span><wbr><span class="notice-piece">)</span> <span class="notice-piece">||</span></code>
+<p class="proof">In lieu of flowers, review <a href="https://github.com/vidit-16/date-fns/pull/35">PR #35</a>.</p></article>
+<article class="notice"><h3>are<wbr>Intervals<wbr>Overlapping</h3><p class="operator-change"><code>&lt;=</code> became <code>&lt;</code></p><p>Line 80&#39;s bug was laid to rest on 22 December.</p><p class="mutation">Caught by the test “returns true when the second interval ends at the first interval&#39;s start with inclusive comparison”.</p><code class="notice-source" tabindex="0" data-line="80"><span class="notice-piece">return</span> <span class="notice-piece">leftStartTime</span> <span class="notice-piece"><u>&lt;=</u></span><wbr> <span class="notice-piece">rightEndTime</span> <span class="notice-piece">&amp;&amp;</span><wbr> <span class="notice-piece">rightStartTime</span> <span class="notice-piece">&lt;=</span><wbr> <span class="notice-piece">leftEndTime;</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/33">PR #33</a></p></article>
+<article class="notice"><h3>difference<wbr>In<wbr>Months</h3><p class="operator-change"><code>&amp;&amp;</code> became <code>||</code></p><p>On 22 December, at line 53, a small bug died.</p><p class="mutation">Caught by the test “returns 0 from April 29 to May 28”. The same test caught 1 other mutant.</p><code class="notice-source" tabindex="0" data-line="53"><span class="notice-piece">if</span> <span class="notice-piece">(</span><wbr><span class="notice-piece">workingLaterDate.</span><wbr><span class="notice-piece">getMonth(</span><wbr><span class="notice-piece">)</span> <span class="notice-piece">===</span><wbr> <span class="notice-piece">1</span> <span class="notice-piece"><u>&amp;&amp;</u></span><wbr> <span class="notice-piece">workingLaterDate.</span><wbr><span class="notice-piece">getDate(</span><wbr><span class="notice-piece">)</span> <span class="notice-piece">&gt;</span><wbr> <span class="notice-piece">27)</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/31">PR #31</a></p></article></div><details><summary>and 16 more</summary><div class="notices"><article class="notice"><h3>format<wbr>Relative</h3><p>A small bug at line 67 passed away on 22 December. Survived every existing test. The shipment caught 3 other mutants.</p><p class="mutation">Caught by the test “uses the locale&#39;s week start by default”.</p><code class="notice-source" tabindex="0" data-line="67"><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>weekStartsOn</u></span><u> </u><span class="notice-piece"><u>??</u></span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/32">PR #32</a></p></article>
+<article class="notice"><h3>parse</h3><p>Line 420&#39;s bug was laid to rest on 22 December. Survived every existing test. The shipment caught 2 other mutants.</p><p class="mutation">Caught by the test “rejects YYYY without opting in”.</p><code class="notice-source" tabindex="0" data-line="420"><span class="notice-piece"><u>!</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>useAdditionalWeekYearTokens</u></span><u> </u><span class="notice-piece"><u>&amp;&amp;</u></span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/29">PR #29</a></p></article>
+<article class="notice"><h3>round<wbr>To<wbr>Nearest<wbr>Minutes</h3><p>On 22 December, at line 67, a small bug died. Survived every existing test. The shipment caught 2 other mutants.</p><p class="mutation">Caught by the test “returns Invalid Date when nearestTo is less than 1”.</p><code class="notice-source" tabindex="0" data-line="67"><span class="notice-piece">if</span> <span class="notice-piece">(</span><wbr><span class="notice-piece"><u>nearestTo</u></span><u> </u><span class="notice-piece"><u>&lt;</u></span><wbr><u> </u><span class="notice-piece"><u>1</u></span> <span class="notice-piece">||</span><wbr> <span class="notice-piece">nearestTo</span> <span class="notice-piece">&gt;</span><wbr> <span class="notice-piece">30)</span> <span class="notice-piece">return</span> <span class="notice-piece">constructFrom(</span><wbr><span class="notice-piece">date,</span><wbr> <span class="notice-piece">NaN);</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/36">PR #36</a></p></article>
+<article class="notice"><h3>is<wbr>This<wbr>Month</h3><p>A small bug at line 36 passed away on 22 December. Survived every existing test. The shipment caught 2 other mutants.</p><p class="mutation">Caught by the test “uses the business-day context for the current date”.</p><code class="notice-source" tabindex="0" data-line="36"><span class="notice-piece">constructNow(</span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>in</u></span><u> </u><span class="notice-piece"><u>||</u></span><wbr><u> </u><span class="notice-piece"><u>date</u>),</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/43">PR #43</a></p></article>
+<article class="notice"><h3>is<wbr>Tomorrow</h3><p>Line 36&#39;s bug was laid to rest on 22 December. Survived every existing test. The shipment caught 2 other mutants.</p><p class="mutation">Caught by the test “uses the context to determine tomorrow across DST”.</p><code class="notice-source" tabindex="0" data-line="36"><span class="notice-piece">addDays(</span><wbr><span class="notice-piece">constructNow(</span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>in</u></span><u> </u><span class="notice-piece"><u>||</u></span><wbr><u> </u><span class="notice-piece"><u>date</u>),</span><wbr> <span class="notice-piece">1),</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/44">PR #44</a></p></article>
+<article class="notice"><h3>is<wbr>Yesterday</h3><p>On 22 December, at line 37, a small bug died. Survived every existing test. The shipment caught 2 other mutants.</p><p class="mutation">Caught by the test “uses the context across a daylight saving transition”.</p><code class="notice-source" tabindex="0" data-line="37"><span class="notice-piece">subDays(</span><wbr><span class="notice-piece">constructNow(</span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>in</u></span><u> </u><span class="notice-piece"><u>||</u></span><wbr><u> </u><span class="notice-piece"><u>date</u>),</span><wbr> <span class="notice-piece">1),</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/45">PR #45</a></p></article>
+<article class="notice"><h3>add<wbr>Months</h3><p>A small bug at line 65 passed away on 22 December. Survived every existing test. The shipment caught 1 other mutant.</p><p class="mutation">Caught by the test “preserves both occurrences of a repeated DST hour when adding zero months”.</p><code class="notice-source" tabindex="0" data-line="65"><span class="notice-piece">if</span> <span class="notice-piece">(</span><wbr><span class="notice-piece"><u>!</u></span><wbr><span class="notice-piece"><u>amount</u>)</span> <span class="notice-piece">{</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/30">PR #30</a></p></article>
+<article class="notice"><h3>parse<wbr>J<wbr>S<wbr>O<wbr>N</h3><p>Line 48&#39;s bug was laid to rest on 22 December. Survived every existing test. The shipment caught 1 other mutant.</p><p class="mutation">Caught by the test “parses an hour-only offset back to UTC”.</p><code class="notice-source" tabindex="0" data-line="48"><span class="notice-piece"><u>/(</u></span><wbr><span class="notice-piece"><u>\d{4})-(</u></span><wbr><span class="notice-piece"><u>\d{2})-(</u></span><wbr><span class="notice-piece"><u>\d{2})[T</u></span><u> </u><span class="notice-piece"><u>](</u></span><wbr><span class="notice-piece"><u>\d{2}):(</u></span><wbr><span class="notice-piece"><u>\d{2}):(</u></span><wbr><span class="notice-piece"><u>\d{2})(</u></span><wbr><span class="notice-piece"><u>?:\.</u></span><wbr><span class="notice-piece"><u>(</u></span><wbr><span class="notice-piece"><u>\d{0,</u></span><wbr><span class="notice-piece"><u>7}))?(</u></span><wbr><span class="notice-piece"><u>?:Z|(</u></span><wbr><span class="notice-piece"><u>.</u></span><wbr><span class="notice-piece"><u>)(</u></span><wbr><span class="notice-piece"><u>\d{2}):?(</u></span><wbr><span class="notice-piece"><u>\d{2})?)?/</u>,</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/40">PR #40</a></p></article>
+<article class="notice"><h3>add<wbr>Days</h3><p>On 22 December, at line 65, a small bug died. Survived every existing test.</p><p class="mutation">Caught by the test “preserves both occurrences of the repeated DST hour when adding zero days”.</p><code class="notice-source" tabindex="0" data-line="65"><span class="notice-piece">if</span> <span class="notice-piece">(</span><wbr><span class="notice-piece"><u>!</u></span><wbr><span class="notice-piece"><u>amount</u>)</span> <span class="notice-piece">return</span> <span class="notice-piece">_date;</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/34">PR #34</a></p></article>
+<article class="notice"><h3>difference<wbr>In<wbr>Calendar<wbr>I<wbr>S<wbr>O<wbr>Weeks</h3><p class="operator-change"><code>-</code> became <code>+</code></p><p>A small bug at line 59 passed away on 22 December.</p><p class="mutation">Caught by the test “returns positive zero within the same ISO week in New York”.</p><code class="notice-source" tabindex="0" data-line="59"><span class="notice-piece">+</span><wbr><span class="notice-piece">startOfISOWeekRight</span> <span class="notice-piece"><u>-</u></span><wbr> <span class="notice-piece">getTimezoneOffsetInMilliseconds(</span><wbr><span class="notice-piece">startOfISOWeekRight);</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/37">PR #37</a></p></article>
+<article class="notice"><h3>end<wbr>Of<wbr>Week</h3><p>Line 59&#39;s bug was laid to rest on 22 December. Survived every existing test.</p><p class="mutation">Caught by the test “uses a Sunday week start when the default locale has no options”.</p><code class="notice-source" tabindex="0" data-line="59"><span class="notice-piece"><u>defaultOptions.</u></span><wbr><span class="notice-piece"><u>locale?.</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>weekStartsOn</u></span> <span class="notice-piece">??</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/38">PR #38</a></p></article>
+<article class="notice"><h3>get<wbr>Week<wbr>Year</h3><p>On 22 December, at line 67, a small bug died. Survived every existing test.</p><p class="mutation">Caught by the test “uses the default first week when the locale has no options”.</p><code class="notice-source" tabindex="0" data-line="67"><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>locale?.</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>firstWeekContainsDate</u></span> <span class="notice-piece">??</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/39">PR #39</a></p></article>
+<article class="notice"><h3>start<wbr>Of<wbr>Week</h3><p>A small bug at line 61 passed away on 22 December. Survived every existing test.</p><p class="mutation">Caught by the test “uses Sunday when the default locale has no options”.</p><code class="notice-source" tabindex="0" data-line="61"><span class="notice-piece"><u>defaultOptions.</u></span><wbr><span class="notice-piece"><u>locale?.</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>weekStartsOn</u></span> <span class="notice-piece">??</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/41">PR #41</a></p></article>
+<article class="notice"><h3>is<wbr>Exists</h3><p>Line 29&#39;s bug was laid to rest on 22 December. Survived every existing test.</p><p class="mutation">Caught by the test “returns false for a fractional month”.</p><code class="notice-source" tabindex="0" data-line="29"><span class="notice-piece"><u>date.</u></span><wbr><span class="notice-piece"><u>getMonth(</u></span><wbr><span class="notice-piece"><u>)</u></span><u> </u><span class="notice-piece"><u>===</u></span><wbr><u> </u><span class="notice-piece"><u>month</u></span> <span class="notice-piece">&amp;&amp;</span></code>
+<p class="proof">This line has been here since 2019. <a href="https://github.com/vidit-16/date-fns/pull/42">PR #42</a></p></article>
+<article class="notice"><h3>last<wbr>Day<wbr>Of<wbr>Week</h3><p>On 22 December, at line 43, a small bug died. Survived every existing test.</p><p class="mutation">Caught by the test “uses the default week start when the locale has no options”.</p><code class="notice-source" tabindex="0" data-line="43"><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>locale?.</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>weekStartsOn</u></span> <span class="notice-piece">??</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/46">PR #46</a></p></article>
+<article class="notice"><h3>set<wbr>Day</h3><p>A small bug at line 55 passed away on 22 December. Survived every existing test.</p><p class="mutation">Caught by the test “uses the default week start when the locale has no options” at line 55.</p><code class="notice-source" tabindex="0" data-line="55"><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>locale?.</u></span><wbr><span class="notice-piece"><u>options?.</u></span><wbr><span class="notice-piece"><u>weekStartsOn</u></span> <span class="notice-piece">??</span></code>
+<p class="proof"><a href="https://github.com/vidit-16/date-fns/pull/47">PR #47</a></p></article></div></details><details><summary>Proof for every notice</summary><ul><li>differenceInDays (PR #35) · SonarQube passed on <code>c4f7a22</code> · Receipt <code title="75e4346e5baa484434514cef1ac2b68ca924e855a813b7856263c750a34f4b83">75e4346e5baa</code></li><li>areIntervalsOverlapping (PR #33) · SonarQube passed on <code>67acddf</code> · Receipt <code title="2f8d765908f1f53d656b31f17240b0d2a01af4434c1a771941495a05c41042ed">2f8d765908f1</code></li><li>differenceInMonths (PR #31) · SonarQube passed on <code>df3ede2</code> · Receipt <code title="92e785f63da1019a7ab7206acd057b4271e90a238a661cc8bfa0bd0bafba0590">92e785f63da1</code></li><li>formatRelative (PR #32) · SonarQube passed on <code>cf48369</code> · Receipt <code title="543d0e937604d04713b0d1b641986c7ba994298a911e89ff66e2ac8b21912e2d">543d0e937604</code></li><li>parse (PR #29) · SonarQube passed on <code>7513e31</code> · Receipt <code title="fb169093e3216057aed34daed3ffa90d67cbda8e74ad69aad1ed058c5dd6df77">fb169093e321</code></li><li>roundToNearestMinutes (PR #36) · SonarQube passed on <code>a316ede</code> · Receipt <code title="c50169c8ed781173f1a9e468d46ecb0d14723cd92fe5f2b26b641320ec6499a0">c50169c8ed78</code></li><li>isThisMonth (PR #43) · SonarQube passed on <code>4a48564</code> · Receipt <code title="ad9fdccffe1bd88180d5cfbe2a23d26fa3bf190c440b499d8b22d850bacbdadc">ad9fdccffe1b</code></li><li>isTomorrow (PR #44) · SonarQube passed on <code>4c79b41</code> · Receipt <code title="b403610977339b580f87ac0d2e06a87f1bb02ab65663364d189585b8829235cb">b40361097733</code></li><li>isYesterday (PR #45) · SonarQube passed on <code>d49521c</code> · Receipt <code title="3865f895b875d2bcd6ce3fe7f007d347a5e5775615e0d12da01adafdff4e7b8e">3865f895b875</code></li><li>addMonths (PR #30) · SonarQube passed on <code>bf70d3c</code> · Receipt <code title="b87c4378f5298bf46bb820e4e95e2346fa977a6e7597102346cdcd0fe7522610">b87c4378f529</code></li><li>parseJSON (PR #40) · SonarQube passed on <code>eb61545</code> · Receipt <code title="b678c04bc0d9a58e405d099630a80c2ec24d651513be4efc7e09d2411f78f958">b678c04bc0d9</code></li><li>addDays (PR #34) · SonarQube passed on <code>cb631f1</code> · Receipt <code title="60b10cfedff2172b2d25a822174439457d0a0ebd738d3ad79a1ce1070882c87f">60b10cfedff2</code></li><li>differenceInCalendarISOWeeks (PR #37) · SonarQube passed on <code>6ac08f4</code> · Receipt <code title="174f25bc5fa022134d0d08c9ed9e5b2ff03456422f795ef7fe7b1d2330da8199">174f25bc5fa0</code></li><li>endOfWeek (PR #38) · SonarQube passed on <code>b5c1b77</code> · Receipt <code title="11e706069f8b9448783101d8745782c1d226ac599d75d4aad86a91dfd05e01f3">11e706069f8b</code></li><li>getWeekYear (PR #39) · SonarQube passed on <code>18273b7</code> · Receipt <code title="ae0794ef31651e90cb54c2c16f5507c7179ad01936ee071eb03b68840ba666a3">ae0794ef3165</code></li><li>startOfWeek (PR #41) · SonarQube passed on <code>1bb45e7</code> · Receipt <code title="6696a6936b8f76f9a0a51ca7c43676ea8ea67c74d8a1bdd8dac6fbb29b1a1676">6696a6936b8f</code></li><li>isExists (PR #42) · SonarQube passed on <code>10716c6</code> · Receipt <code title="e10db0d49d83953a66cf2c914f62b808f433e4cefa19472c51dcb7173a7364a3">e10db0d49d83</code></li><li>lastDayOfWeek (PR #46) · SonarQube passed on <code>3936fd1</code> · Receipt <code title="65b271af5d885ae0de1b4d234ba56d586a704f7bfec4338043bddc16046ef824">65b271af5d88</code></li><li>setDay (PR #47) · SonarQube passed on <code>240ec61</code> · Receipt <code title="4f11751ccc214e57bfed5679a207cd315c6583edc401c533c339b13b1cdfdd52">4f11751ccc21</code></li></ul></details><p class="next"><strong>What's next:</strong> 196 survivors never reached and 2 unfinished. The next night starts with <code>src/parseISO/index.ts</code>, ranked by SonarQube and Git churn.</p></section></div>
+<section id="possible-bugs"><h2>Possible bugs</h2><p class="note" id="bug-confirmation">Not confirmed by the maintainers.</p><div class="bug-briefs"><article aria-describedby="bug-confirmation"><h3>format<wbr>Distance</h3><p>When: The first argument is the later date, the arguments have different time zones, no <code>in</code> option is given, and the instants straddle a DST change in the second argument&#39;s zone.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>&quot;10 minutes&quot;</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>&quot;about 1 hour&quot;</span></span></code></p><p>The docs say: date-fns will normalize the arguments, taking the first object argument (<code>Date</code> or a <code>Date</code> extension instance) as the reference.</p>
+<p><a href="#receipt-67bbd6fc63f54a260f5fb6d902e4608b31800cdb8d9b1c52922d8d0bafe162ed-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>intl<wbr>Format<wbr>Distance</h3><p>When: Two times at least 24 hours apart fall on the same local calendar date on a 25-hour fall-back day, e.g. 00:30 and 23:30 on November 3, 2024 in America/New_York.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>&quot;tomorrow&quot;</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>&quot;this week&quot;</span></span></code></p><p>The docs&#39; table says: 1 day, yesterday, tomorrow.</p>
+<p><a href="#receipt-7a67c5d9bbab9d8dd86aac74e1bea1f5aa33cec9293e7d757d963be35b579790-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>format<wbr>Distance<wbr>Strict</h3><p>When: The first date is later than the second, they use different time zones with no <code>in</code> option, and a DST change in one zone alters the rounded day count.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>&quot;2 days&quot;</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>&quot;1 day&quot;</span></span></code></p><p>The docs say: date-fns will normalize the arguments, taking the first object argument (<code>Date</code> or a <code>Date</code> extension instance) as the reference.</p>
+<p><a href="#receipt-774710ab928c88e2111cce2de167b66e93b4075274f6a99f15583ded4a5024b8-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>add<wbr>Business<wbr>Days</h3><p>When: The date is a Date extension such as UTCDate, the amount is NaN, and no <code>in</code> context is passed.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>[Function UTCDate]</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>[Function Date]</span></span></code></p><p>The docs say: The result <code>Date</code> type, it is the type returned from the context function if it is passed, or inferred from the arguments.</p>
+<p><a href="#receipt-f6692e944b2ab39806fe96692dd7b1aa07d33c1b9c4bc454a24c6200e575f703-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>each<wbr>Day<wbr>Of<wbr>Interval</h3><p>When: The interval end falls in the repeated hour after a DST rollback that crosses local midnight (e.g. America/St_Johns, 2009-11-01T03:00Z).</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>[ &quot;2009-10-31T</span><wbr><span>00:00:00.000-02:30&quot;, ]</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>[ &quot;2009-10-31T</span><wbr><span>00:00:00.000-02:30&quot;,</span></span> <span class="assertion-piece"><span>&quot;2009-11-01T</span><wbr><span>00:00:00.000-02:30&quot;, ]</span></span></code></p><p>The docs say: The array with starts of days from the day of the interval start to the day of the interval end.</p>
+<p><a href="#receipt-490b129519c691de7bc120d2a02dcedc359d37b98446416522228e3969f0c41e-3">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>each<wbr>Minute<wbr>Of<wbr>Interval</h3><p>When: The start is after the end and the end falls partway through a minute.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>[ 2020-11-14T</span><wbr><span>07:32:00.000Z,</span></span> <span class="assertion-piece"><span>2020-11-14T</span><wbr><span>07:31:00.000Z,</span></span> <span class="assertion-piece"><span>2020-11-14T</span><wbr><span>07:30:00.000Z, ]</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>[ 2020-11-14T</span><wbr><span>07:31:33.000Z,</span></span> <span class="assertion-piece"><span>2020-11-14T</span><wbr><span>07:30:33.000Z, ]</span></span></code></p><p>The docs say: The array with starts of minutes from the minute of the interval start to the minute of the interval end.</p>
+<p><a href="#receipt-38f9ce160f1e8e653e34c96858a735654112de3b14c0fd27bbd4a3a705236087-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>set<wbr>Month</h3><p>When: setMonth of Oct 31 1994 to December with in: tz(&quot;Pacific/Kiritimati&quot;), where Dec 31 1994 was skipped.</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>&quot;1994-12-30T</span><wbr><span>12:00:00.000-10:00&quot;</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>&quot;1994-12-01T</span><wbr><span>12:00:00.000-10:00&quot;</span></span></code></p><p>The docs say: sets the last day of the month if the original date was the last day of a longer month.</p>
+<p><a href="#receipt-f09b6687c70bc82b11429ef45de0d7896092d456a94bfb11a2f8a5bbb298a461-1">Run receipt</a>.</p></article>
+<article aria-describedby="bug-confirmation"><h3>end<wbr>Of<wbr>I<wbr>S<wbr>O<wbr>Week<wbr>Year</h3><p>When: The context timezone skips local midnight at the start of the next ISO week-numbering year (Pacific/Norfolk, 1951-01-01).</p>
+<p class="assertion-line">Expected <code><span class="assertion-piece"><span>&quot;1950-12-31T</span><wbr><span>23:59:59.999+11:12&quot;</span></span></code></p><p class="assertion-line">Got <code><span class="assertion-piece"><span>&quot;1950-12-30T</span><wbr><span>23:59:59.999+11:12&quot;</span></span></code></p><p>The docs say: Return the end of an ISO week-numbering year for the given date.</p>
+<p><a href="#receipt-f3ff974d193d1c70045289b5baa77a5a70d7c31b6e59f9505ecb47eb33c3c40e-1">Run receipt</a>.</p></article></div>
+<div class="known-bugs"><h3>Known upstream</h3><ul><li>eachHourOfInterval — <a href="https://github.com/date-fns/date-fns/issues/4452">Known bug, reported upstream</a>: Current code snaps 02:30+11 to the ambiguous 02:00, which resolves to the second occurrence (+08) after endTime and returns []; this is the repeated-hour endpoint failure that issue #4452 reports for eachHourOfInterval. <a href="#receipt-3c001b2fdaad62db2546ace5f2c5c676c17eca352694b697df59f160a2f3527b-1">Run receipt</a>.</li></ul></div><div class="known-bugs"><h3>Related reports</h3><ul><li>addBusinessDays — <a href="https://github.com/date-fns/date-fns/pull/4349">Related upstream report</a>. A fix is already open upstream.</li><li>eachMinuteOfInterval — <a href="https://github.com/date-fns/date-fns/pull/4496">Related upstream report</a>. This PR fixes repeated-hour handling for minute intervals.</li></ul></div><p class="note">The upstream check did not finish for 9 of 9 findings.</p></section>
+<section id="new-tests"><h2>The new tests</h2><p>19 of 19 passed SonarQube.</p><div class="test-tables"><table aria-label="New tests, part 1"><thead><tr><th scope="col">Function and test</th><th scope="col">PR</th></tr></thead><tbody><tr><td><code>parse</code><br>rejects YYYY without opting in</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/29">PR #29</a></span></td></tr>
+<tr><td><code>addMonths</code><br>preserves both occurrences of a repeated DST hour when adding zero months</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/30">PR #30</a></span></td></tr>
+<tr><td><code>differenceInMonths</code><br>returns 0 from April 29 to May 28</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/31">PR #31</a></span></td></tr>
+<tr><td><code>formatRelative</code><br>uses the locale&#39;s week start by default</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/32">PR #32</a></span></td></tr>
+<tr><td><code>areIntervalsOverlapping</code><br>returns true when the second interval ends at the first interval&#39;s start with inclusive comparison</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/33">PR #33</a></span></td></tr>
+<tr><td><code>addDays</code><br>preserves both occurrences of the repeated DST hour when adding zero days</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/34">PR #34</a></span></td></tr>
+<tr><td><code>differenceInDays</code><br>does not count a day one minute short</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/35">PR #35</a></span></td></tr></tbody></table>
+<table aria-label="New tests, part 2"><thead><tr><th scope="col">Function and test</th><th scope="col">PR</th></tr></thead><tbody><tr><td><code>roundToNearestMinutes</code><br>returns Invalid Date when nearestTo is less than 1</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/36">PR #36</a></span></td></tr>
+<tr><td><code>differenceInCalendarISOWeeks</code><br>returns positive zero within the same ISO week in New York</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/37">PR #37</a></span></td></tr>
+<tr><td><code>endOfWeek</code><br>uses a Sunday week start when the default locale has no options</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/38">PR #38</a></span></td></tr>
+<tr><td><code>getWeekYear</code><br>uses the default first week when the locale has no options</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/39">PR #39</a></span></td></tr>
+<tr><td><code>parseJSON</code><br>parses an hour-only offset back to UTC</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/40">PR #40</a></span></td></tr>
+<tr><td><code>startOfWeek</code><br>uses Sunday when the default locale has no options</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/41">PR #41</a></span></td></tr>
+<tr><td><code>isExists</code><br>returns false for a fractional month</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/42">PR #42</a></span></td></tr></tbody></table>
+<table aria-label="New tests, part 3"><thead><tr><th scope="col">Function and test</th><th scope="col">PR</th></tr></thead><tbody><tr><td><code>isThisMonth</code><br>uses the business-day context for the current date</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/43">PR #43</a></span></td></tr>
+<tr><td><code>isTomorrow</code><br>uses the context to determine tomorrow across DST</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/44">PR #44</a></span></td></tr>
+<tr><td><code>isYesterday</code><br>uses the context across a daylight saving transition</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/45">PR #45</a></span></td></tr>
+<tr><td><code>lastDayOfWeek</code><br>uses the default week start when the locale has no options</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/46">PR #46</a></span></td></tr>
+<tr><td><code>setDay</code><br>uses the default week start when the locale has no options</td><td><span class="numbered-pr"><a href="https://github.com/vidit-16/date-fns/pull/47">PR #47</a></span></td></tr></tbody></table></div></section>
+
+<section><h2>Scorecard of the night</h2><details><summary>78 survivors judged</summary><p>19 approved + 16 covered + 11 equivalent + 18 unrealistic + 8 bug + 1 known bug reported upstream + 2 disputed + 1 stubborn + 2 rejected by reviewer + 2 unfinished when the shift ended = 80 survivors (78 judged).</p><table class="scorecard"><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody><tr><th scope="row">Crew 35/3 in 6.4 hours</th><td>78 survivors judged. 35 mutants killed by shipped tests; 3 survivors tried but not killed.</td></tr>
+<tr><th scope="row">Bug claims</th><td>9 survivors had a bug claim recorded.</td></tr>
+<tr><th scope="row">Harmless</th><td>11 changes made no difference.</td></tr>
+<tr><th scope="row">Left alone</th><td>18 survivors left alone because no realistic use would show the difference.<ul><li>eachMonthOfInterval line 74: The mutant is equivalent.</li><li>eachQuarterOfInterval line 75: Correct: normalizeDates builds both endpoints from the same context or reference date.</li><li>eachWeekOfInterval line 86: normalizeDates builds both endpoints with the same reference/context, so equal instants give the same startOfWeek.</li></ul><details><summary>and 15 more</summary><ul><li>eachYearOfInterval line 74: NaN compares false under both operators, so the mutant is equivalent.</li><li>setDefaultOptions line 57: Stored defaults are always a fresh {} literal built by setDefaultOptions (or the initial {}), and the public getDefaultOptions returns a copy.</li><li>set line 55: _date comes from toDate, so it is a Date.</li><li>differenceInBusinessDays line 84: sign only matters inside the loop, which never runs for real same-day inputs when diff is 0.</li><li>formatDuration line 96: The original then returns &#39;&#39; and the mutant throws on the first non-empty unit; with no non-empty units both return &#39;&#39;.</li><li>closestTo line 88: NaN is handled earlier and real indexes behave identically, so only prototype pollution could tell the two versions apart.</li><li>max line 50: max always returns constructFrom(context, result), where context is fixed by options.in or the first object date and does not depend on the tie winner.</li><li>min line 50: Inputs and output all go through one fixed context, and the result is rebuilt from its time value with constructFrom(context, result).</li><li>getOverlappingDaysInIntervals line 56: With the mutation, the only new case is leftStart === rightEnd.</li><li>getWeekOfMonth line 50: Only a contrived throwing or side-effecting context could tell the versions apart.</li><li>isThisWeek line 48 → true: The result only changes if a custom context or date extension alters the moment itself, which is unrealistic.</li><li>isThisHour line 37 → true: Only a contrived context that changes the moment itself would tell them apart.</li><li>isThisQuarter line 36 → true: Only an <code>in</code> function that changes the instant would show a difference, which is unrealistic.</li><li>setYear line 45: The only difference is where the TypeError is thrown when valueOf returns a BigInt, which breaks the Date contract and both versions still throw.</li><li>getDaysInYear line 33: The two checks differ only if a date coerces to a BigInt, which is not documented date behavior.</li></ul></details></td></tr>
+<tr><th scope="row">Disputed or waiting for review</th><td>2 survivors still needed a review or a decision.</td></tr>
+<tr><th scope="row">Player of the match</th><td>4 mutants killed by the test “uses the locale&#39;s week start by default” in formatRelative, <a href="https://github.com/vidit-16/date-fns/pull/32">PR #32</a>.</td></tr>
+<tr><th scope="row">Not out</th><td>2 survivors unfinished when the shift ended (not included in the judged total).</td></tr>
+<tr><th scope="row">Average time</th><td>Per survivor: writer 1.6 min, verifier 1.3 min, reviewer 0.9 min; shipping 5.2 min per PR.</td></tr>
+<tr><th scope="row">Chai breaks: 1 (05:42, under a minute)</th><td>Short provider or network pauses; the crew carried on.</td></tr></tbody></table><details><summary>19 reviewer rejections across proposal attempts (tests or claims)</summary><ul><li>parseISO line 67 → false: The test kills the mutant by asserting inside a custom <code>in</code> callback that parseISO passes it an invalid value, which is an undocumented internal detail. By my reading, without the guard time-only input still returns Invalid Date via NaN setters, so the documented result is unchanged. Time-only invalid input is already covered by the &quot;00:00&quot; test, and a valid refactor could break this one.</li><li>eachDayOfInterval line 75: The test kills the mutant only through a contrived <code>in</code> callback that keeps each endpoint in its own time zone, defeating the shared-context normalization. With normal contexts or no context, equal instants normalize to interchangeable dates, so &gt; and &gt;= behave the same. The expected result pins an undocumented tie-break, and existing tests already cover identical endpoints and mixed-zone normalization.</li><li>eachMonthOfInterval line 74: The mutant only behaves differently when a contrived <code>in</code> function leaves start and end in different time zones. Real contexts, and the no-context path, put both dates in one zone through normalizeDates, so the <code>&gt;</code>/<code>&gt;=</code> change is effectively equivalent for realistic inputs and the test pins down an implementation accident, not documented behaviour.</li><li>eachQuarterOfInterval line 75: The mutant only differs from the real code when a custom pass-through context skips normalization and leaves equal instants in different time zones. For normal inputs it is equivalent, and same-date behaviour is already tested. The test pins which zone&#39;s quarter edges win, which is undocumented and comes from the strict &gt; choosing the non-reversed branch, so it is not intended behaviour a maintainer would want locked in.</li><li>eachWeekOfInterval line 86: The kill depends on a made-up <code>in</code> function that puts start and end in different time zones, which defeats normalizeDates&#39; purpose of building both dates in one context. With any real context, or none, equal instants give identical week starts and the &gt;/&gt;= mutant is equivalent. The test pins an accident of inconsistent input, its name is misleading, and an existing test already covers equal dates.</li><li>eachYearOfInterval line 74: The mutant is only killed through a contrived <code>in</code> function that keeps each date&#39;s own time zone, which defeats normalization. With normal contexts or none, equal-instant endpoints share a zone and the mutant behaves the same. The test pins an undocumented tie-break, and equal endpoints are already tested.</li><li>roundToNearestHours line 73 → true: The branch is a deliberate guard for out-of-range nearestTo, which plain JS or computed values can realistically pass. Its intended result is an Invalid Date that keeps the caller&#39;s date type, matching the UTCDate and in-option tests already in the file. constructFrom(true, NaN) loses that type, so a test like roundToNearestHours(new UTCDate(...), { nearestTo: 13 }) expecting an invalid UTCDate kills it, and no current test covers this.</li><li>max line 50: Which date wins a tie is undocumented: max only promises the latest date, and with the default or a real tz context the result is identical either way. The test needs a contrived identity-style <code>in</code> function to see the difference, so it pins down an implementation detail rather than intended behaviour.</li><li>min line 50: The test pins down undocumented tie-breaking (first date wins on equal timestamps) using a made-up <code>in</code> function that copies each input&#39;s own time zone. With realistic usage (no context, or a normal context like tz(...)) the result is rebuilt through the context, so the &gt;= mutant behaves the same. It tests an accident of the implementation, not documented behaviour.</li><li>add line 91: The mutant is killed only because the test&#39;s FormattedDate constructor requires a second argument and throws when addMonths→toDate→constructFrom rebuilds it with new constructor(value). That breaks constructFrom&#39;s documented single-argument extension contract (or constructFromSymbol). The test pins an internal call path rather than intended behaviour, and its name hides what it actually depends on.</li><li>add line 91: Counterexample: add(validDate, { months: NaN }). The original line skips addMonths because NaN || 0 is falsy and returns the date unchanged. The mutant calls addMonths(_date, NaN), which returns Invalid Date (addMonths line 64). A normal assertion on the result sees this, so the claim that only an internal clone differs is false.</li><li>isThisWeek line 48 → true: The mutant only differs from the original when the context function treats a plain Date and a timestamp differently. The test builds such a context, which no real caller would use and which goes against what the docs say <code>in</code> is for, so it checks an implementation detail. Without <code>in</code>, or with a normal tz context, normalizeDates in isSameWeek makes the mutant behave the same. The name is unclear and the realistic case is already covered by &#39;allows specifying the context&#39;.</li><li>transpose line 56 → true: The claim&#39;s &#39;only affects&#39; list is incomplete. With null or undefined as the constructor, the original returns a plain Date via constructFrom&#39;s documented undefined fallback, but the mutant throws a TypeError on reading undefined.prototype. That is a plausible input from JavaScript callers, and the claim does not cover it.</li><li>isThisHour line 37 → true: Because isSameHour rebuilds both dates from the context-built first argument, the mutant behaves the same for every context that keeps the instant (tz, UTCDate). The test only kills it with a contrived context that rounds the timestamp, which is not documented or realistic context behaviour, so it pins an implementation detail; its name is also vague and it doesn&#39;t match the file&#39;s tz-based style.</li><li>isThisISOWeek line 38 → true: The test targets real intended behaviour (the context must apply to the current date), but it does so by passing an <code>in</code> function that moves the instant back six hours. The ContextOptions docs describe <code>in</code> as normalizing arguments to a date instance like TZDate, not shifting time, so the input is unrealistic and relies on misusing the option. A plain tz() context (for example America/New_York with now 2024-08-19T02:00Z and date 2024-08-18T12:00Z) would kill the same mutant in the file&#39;s existing style.</li><li>isThisISOWeek line 38 → true: The mutant constructNow(true) is observably equivalent: isSameWeek&#39;s normalizeDates rebuilds both dates from the first TZDate, so the boolean result is unchanged. The test kills it only by spying that the <code>in</code> callback received Date.now(), which is an implementation detail rather than documented behaviour, and the existing context test already covers the timezone results users see.</li><li>isThisQuarter line 36 → true: With real contexts (tz, UTCDate), isSameQuarter rebuilds &#39;now&#39; in the first date&#39;s type, so constructNow(true) gives the same result as the real code. The test kills the mutant only through a made-up context that rounds the time, which breaks the context contract, so it checks an implementation accident rather than intended behaviour.</li><li>isThisYear line 36 → true: The test kills the mutant only by passing an <code>in</code> function that shifts the timestamp by 6 hours, which breaks the documented ContextFn contract (normalize to a date instance, e.g. TZDate). For valid contexts the mutant is equivalent, because normalizeDates wraps the plain &#39;now&#39; back into the context&#39;s date type. The &#39;reporting-day cutoff&#39; name describes behaviour date-fns doesn&#39;t support, so the test locks in an implementation detail rather than intended behaviour.</li><li>isToday line 36 → true: Kills the mutant only through a context function that shifts the timestamp by 6 hours. That misuses the documented ContextFn purpose (normalizing to a date type or time zone like TZDate) and invents an undocumented &#39;business-day&#39; meaning. The test should use a real tz() context.</li></ul></details></details></section>
+
+<section><h2>Harmless (the change makes no difference)</h2><details><summary>11 harmless changes</summary><ul><li>parseISO line 67 → false: With the guard removed, a missing or invalid date still gives a NaN timestamp.</li><li>format line 447: The change gives users the same result.</li><li>formatISO line 85: The change gives users the same result.</li></ul><details><summary>and 8 more</summary><ul><li>lightFormat line 136: The change gives users the same result.</li><li>eachWeekendOfInterval line 76: The extra iteration passes undefined to isWeekend.</li><li>formatRFC3339 line 78: Line 78 is only reached inside <code>if (tzOffset !== 0)</code>, which also excludes -0.</li><li>closestIndexTo line 50: For supported dates, both operators coerce the date to the same numeric timestamp; negating it does not change whether it is NaN.</li><li>formatISO9075 line 58: representation is only used in the !</li><li>interval line 67: Only a contract-violating BigInt-returning valueOf could differ.</li><li>isThisYear line 36 → true: I found no counterexample for functions in options.in, Date subclasses, or number/string inputs.</li><li>isToday line 36 → true: For string/number/Date/TZDate inputs and tz() contexts results are identical; only non-instant-preserving or call-counting context functions, which are outside the intended contract, could tell them apart.</li></ul></details></details></section>
+<section><h2>Run receipts</h2><details class="receipt-index"><summary aria-controls="receipt-list">9 run receipts</summary></details><div id="receipt-list"><details id="receipt-67bbd6fc63f54a260f5fb6d902e4608b31800cdb8d9b1c52922d8d0bafe162ed-1"><summary>formatDistance 120:9 · Run receipt 67bbd6fc63f5</summary><p>Receipt ID: <code>67bbd6fc63f54a260f5fb6d902e4608b31800cdb8d9b1c52922d8d0bafe162ed-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/formatDistance/test.ts</code> · Exit 1 · upstream not checked</p><pre>uses the first date&#39;s time zone: AssertionError: expected &#39;about 1 hour&#39; to be &#39;10 minutes&#39; // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/formatDistance/test.ts:12:50
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/formatDistance/test.ts &gt; uses the first date&#39;s time zone
+AssertionError: expected &#39;about 1 hour&#39; to be &#39;10 minutes&#39; // Object.is equality
+
+Expected: &quot;10 minutes&quot;
+Received: &quot;about 1 hour&quot;
+
+ ❯ src/formatDistance/test.ts:12:50
+     10|   );
+     11|
+     12|   expect(formatDistance(laterDate, earlierDate)).toBe(&quot;10 minutes&quot;);
+       |                                                  ^
+     13| });
+     14|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/formatDistance/test.ts (1 test | 1 failed) 43ms
+   × uses the first date&#39;s time zone 41ms
+ ✓ src/intlFormatDistance/test.ts (91 tests) 62ms
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 91 passed (92)
+   Start at  00:58:36
+   Duration  759ms (transform 70%, import 18%, tests 11%, worker 2%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-7a67c5d9bbab9d8dd86aac74e1bea1f5aa33cec9293e7d757d963be35b579790-1"><summary>intlFormatDistance 167:7 → true · Run receipt 7a67c5d9bbab</summary><p>Receipt ID: <code>7a67c5d9bbab9d8dd86aac74e1bea1f5aa33cec9293e7d757d963be35b579790-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/intlFormatDistance/test.ts</code> · Exit 1 · upstream not checked</p><pre>formats 24 hours across fall-back as tomorrow: AssertionError: expected &#39;this week&#39; to be &#39;tomorrow&#39; // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/intlFormatDistance/test.ts:11:18
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/intlFormatDistance/test.ts &gt; formats 24 hours across fall-back as tomorrow
+AssertionError: expected &#39;this week&#39; to be &#39;tomorrow&#39; // Object.is equality
+
+Expected: &quot;tomorrow&quot;
+Received: &quot;this week&quot;
+
+ ❯ src/intlFormatDistance/test.ts:11:18
+      9|     { in: tz(&quot;America/New_York&quot;), locale: &quot;en-US&quot; },
+     10|   );
+     11|   expect(result).toBe(&quot;tomorrow&quot;);
+       |                  ^
+     12| });
+     13|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/intlFormatDistance/test.ts (1 test | 1 failed) 41ms
+   × formats 24 hours across fall-back as tomorrow 39ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:01:24
+   Duration  669ms (transform 71%, import 16%, tests 10%, worker 2%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-774710ab928c88e2111cce2de167b66e93b4075274f6a99f15583ded4a5024b8-1"><summary>formatDistanceStrict 144:9 · Run receipt 774710ab928c</summary><p>Receipt ID: <code>774710ab928c88e2111cce2de167b66e93b4075274f6a99f15583ded4a5024b8-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/formatDistanceStrict/test.ts</code> · Exit 1 · upstream not checked</p><pre>uses the first date&#39;s time zone: AssertionError: expected &#39;1 day&#39; to be &#39;2 days&#39; // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/formatDistanceStrict/test.ts:9:73
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/formatDistanceStrict/test.ts &gt; uses the first date&#39;s time zone
+AssertionError: expected &#39;1 day&#39; to be &#39;2 days&#39; // Object.is equality
+
+Expected: &quot;2 days&quot;
+Received: &quot;1 day&quot;
+
+ ❯ src/formatDistanceStrict/test.ts:9:73
+      7|   const earlierDate = new TZDate(Date.UTC(2024, 2, 9, 12), &quot;Asia/Singa…
+      8|
+      9|   expect(formatDistanceStrict(laterDate, earlierDate, { unit: &quot;day&quot; })…
+       |                                                                         ^
+     10|     &quot;2 days&quot;,
+     11|   );
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/formatDistanceStrict/test.ts (1 test | 1 failed) 38ms
+   × uses the first date&#39;s time zone 37ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:06:08
+   Duration  611ms (transform 71%, import 16%, tests 10%, worker 2%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-f6692e944b2ab39806fe96692dd7b1aa07d33c1b9c4bc454a24c6200e575f703-1"><summary>addBusinessDays 54:7 · Run receipt f6692e944b2a</summary><p>Receipt ID: <code>f6692e944b2ab39806fe96692dd7b1aa07d33c1b9c4bc454a24c6200e575f703-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/addBusinessDays/test.ts</code> · Exit 1 · upstream not checked</p><pre>addBusinessDays preserves the date type for a NaN amount: AssertionError: expected [Function Date] to be [Function UTCDate] // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/addBusinessDays/test.ts:8:32
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/addBusinessDays/test.ts &gt; addBusinessDays &gt; preserves the date type for a NaN amount
+AssertionError: expected [Function Date] to be [Function UTCDate] // Object.is equality
+
+- Expected
++ Received
+
+- [Function UTCDate]
++ [Function Date]
+
+ ❯ src/addBusinessDays/test.ts:8:32
+      6|   it(&quot;preserves the date type for a NaN amount&quot;, () =&gt; {
+      7|     const result = addBusinessDays(new UTCDate(2014, 8, 1), NaN);
+      8|     expect(result.constructor).toBe(UTCDate);
+       |                                ^
+      9|   });
+     10| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/addBusinessDays/test.ts (1 test | 1 failed) 13ms
+   ❯ addBusinessDays (1)
+     × preserves the date type for a NaN amount 11ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:08:42
+   Duration  481ms (transform 65%, import 27%, tests 5%, worker 3%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-490b129519c691de7bc120d2a02dcedc359d37b98446416522228e3969f0c41e-3"><summary>eachDayOfInterval 75:18 · Run receipt 490b129519c6</summary><p>Receipt ID: <code>490b129519c691de7bc120d2a02dcedc359d37b98446416522228e3969f0c41e-3</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/eachDayOfInterval/test.ts</code> · Exit 1 · upstream not checked</p><pre>eachDayOfInterval stops at the local end day after a midnight rollback: AssertionError: expected [ …(2) ] to deeply equal [ &#39;2009-10-31T00:00:00.000-02:30&#39; ]
+    at &lt;temp copy&gt;/pkgs/core/src/eachDayOfInterval/test.ts:12:54
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/eachDayOfInterval/test.ts &gt; eachDayOfInterval &gt; stops at the local end day after a midnight rollback
+AssertionError: expected [ …(2) ] to deeply equal [ &#39;2009-10-31T00:00:00.000-02:30&#39; ]
+
+- Expected
++ Received
+
+  [
+    &quot;2009-10-31T00:00:00.000-02:30&quot;,
++   &quot;2009-11-01T00:00:00.000-02:30&quot;,
+  ]
+
+ ❯ src/eachDayOfInterval/test.ts:12:54
+     10|     });
+     11|
+     12|     expect(result.map((date) =&gt; date.toISOString())).toEqual([
+       |                                                      ^
+     13|       &quot;2009-10-31T00:00:00.000-02:30&quot;,
+     14|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/eachDayOfInterval/test.ts (1 test | 1 failed) 43ms
+   ❯ eachDayOfInterval (1)
+     × stops at the local end day after a midnight rollback 41ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:26:10
+   Duration  519ms (transform 68%, tests 15%, import 14%, worker 3%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-3c001b2fdaad62db2546ace5f2c5c676c17eca352694b697df59f160a2f3527b-1"><summary>eachHourOfInterval 72:18 · Run receipt 3c001b2fdaad</summary><p>Receipt ID: <code>3c001b2fdaad62db2546ace5f2c5c676c17eca352694b697df59f160a2f3527b-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/eachHourOfInterval/test.ts</code> · Exit 1 · upstream not checked</p><pre>returns the first repeated hour for equal endpoints: AssertionError: expected [] to deeply equal [ &#39;2020-03-08T02:00:00.000+11:00&#39; ]
+    at &lt;temp copy&gt;/pkgs/core/src/eachHourOfInterval/test.ts:12:52
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/eachHourOfInterval/test.ts &gt; returns the first repeated hour for equal endpoints
+AssertionError: expected [] to deeply equal [ &#39;2020-03-08T02:00:00.000+11:00&#39; ]
+
+- Expected
++ Received
+
+- [
+-   &quot;2020-03-08T02:00:00.000+11:00&quot;,
+- ]
++ []
+
+ ❯ src/eachHourOfInterval/test.ts:12:52
+     10|   );
+     11|
+     12|   expect(result.map((date) =&gt; date.toISOString())).toEqual([
+       |                                                    ^
+     13|     &quot;2020-03-08T02:00:00.000+11:00&quot;,
+     14|   ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/eachHourOfInterval/test.ts (1 test | 1 failed) 40ms
+   × returns the first repeated hour for equal endpoints 38ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:29:28
+   Duration  490ms (transform 66%, tests 16%, import 15%, worker 3%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-38f9ce160f1e8e653e34c96858a735654112de3b14c0fd27bbd4a3a705236087-1"><summary>eachMinuteOfInterval 77:18 · Run receipt 38f9ce160f1e</summary><p>Receipt ID: <code>38f9ce160f1e8e653e34c96858a735654112de3b14c0fd27bbd4a3a705236087-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/eachMinuteOfInterval/test.ts</code> · Exit 1 · upstream not checked</p><pre>returns minute starts for a reversed interval: AssertionError: expected [ 2020-11-14T07:31:33.000Z, …(1) ] to deeply equal [ 2020-11-14T07:32:00.000Z, …(2) ]
+    at &lt;temp copy&gt;/pkgs/core/src/eachMinuteOfInterval/test.ts:10:18
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/eachMinuteOfInterval/test.ts &gt; returns minute starts for a reversed interval
+AssertionError: expected [ 2020-11-14T07:31:33.000Z, …(1) ] to deeply equal [ 2020-11-14T07:32:00.000Z, …(2) ]
+
+- Expected
++ Received
+
+  [
+-   2020-11-14T07:32:00.000Z,
+-   2020-11-14T07:31:00.000Z,
+-   2020-11-14T07:30:00.000Z,
++   2020-11-14T07:31:33.000Z,
++   2020-11-14T07:30:33.000Z,
+  ]
+
+ ❯ src/eachMinuteOfInterval/test.ts:10:18
+      8|   });
+      9|
+     10|   expect(result).toEqual([
+       |                  ^
+     11|     new Date(2020, 10, 14, 13, 2),
+     12|     new Date(2020, 10, 14, 13, 1),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/eachMinuteOfInterval/test.ts (1 test | 1 failed) 21ms
+   × returns minute starts for a reversed interval 19ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  01:32:25
+   Duration  428ms (transform 64%, import 18%, tests 14%, worker 5%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-f09b6687c70bc82b11429ef45de0d7896092d456a94bfb11a2f8a5bbb298a461-1"><summary>setMonth 53:34 → true · Run receipt f09b6687c70b</summary><p>Receipt ID: <code>f09b6687c70bc82b11429ef45de0d7896092d456a94bfb11a2f8a5bbb298a461-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/setMonth/test.ts</code> · Exit 1 · upstream not checked</p><pre>clamps to the last local day when month-end is skipped: AssertionError: expected &#39;1994-12-01T12:00:00.000-10:00&#39; to be &#39;1994-12-30T12:00:00.000-10:00&#39; // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/setMonth/test.ts:9:32
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/setMonth/test.ts &gt; clamps to the last local day when month-end is skipped
+AssertionError: expected &#39;1994-12-01T12:00:00.000-10:00&#39; to be &#39;1994-12-30T12:00:00.000-10:00&#39; // Object.is equality
+
+Expected: &quot;1994-12-30T12:00:00.000-10:00&quot;
+Received: &quot;1994-12-01T12:00:00.000-10:00&quot;
+
+ ❯ src/setMonth/test.ts:9:32
+      7|     in: tz(&quot;Pacific/Kiritimati&quot;),
+      8|   });
+      9|   expect(result.toISOString()).toBe(&quot;1994-12-30T12:00:00.000-10:00&quot;);
+       |                                ^
+     10| });
+     11|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/setMonth/test.ts (1 test | 1 failed) 39ms
+   × clamps to the last local day when month-end is skipped 37ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  03:11:40
+   Duration  489ms (transform 66%, import 16%, tests 15%, worker 3%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details>
+<details id="receipt-f3ff974d193d1c70045289b5baa77a5a70d7c31b6e59f9505ecb47eb33c3c40e-1"><summary>endOfISOWeekYear 55:3 · Run receipt f3ff974d193d</summary><p>Receipt ID: <code>f3ff974d193d1c70045289b5baa77a5a70d7c31b6e59f9505ecb47eb33c3c40e-1</code></p><p><code>npx vitest run -c vitest.stryker.config.ts --reporter=default --reporter=json --outputFile=node_modules/.graveyard-vitest.json src/endOfISOWeekYear/test.ts</code> · Exit 1 · upstream not checked</p><pre>finds the ISO year end before a midnight clock jump: AssertionError: expected &#39;1950-12-30T23:59:59.999+11:12&#39; to be &#39;1950-12-31T23:59:59.999+11:12&#39; // Object.is equality
+    at &lt;temp copy&gt;/pkgs/core/src/endOfISOWeekYear/test.ts:10:32
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/endOfISOWeekYear/test.ts &gt; finds the ISO year end before a midnight clock jump
+AssertionError: expected &#39;1950-12-30T23:59:59.999+11:12&#39; to be &#39;1950-12-31T23:59:59.999+11:12&#39; // Object.is equality
+
+Expected: &quot;1950-12-31T23:59:59.999+11:12&quot;
+Received: &quot;1950-12-30T23:59:59.999+11:12&quot;
+
+ ❯ src/endOfISOWeekYear/test.ts:10:32
+      8|   });
+      9|
+     10|   expect(result.toISOString()).toBe(&quot;1950-12-31T23:59:59.999+11:12&quot;);
+       |                                ^
+     11| });
+     12|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+
+ RUN  v5.0.1 &lt;temp copy&gt;/pkgs/core
+
+ ❯ src/endOfISOWeekYear/test.ts (1 test | 1 failed) 39ms
+   × finds the ISO year end before a midnight clock jump 37ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  04:22:17
+   Duration  542ms (transform 66%, import 16%, tests 14%, worker 3%)
+
+JSON report written to &lt;temp copy&gt;/pkgs/core/node_modules/.graveyard-vitest.json</pre></details></div></section>
+<footer><p>This edition was laid out again on 22 December 2026 from the night's saved results. The numbers and findings are unchanged. <a href="./report-2026-12-21.html">Original report</a></p><p><a href="./night-2026-12-21.log">Night log</a></p><p>Proof ledger before sealing: 258 entries. Latest hash: <code title="6ad60c28173336884a98823c9a9db440f1ce46a03fc5ff5cfcda1adeb604f94c">6ad60c281733</code>.</p>
+<p>Verify with <code>npm run verify-ledger</code> using this run's state directory.</p></footer>
+</main></body></html>

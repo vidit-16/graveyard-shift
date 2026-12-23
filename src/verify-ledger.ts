@@ -1,5 +1,5 @@
-import { pathToFileURL } from 'node:url';
 import { loadScoutSettings } from './config.js';
+import { isEntryPoint } from './entry.js';
 import { verifyLedger } from './ledger.js';
 
 export function main(cwd = process.cwd()): number {
@@ -13,6 +13,6 @@ export function main(cwd = process.cwd()): number {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = main();
 }

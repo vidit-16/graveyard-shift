@@ -45,7 +45,7 @@ const lines = [
 let dir: string;
 let state: string;
 let print: MockInstance<typeof console.log>;
-const writeReport = (data = report()) => { writeFileSync(join(dir, 'runs', `report-${date}.json`), JSON.stringify(data)); };
+const writeReport = (data: ReturnType<typeof report> & { counts: { settledEarlier?: number; settledEarlierByVerdict?: Record<string, number> } } = report()) => { writeFileSync(join(dir, 'runs', `report-${date}.json`), JSON.stringify(data)); };
 const writeLog = (text = lines) => { writeFileSync(join(dir, 'runs', `night-${date}.log`), text); };
 const offline = () => main(['--offline'], dir);
 
@@ -101,6 +101,13 @@ it('uses the new closing line as the authoritative total even without a heartbea
   expect(await offline()).toBe(0);
   expect(print).toHaveBeenCalledWith('Counts: ok');
   expect(print).toHaveBeenCalledWith('Time span: ok');
+});
+
+it('keeps prior-night skips out of parity totals', async () => {
+  writeReport({ ...report(), counts: { ...metrics, settledEarlier: 1, settledEarlierByVerdict: { equivalent: 1 } } });
+  writeLog(modernLog.replace('23:59:30', '23:59:10  system    1 survivor skipped: settled by the earlier night (1 equivalent)\n23:59:30'));
+  expect(await offline()).toBe(0);
+  for (const line of ['Counts: ok', 'Verdicts: ok', 'Outcome totals: ok']) expect(print).toHaveBeenCalledWith(line);
 });
 
 it.each([

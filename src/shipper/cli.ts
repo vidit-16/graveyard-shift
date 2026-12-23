@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../entry.js';
 import { fileLabel } from './delivery.js';
 import { runShip, ShipTempFailure, type ShipResult } from './index.js';
 import { loadShipSettings } from './settings.js';
@@ -23,6 +23,6 @@ export async function main(cwd = process.cwd()): Promise<number> {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main();
 }
