@@ -212,7 +212,7 @@ describe('morning report', () => {
       expect(request).toMatchObject({ method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' } });
       const payload: unknown = JSON.parse(typeof request?.body === 'string' ? request.body : 'null');
       const facts = JSON.parse(reportTexts[0] ?? '') as Facts;
-      expect(payload).toEqual({ content: discordMessage('demo', facts, `${report}.html`), allowed_mentions: { parse: [] } });
+      expect(payload).toEqual({ content: discordMessage('demo', facts, `${report}.html`)([]), allowed_mentions: { parse: [] } });
     }
   }
 
@@ -226,17 +226,17 @@ describe('morning report', () => {
       outcomes: facts.outcomes.slice(0, 2).map((outcome) => ({ ...outcome, verdict: 'needs-maintainer' })),
       shipping: [{ ...item, pr: { ...item.pr, number: 1 }, pending: false, gate: 'passed' }, { ...item, pending: true }] };
     const file = '/crew/runs/report-2026-12-20.html';
-    const content = discordMessage('date-fns', { ...report, pushRemote: 'file:///crew/local.git' }, file);
+    const content = discordMessage('date-fns', { ...report, pushRemote: 'file:///crew/local.git' }, file)([]);
     expect(content.split('\n')).toEqual([
       'Graveyard Shift — date-fns, 23:01–07:12 (8h 11m)',
       '53 mutants killed, 23 tests approved, 23 PRs opened',
       'Needs you: check 2 bugs, review 1 PR',
-      'Report: report-2026-12-20.html',
+      'Full report: report-2026-12-20.html, on the computer that ran the crew',
     ]);
     const remote = { ...report, pushRemote: 'https://github.com/example/fork.git' };
-    expect(discordMessage('date-fns', remote, file).split('\n')).toEqual([...content.split('\n'),
+    expect(discordMessage('date-fns', remote, file)([]).split('\n')).toEqual([...content.split('\n'),
       'PRs: https://github.com/example/fork/pulls?q=is%3Apr+is%3Aopen+head%3Agraveyard-shift%2F2026-12-20']);
-    expect(discordMessage('date-fns', { ...remote, shipping: [], counts: { ...remote.counts, prs: 0 } }, file)).not.toContain('PRs:');
+    expect(discordMessage('date-fns', { ...remote, shipping: [], counts: { ...remote.counts, prs: 0 } }, file)([])).not.toContain('PRs:');
   });
 
   it('uses the template without a retry and lists pauses, restarts and unfinished survivors', async () => {

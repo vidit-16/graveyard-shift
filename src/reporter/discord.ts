@@ -6,7 +6,15 @@ import type { Facts } from './facts.js';
 import { bugsNeedingAttention, clockFor, reviewablePRs } from './render.js';
 import { makeSnapshot, type Attachment } from './snapshot.js';
 
-export function discordMessage(target: string, facts: Facts, reportFile: string): string {
+type Message = (attachments: Attachment[]) => string;
+
+export function reportLine(reportFile: string, attachments: Attachment[]): string {
+  return attachments.some(({ type }) => type === 'application/pdf')
+    ? 'Full report: open the attached PDF'
+    : `Full report: ${basename(reportFile)}, on the computer that ran the crew`;
+}
+
+export function discordMessage(target: string, facts: Facts, reportFile: string): Message {
   const { counts, shift, finished } = facts;
   const clock = clockFor(facts);
   const elapsed = Math.round((finished - shift.start) / 60_000);
@@ -16,13 +24,12 @@ export function discordMessage(target: string, facts: Facts, reportFile: string)
   const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\.git$/i.exec(facts.pushRemote ?? '')?.[1];
   const pulls = repo && counts.prs > 0 && facts.shipping.some(({ pr }) => pr.number !== null)
     ? `PRs: https://github.com/${repo}/pulls?${new URLSearchParams({ q: `is:pr is:open head:graveyard-shift/${shift.date}` }).toString()}` : null;
-  return [
+  const summary = [
     `Graveyard Shift — ${target}, ${clock.format(shift.start)}–${clock.format(finished)} (${String(Math.floor(elapsed / 60))}h ${String(elapsed % 60)}m)`,
     `${counted(counts.killed, 'mutant')} killed, ${counted(counts.approvedTests, 'test')} approved, ${counted(counts.prs, 'PR')} opened`,
     actions.length ? `Needs you: ${actions.join(', ')}` : 'Needs you: see report',
-    `Report: ${basename(reportFile)}`,
-    ...(pulls ? [pulls] : []),
-  ].join('\n');
+  ];
+  return (attachments) => [...summary, reportLine(reportFile, attachments), ...(pulls ? [pulls] : [])].join('\n');
 }
 
 async function post(webhook: string, content: string, attachments: Attachment[], fetcher: typeof fetch): Promise<number | string | null> {
@@ -51,20 +58,20 @@ async function post(webhook: string, content: string, attachments: Attachment[],
   }
 }
 
-export async function sendDiscord(webhook: string, content: string, reportFile: string, date: string, fetcher: typeof fetch,
+export async function sendDiscord(webhook: string, content: Message, reportFile: string, date: string, fetcher: typeof fetch,
   note: (message: string) => void = () => {}): Promise<string | null> {
   const snapshot = await makeSnapshot(reportFile, date).catch(() => ({ attachments: [], warning: 'browser failed' }));
   let warning = snapshot.warning;
-  let failure = await post(webhook, content, snapshot.attachments, fetcher);
+  let failure = await post(webhook, content(snapshot.attachments), snapshot.attachments, fetcher);
   if (snapshot.attachments.length && (failure === 400 || failure === 413)) {
     warning = `Discord rejected attachments (HTTP ${String(failure)})`;
-    failure = await post(webhook, content, [], fetcher);
+    failure = await post(webhook, content([]), [], fetcher);
   }
   if (warning) note(`Discord attachments incomplete: ${warning}`);
   return typeof failure === 'number' ? `HTTP ${String(failure)}` : failure;
 }
 
-export async function notifyDiscord(journal: ScoutJournal, webhook: string, content: () => string, reportFile: string, date: string,
+export async function notifyDiscord(journal: ScoutJournal, webhook: string, content: () => Message, reportFile: string, date: string,
   logFailure: (message: string) => void, fetcher: typeof fetch): Promise<void> {
   const note = (message: string) => {
     try { logFailure(message); }

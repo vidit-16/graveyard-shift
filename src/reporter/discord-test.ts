@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { discordWebhookSetting, loadEnv, parseDiscordWebhook } from '../config.js';
 import { isEntryPoint } from '../entry.js';
-import { discordMessage, sendDiscord } from './discord.js';
+import { discordMessage, reportLine, sendDiscord } from './discord.js';
 import type { Facts } from './facts.js';
-import { makeSnapshot } from './snapshot.js';
+import { makeSnapshot, type Attachment } from './snapshot.js';
 
 async function newestReport(cwd: string) {
   const folder = join(cwd, 'runs');
@@ -23,9 +23,9 @@ async function testMessage(file: string, modified: Date) {
   try {
     const facts = JSON.parse(await readFile(file.replace(/\.html$/i, '.json'), 'utf8')) as Facts;
     const content = discordMessage(facts.target, facts, file);
-    return { content: `Test: ${content}`, date: /^\d{4}-\d{2}-\d{2}$/.test(facts.shift.date) ? facts.shift.date : date };
+    return { content: (attachments: Attachment[]) => `Test: ${content(attachments)}`, date: /^\d{4}-\d{2}-\d{2}$/.test(facts.shift.date) ? facts.shift.date : date };
   } catch {
-    return { content: `Test: Graveyard Shift\nReport: ${basename(file)}`, date };
+    return { content: (attachments: Attachment[]) => `Test: Graveyard Shift\n${reportLine(file, attachments)}`, date };
   }
 }
 
