@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runDiscordTest } from './discord-test.js';
 import { reportLine, sendDiscord } from './discord.js';
+import type { Facts } from './facts.js';
 import { makeSnapshot, type Attachment } from './snapshot.js';
 
 vi.mock('./snapshot.js', () => ({ makeSnapshot: vi.fn() }));
@@ -120,6 +121,51 @@ describe('discord-test command', () => {
     const form = multipart(fetcher.mock.calls[0]?.[1]);
     expect(payload(form)).toMatchObject({ content: `Test: Graveyard Shift\n${withPdf}` });
     expect(readdirSync(cwd)).toEqual(['runs']);
+  });
+
+  describe('with a saved report', () => {
+    const facts = JSON.parse(readFileSync(new URL('./test/good.json', import.meta.url), 'utf8')) as Facts;
+    const summary = [
+      'Test: Graveyard Shift — date-fns, 19:00–20:00 (1h 0m)',
+      '24 mutants killed, 12 tests approved, 12 PRs opened',
+      'Needs you: check 1 bug, review 11 PRs',
+    ];
+    const save = (file: string, shiftDate = facts.shift.date) => {
+      writeFileSync(file, '<h1>saved</h1>');
+      writeFileSync(file.replace(/\.html$/, '.json'), JSON.stringify({ ...facts, shift: { ...facts.shift, date: shiftDate } }));
+    };
+
+    it('sends the real counts and makes the snapshot with the date from the facts', async () => {
+      save(newest);
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+      await expect(runDiscordTest([], cwd, webhook, fetcher)).resolves.toBe('Sent.');
+      expect(vi.mocked(makeSnapshot).mock.calls).toEqual([[newest, '2026-01-01']]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(payload(multipart(fetcher.mock.calls[0]?.[1]))).toMatchObject({ content: [...summary, withPdf].join('\n') });
+    });
+
+    it.each([
+      { kind: 'in its name', name: `report-${date}.html`, expected: date },
+      { kind: 'it was last changed', name: 'saved.html', expected: '2026-12-18' },
+    ])('uses the date $kind when the date in the facts is not a plain date', async ({ name, expected }) => {
+      const file = join(cwd, 'runs', name);
+      save(file, '2026-01-01T19:00:00Z');
+      const modified = new Date('2026-12-18T12:00:00Z');
+      utimesSync(file, modified, modified);
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+      await expect(runDiscordTest([file], cwd, webhook, fetcher)).resolves.toBe('Sent.');
+      expect(vi.mocked(makeSnapshot).mock.calls).toEqual([[file, expected]]);
+      expect(payload(multipart(fetcher.mock.calls[0]?.[1]))).toMatchObject({ content: [...summary, withPdf].join('\n') });
+    });
+
+    it('names the report file without its folder when no PDF is attached', async () => {
+      save(newest);
+      vi.mocked(makeSnapshot).mockResolvedValue({ attachments: attachments.slice(0, 1) });
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+      await expect(runDiscordTest([], cwd, webhook, fetcher)).resolves.toBe('Sent.');
+      // The exact content also proves that no folder path is sent.
+      expect(payload(multipart(fetcher.mock.calls[0]?.[1]))).toMatchObject({ content: [...summary, withoutPdf].join('\n') });
+    });
   });
 
   it('dry run saves both files without sending or creating a journal', async () => {
