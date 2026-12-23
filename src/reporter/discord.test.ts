@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runDiscordTest } from './discord-test.js';
-import { sendDiscord } from './discord.js';
-import { makeSnapshot } from './snapshot.js';
+import { reportLine, sendDiscord } from './discord.js';
+import { makeSnapshot, type Attachment } from './snapshot.js';
 
 vi.mock('./snapshot.js', () => ({ makeSnapshot: vi.fn() }));
 
@@ -14,6 +14,11 @@ const attachments = [
   { name: `graveyard-shift-${date}.png`, type: 'image/png', bytes: Buffer.from('png fixture') },
   { name: `graveyard-shift-${date}.pdf`, type: 'application/pdf', bytes: Buffer.from('pdf fixture') },
 ];
+
+const reportFile = join(tmpdir(), 'crew', 'runs', `report-${date}.html`);
+const message = (files: Attachment[]) => `Test: @everyone\n${reportLine(reportFile, files)}`;
+const withPdf = 'Full report: open the attached PDF';
+const withoutPdf = `Full report: report-${date}.html, on the computer that ran the crew`;
 
 beforeEach(() => { vi.mocked(makeSnapshot).mockReset().mockResolvedValue({ attachments }); });
 afterEach(() => { vi.useRealTimers(); });
@@ -31,16 +36,30 @@ function payload(form: FormData): unknown {
 }
 
 describe('Discord attachments', () => {
+  it.each([
+    { kind: 'a PDF', files: attachments, line: withPdf },
+    { kind: 'only a picture', files: attachments.slice(0, 1), line: withoutPdf },
+    { kind: 'no attachments', files: [], line: withoutPdf },
+  ])('points to a report people can open with $kind', async ({ files, line }) => {
+    vi.mocked(makeSnapshot).mockResolvedValue({ attachments: files });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(sendDiscord(webhook, message, reportFile, date, fetcher)).resolves.toBeNull();
+    const request = fetcher.mock.calls[0]?.[1];
+    const sent = files.length ? payload(multipart(request)) : JSON.parse(typeof request?.body === 'string' ? request.body : 'null') as unknown;
+    // The exact content also proves that no folder path is sent.
+    expect(sent).toMatchObject({ content: `Test: @everyone\n${line}` });
+  });
+
   it.each([400, 413])('retries once with just the message after HTTP %i', async (status) => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const note = vi.fn();
-    await expect(sendDiscord(webhook, 'Test: @everyone', 'report.html', date, fetcher, note)).resolves.toBeNull();
+    await expect(sendDiscord(webhook, message, reportFile, date, fetcher, note)).resolves.toBeNull();
     expect(fetcher).toHaveBeenCalledTimes(2);
     const form = multipart(fetcher.mock.calls[0]?.[1]);
     expect(payload(form)).toEqual({
-      content: 'Test: @everyone', allowed_mentions: { parse: [] }, attachments: attachments.map(({ name }, id) => ({ id, filename: name })),
+      content: `Test: @everyone\n${withPdf}`, allowed_mentions: { parse: [] }, attachments: attachments.map(({ name }, id) => ({ id, filename: name })),
     });
     for (const [id, { name, type, bytes }] of attachments.entries()) {
       const file = form.get(`files[${String(id)}]`);
@@ -49,13 +68,13 @@ describe('Discord attachments', () => {
       expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
     }
     const request = fetcher.mock.calls[1]?.[1];
-    expect(request?.body).toBe(JSON.stringify({ content: 'Test: @everyone', allowed_mentions: { parse: [] } }));
+    expect(request?.body).toBe(JSON.stringify({ content: `Test: @everyone\n${withoutPdf}`, allowed_mentions: { parse: [] } }));
     expect(note.mock.calls).toEqual([[`Discord attachments incomplete: Discord rejected attachments (HTTP ${String(status)})`]]);
   });
 
   it('does not retry an unclear response', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
-    await expect(sendDiscord(webhook, 'Test:', 'report.html', date, fetcher)).resolves.toBe('HTTP 503');
+    await expect(sendDiscord(webhook, message, reportFile, date, fetcher)).resolves.toBe('HTTP 503');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
@@ -68,7 +87,7 @@ describe('Discord attachments', () => {
     const fetcher = vi.fn<typeof fetch>((_url, request) => new Promise((_resolve, reject) => {
       request?.signal?.addEventListener('abort', () => { reject(new Error(webhook)); });
     }));
-    const result = sendDiscord(webhook, 'Test:', 'report.html', date, fetcher);
+    const result = sendDiscord(webhook, message, reportFile, date, fetcher);
     await vi.advanceTimersByTimeAsync(timeout - 1);
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -99,7 +118,7 @@ describe('discord-test command', () => {
     expect(vi.mocked(makeSnapshot).mock.calls).toEqual([[newest, date], [older, '2026-12-19']]);
     expect(fetcher).toHaveBeenCalledTimes(2);
     const form = multipart(fetcher.mock.calls[0]?.[1]);
-    expect(payload(form)).toMatchObject({ content: `Test: Graveyard Shift\nReport: report-${date}.html` });
+    expect(payload(form)).toMatchObject({ content: `Test: Graveyard Shift\n${withPdf}` });
     expect(readdirSync(cwd)).toEqual(['runs']);
   });
 
