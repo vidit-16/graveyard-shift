@@ -15,6 +15,8 @@ import { fileLabel, prTitle } from './delivery.js';
 
 export const approvalId = (sha: string, identity: string) => `${sha}:${identity}`;
 
+export const leftOutNote = (file: string) => `${fileLabel(file)} -> left out: an approved patch does not match its verified record`;
+
 export function shipInputs(stateDir: string, target: string, destination: string, attempted: ReadonlySet<string>, prior?: { excluded: ReadonlySet<string>; closed: ReadonlySet<string> }) {
   const { sha, survivors } = loadCandidates(stateDir, target);
   if (!sha || !commitPattern.test(sha)) throw new Error('Run Scout with commit metadata before shipping.');
@@ -28,6 +30,7 @@ export function shipInputs(stateDir: string, target: string, destination: string
     .filter(({ url }) => !prior?.closed.has(url)).flatMap(({ survivors: keys }) => keys));
   if (prior) for (const key of prior.excluded) shipped.add(key);
   const groups = new Map<string, Proposal[]>();
+  const leftOut = new Set<string>();
   for (const outcome of approved.values()) {
     const identity = huntIdentity(outcome.key, outcome.promptHash);
     if (shipped.has(outcome.key) || attempted.has(approvalId(sha, identity))) continue;
@@ -40,7 +43,9 @@ export function shipInputs(stateDir: string, target: string, destination: string
     const attempt = outcome.attempts.at(-1);
     if (!artifact.startsWith('Graveyard Shift: ') || separator === -1 || attempt?.review?.decision !== 'approve' ||
         attempt.verification?.verdict !== 'accepted' || createHash('sha256').update(patch).digest('hex') !== attempt.patchSha256) {
-      throw new Error(`Approved patch does not match the verified outcome for ${outcome.key}.`);
+      // Each file ships from its own branch, so a damaged patch holds back only its own file.
+      leftOut.add(item.file);
+      continue;
     }
     const claims = [item, ...(attempt.verification.killed ?? []).flatMap((key) => {
       const sibling = candidates.get(key);
@@ -51,13 +56,13 @@ export function shipInputs(stateDir: string, target: string, destination: string
     proposals.push({ key: identity, patch, claims, source: `hunt:${target}/${sha}/decision:${identity}` });
     groups.set(item.file, proposals);
   }
-  const files = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({
+  const files = [...groups].filter(([file]) => !leftOut.has(file)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, proposals]) => ({
     file, proposals, title: prTitle(file), repairTitle: `Address quality findings in the tests for ${fileLabel(file)}`,
   }));
   const labelFor = survivorLabels(survivors);
   const keys = new Set(files.flatMap(({ proposals }) => proposals.flatMap(({ claims }) => claims.map(survivorKey))));
   const labels = Object.fromEntries([...keys].map((key) => [key, labelFor(key)]));
-  return { sha, files, labels };
+  return { sha, files, labels, leftOut: [...leftOut] };
 }
 
 export async function prepareShipper(projectDir: string, stateDir: string, name: string, target: Target,

@@ -47,18 +47,19 @@ async function sameBlob(git: Git, clone: string, path: string, earlier: string, 
   } catch { return false; }
 }
 
-async function collectSettled(settings: NightSettings, sha: string, copy: string, git: Git): Promise<SettledSurvivors> {
-  const { stateDir, name, target } = settings;
-  const snapshot: SettledSurvivors = { skipped: [], changed: [] };
+type Recorded = { sha: string; replacement: string; outcome: { sha?: unknown; verdict?: unknown } };
+
+/** The last outcome of each survivor in one earlier copy, or nothing if the copy can't be used. */
+function lastOutcomes(copy: string, name: string): Map<string, Recorded> {
+  const last = new Map<string, Recorded>();
   const path = join(copy, 'outcomes.jsonl');
   if (!statSync(path, { throwIfNoEntry: false })?.isFile() ||
-      !statSync(join(copy, 'survivors.json'), { throwIfNoEntry: false })?.isFile()) return snapshot;
-  const earlier = loadCandidates(copy);
-  if (!earlier.sha || (earlier.target !== undefined && earlier.target !== name)) return snapshot;
-  const current = loadCandidates(stateDir, name);
-  if (current.sha !== sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
-  const byKey = new Map(earlier.survivors.flatMap((item) => [[item.key, item] as const, [survivorKey(item), item] as const]));
-  const last = new Map<string, { sha?: unknown; verdict?: unknown }>();
+      !statSync(join(copy, 'survivors.json'), { throwIfNoEntry: false })?.isFile()) return last;
+  let earlier: ReturnType<typeof loadCandidates>;
+  try { earlier = loadCandidates(copy); } catch { return last; }
+  const { sha, survivors } = earlier;
+  if (!sha || (earlier.target !== undefined && earlier.target !== name)) return last;
+  const byKey = new Map(survivors.flatMap((item) => [[item.key, item] as const, [survivorKey(item), item] as const]));
   for (const line of readFileSync(path, 'utf8').trimEnd().split('\n')) {
     let outcome: { key?: unknown; target?: unknown; sha?: unknown; verdict?: unknown } | null;
     try { outcome = JSON.parse(line) as typeof outcome; } catch (error) {
@@ -67,24 +68,35 @@ async function collectSettled(settings: NightSettings, sha: string, copy: string
     }
     if (outcome?.target !== name || typeof outcome.key !== 'string') continue;
     const item = byKey.get(outcome.key);
-    if (item) last.set(survivorKey(item), outcome);
+    if (item) last.set(survivorKey(item), { sha, replacement: item.replacement, outcome });
   }
+  return last;
+}
+
+async function collectSettled(settings: NightSettings, sha: string, copies: readonly string[], git: Git): Promise<SettledSurvivors> {
+  const { stateDir, name, target } = settings;
+  const snapshot: SettledSurvivors = { skipped: [], changed: [] };
+  const current = loadCandidates(stateDir, name);
+  if (current.sha !== sha) throw new Error('The Scout summary no longer matches this night’s pinned commit.');
+  // Copies run from oldest to newest, so the newest verdict for a survivor wins, settled or not.
+  const last = new Map(copies.flatMap((copy) => [...lastOutcomes(copy, name)]));
   const clone = join(stateDir, 'work', name, 'scout');
   const files = new Map<string, boolean>();
   const seen = new Set<string>();
   for (const item of current.survivors) {
     const key = survivorKey(item);
     if (seen.has(key)) continue;
-    const outcome = last.get(key);
-    const verdict = verdicts.find((value) => value === outcome?.verdict);
+    const earlier = last.get(key);
+    const verdict = verdicts.find((value) => value === earlier?.outcome.verdict);
     // The key checks the coordinates and mutator; check the full replacement, not just its short hash.
-    if (!verdict || outcome?.sha !== earlier.sha || byKey.get(key)?.replacement !== item.replacement) continue;
+    if (!earlier || !verdict || earlier.outcome.sha !== earlier.sha || earlier.replacement !== item.replacement) continue;
     seen.add(key);
-    if (!files.has(item.file)) {
+    const source = `${earlier.sha}:${item.file}`;
+    if (!files.has(source)) {
       const file = posix.join(target.packageDir.replaceAll('\\', '/'), item.file);
-      files.set(item.file, await sameBlob(git, clone, file, earlier.sha, sha));
+      files.set(source, await sameBlob(git, clone, file, earlier.sha, sha));
     }
-    if (files.get(item.file)) snapshot.skipped.push({ key, verdict });
+    if (files.get(source)) snapshot.skipped.push({ key, verdict });
     else snapshot.changed.push(key);
   }
   return snapshot;
@@ -92,10 +104,10 @@ async function collectSettled(settings: NightSettings, sha: string, copy: string
 
 export async function settledSurvivors(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job, sha: string,
   excluded: ReadonlySet<string>, git?: Git) {
-  const copy = job.earlierCopies?.at(-1);
-  if (copy === undefined) return;
+  const copies = job.earlierCopies;
+  if (!copies?.length) return;
   return nightStep(journal, settledStep, async () => {
-    const snapshot = await collectSettled(settings, sha, copy, git ?? gitRunner(createRunner(settings.stateDir)));
+    const snapshot = await collectSettled(settings, sha, copies, git ?? gitRunner(createRunner(settings.stateDir)));
     const skipped = snapshot.skipped.filter(({ key }) => !excluded.has(key));
     const changed = snapshot.changed.filter((key) => !excluded.has(key)).length;
     const log = createNightLog(cwd, job.shift.date, settings.name);

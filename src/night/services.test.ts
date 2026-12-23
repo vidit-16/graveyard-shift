@@ -77,6 +77,15 @@ it('checks executable versions without passing remote tokens, and probes each co
   expect(messages).toHaveBeenCalledWith('logins checked: fixture ok');
 });
 
+it.each([
+  [{}, ['Writer', 'Reviewer']], [{ GS_WRITER_FALLBACK: 'p/spare' }, ['Reviewer']], [{ GS_REVIEWER_FALLBACK: 'p/spare' }, ['Writer']],
+  [{ GS_WRITER_FALLBACK: 'p/spare', GS_REVIEWER_FALLBACK: 'p/other' }, []],
+])('names the roles without a fallback model (%#)', (fallbacks, roles) => {
+  const settings = parseNightSettings({ GS_STATE_DIR: dir, GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'writer',
+    GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'reviewer', ...fallbacks }, process.cwd());
+  expect(createServices(dir, settings).noFallback).toEqual(roles);
+});
+
 it('trusts the durable phase receipt after a child interruption and counts only completed work', async () => {
   vi.stubEnv('GS_SONAR_TOKEN', 'fixture-token');
   spawn.mockImplementation(() => child(1, 'SIGTERM', 'interrupted\n'));

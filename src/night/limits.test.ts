@@ -50,6 +50,24 @@ describe('provider pauses', () => {
     expect(() => parseModel('wrong', 'TEST')).toThrow('profile/model');
   });
 
+  const now = new Date(2026, 11, 23, 7, 30).getTime();
+  const day = 24 * 60 * min;
+  it.each([
+    ['resets in 3d 20h (2026-12-27 03:35)', new Date(2026, 11, 27, 3, 35).getTime()],
+    ['resets in 3d 20h', now + 3 * day + 20 * 60 * min], ['resets in 2h 5m.', now + 125 * min], ['resets in 45m', now + 45 * min],
+    ['resets in 45m (2026-02-30 03:35)', now + 45 * min], ['resets in 45m (2026-12-27 25:99)', now + 45 * min],
+    ['resets in 45m (2026-12-20 03:35)', now + 45 * min], ['resets in 45m (2026-12-27 03:35 UTC)', now + 45 * min],
+    ['resets at 2026-12-27T03:35:00Z', Date.parse('2026-12-27T03:35:00Z')], ['resets at 2026-12-20T03:35:00Z', null],
+    ['resets in (2026-12-20 03:35)', null], ['resets in 0m', null], ['resets in 3 days', null], ['resets in 3d 20hours', null],
+    ['resets in 5m 2h', null], ['resets in 99999d', null], ['resets in a while', null],
+    [`resets in ${'1'.repeat(100_000)}`, null], [`resets in ${' '.repeat(100_000)}(`, null],
+  ])('reads the reset time from the message (%#)', (text, expected) => {
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      expect(parseTirionResult(envelope('failed', `Usage limit reached; ${text}`)).usageLimit?.resetAt).toBe(expected);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
     ['usage limit', result(JSON.stringify({ outcome: { status: 'incomplete' }, usage_limit: { reason: 'usage limit reached' } }), 1)],
     ['rate limit', result(envelope('failed', 'rate limit reached'), 1)],

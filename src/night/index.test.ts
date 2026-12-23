@@ -85,6 +85,22 @@ describe('night shift', () => {
     expect(jobs).toHaveLength(5);
   });
 
+  it.each([
+    [[], []],
+    [['Writer'], ['no fallback model for the Writer; if its plan runs out, the crew waits']],
+    [['Reviewer'], ['no fallback model for the Reviewer; if its plan runs out, the crew waits']],
+    [['Writer', 'Reviewer'], ['no fallback model for the Writer or the Reviewer; if either plan runs out, the crew waits']],
+  ])('says once, and not on a restart, which roles have no fallback model (%#)', async (noFallback, lines) => {
+    services.noFallback = noFallback;
+    services.afterStep = (id) => { if (id === 'scout') throw new Error('interrupted'); };
+    await expect(runNight(options, services)).rejects.toThrow('interrupted');
+    const said = () => messages.filter((message) => message.startsWith('no fallback model'));
+    expect(said()).toEqual(lines);
+    delete services.afterStep;
+    expect(await runNight(options, services)).toBe('finished');
+    expect(said()).toEqual(lines);
+  });
+
   it('passes journaled copies to Hunt after a restart without copying the source again', async () => {
     const earlier = mkdtempSync(join(tmpdir(), 'gs-night-source-'));
     try {

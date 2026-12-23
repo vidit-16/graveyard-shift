@@ -34,6 +34,8 @@ export type NightServices = {
   reportFailed?: (shift: Shift, reason: string) => Promise<void>;
   monitor?: (date: string, probe: () => Promise<boolean>) => () => Promise<void>;
   afterStep?: (id: string) => void;
+  /** Roles that have no fallback model. */
+  noFallback?: readonly string[];
 };
 
 export async function nightStep<T extends JsonValue>(journal: ScoutJournal, id: string, action: () => T | Promise<T>, after?: NightServices['afterStep']): Promise<T> {
@@ -269,6 +271,10 @@ export async function runNight(options: NightOptions, services: NightServices): 
       const restart = previous && !frozen ? await restartMessage(options, shift, services.now()) : undefined;
       await nightStep(journal, 'announced', () => {
         services.log(date, `${shift.rehearsal ? 'Rehearsal: ' : ''}shift started; stop starting survivors at ${localClock.format(shift.deadline)} local time`);
+        const { noFallback = [] } = services;
+        if (noFallback.length) {
+          services.log(date, `no fallback model for the ${noFallback.join(' or the ')}; if ${noFallback.length > 1 ? 'either' : 'its'} plan runs out, the crew waits`);
+        }
         return true;
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);

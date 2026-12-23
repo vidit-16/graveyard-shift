@@ -31,8 +31,8 @@ export type Env = Record<string, string | undefined>;
 export const discordWebhookSetting = 'GS_DISCORD_WEBHOOK';
 
 export function parseDiscordWebhook(value: string | undefined): string | undefined {
-  if (value === undefined) return;
-  const webhook = value.trim();
+  const webhook = value?.trim();
+  if (!webhook) return;
   for (const host of ['discord.com', 'discordapp.com']) {
     const prefix = `https://${host}/api/webhooks/`;
     if (!webhook.startsWith(prefix)) continue;

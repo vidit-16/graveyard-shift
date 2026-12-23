@@ -109,6 +109,7 @@ export function createServices(cwd: string, settings: NightSettings): NightServi
   };
   return {
     now: Date.now, sleep: async (ms) => { await setTimeout(ms); }, log, connected,
+    noFallback: [...(writer.fallback ? [] : ['Writer']), ...(reviewer.fallback ? [] : ['Reviewer'])],
     preflight: () => preflight(cwd, settings),
     checkDisk: () => diskSpaceProblem(cwd, stateDir),
     checkLogMode: (date) => { assertNightLogMode(cwd, date, name, settings.rehearsal); },

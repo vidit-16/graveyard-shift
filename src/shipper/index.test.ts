@@ -269,13 +269,17 @@ it('claims only verified sibling mutants with a matching covered outcome', () =>
   expect(claims([survivorKey(sibling)])).toEqual([survivorKey(primary)]);
 }, 60_000);
 
-it('rejects approved artifacts that no longer match their verifier proof', () => {
-  const dir = join(settings.stateDir, 'approved', settings.target, scanned);
-  const artifact = readdirSync(dir).find((name) => name.endsWith('.patch'));
-  if (!artifact) throw new Error('Missing approved patch');
-  const path = join(dir, artifact);
+function damagePatch(item: Survivor) {
+  const path = join(settings.stateDir, 'approved', settings.target, scanned, `${encodeURIComponent(`${survivorKey(item)}:prompt`)}.patch`);
   writeFileSync(path, `${readFileSync(path, 'utf8')}\nChanged after verification.`);
-  expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved patch does not match the verified outcome');
+}
+
+it('rejects approved artifacts that no longer match their verifier proof', async () => {
+  // A sound patch for the same file is held back too.
+  scout([mutant(1), mutant(2)]);
+  await approve(mutant(2), 'test 2');
+  damagePatch(mutant(1));
+  expect(shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toMatchObject({ files: [], labels: {}, leftOut: [source] });
   scout([]);
   expect(() => shipInputs(settings.stateDir, settings.target, settings.repo, new Set())).toThrow('Approved survivor is not in the Scout summary.');
 }, 60_000);
@@ -576,6 +580,23 @@ async function addFiles(names: string[]) {
   statuses = Array.from({ length: items.length }, () => 'OK');
   return items;
 }
+
+it('leaves out only the file whose approved patch does not match its record, and says so once', async () => {
+  await addFiles(['b']);
+  damagePatch(mutant(1));
+  await expect(ship((id) => { if (id === 'plan') throw new Error('Stopped after plan.'); })).rejects.toThrow('Stopped after plan.');
+  expect(await ship()).toMatchObject([{ file: 'src/b/index.ts', pr: { number: 1 }, gate: 'passed' }]);
+  expect(pushed).toHaveLength(1);
+  const night = readdirSync(join(root, 'runs')).find((file) => file.startsWith('night-')) ?? 'missing';
+  const said = () => readFileSync(join(root, 'runs', night), 'utf8').match(/add -> left out: an approved patch does not match its verified record/g);
+  expect(said()).toHaveLength(1);
+  // The next batch finds only the damaged patch: it still does not ship.
+  expect(await ship()).toEqual([]);
+  expect(await ship()).toEqual([]);
+  expect(said()).toHaveLength(2);
+  expect(pushed).toHaveLength(1);
+  expect(prs).toBe(1);
+}, 60_000);
 
 it.each(['verification', 'remote'])('continues other files during %s outages, stopping after the third consecutive failure', async (kind) => {
   const items = await addFiles(['b', 'c', 'd', 'e', 'f']);

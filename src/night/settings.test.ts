@@ -52,7 +52,7 @@ it('guards the official date-fns target for GitHub shipping', () => {
 });
 
 it.each([
-  '', 'not a URL', 'http://discord.com/api/webhooks/123/fixture', 'https://discord.net/api/webhooks/123/fixture',
+  'not a URL', 'http://discord.com/api/webhooks/123/fixture', 'https://discord.net/api/webhooks/123/fixture',
   'https://discord.com.example.org/api/webhooks/123/fixture', 'https://discord.com@other.example/api/webhooks/123/fixture',
   'https://discord.com/api/webhooks/123', 'https://discord.com/api/webhooks/123/fixture/extra',
   'https://discord.com/api/webhooks/123/fixture?redirect=other', 'https://discord.com/api/webhooks/123/fixture#other',
@@ -69,8 +69,35 @@ it.each([undefined, '0', '1', ' 1 '])('validates the closed PR retry setting (%s
   expect(settings.retryClosedPRs).toBe(value?.trim() === '1');
 });
 
-it.each(['', 'true', '2', '-1', '1.0'])('rejects an invalid closed PR retry setting (%#)', (value) => {
+it.each(['true', '2', '-1', '1.0'])('rejects an invalid closed PR retry setting (%#)', (value) => {
   expect(() => parseNightSettings({ GS_RETRY_CLOSED_PRS: value }, '.')).toThrow('GS_RETRY_CLOSED_PRS must be 0 or 1.');
+});
+
+const project = join(import.meta.dirname, '..', '..');
+const models = { GS_WRITER_PROFILE: 'p', GS_WRITER_MODEL: 'writer', GS_REVIEWER_PROFILE: 'p', GS_REVIEWER_MODEL: 'reviewer' };
+
+it.each(['GS_WRITER_FALLBACK', 'GS_REVIEWER_FALLBACK', 'GS_REPORT_MODEL', 'GS_MAX_SURVIVORS', 'GS_NIGHT_HOURS', 'GS_ROUND', 'GS_RETRY_CLOSED_PRS',
+  'GS_DISCORD_WEBHOOK', 'GS_REPORT_EFFORT', 'GS_EFFORT', 'GS_BUG_EFFORT', 'GS_TARGET', 'GS_STATE_DIR', 'GS_TIRION_BIN', 'GS_TIRION_ENV', 'GS_EARLIER_STATES',
+  'GS_SHIP', 'GS_SHIP_REPO', 'GS_SONAR_PROJECT', 'GS_GITHUB_TOKEN', 'GS_SONAR_TOKEN'])('treats an empty %s as not set', (name) => {
+  const unset = parseNightSettings(models, project);
+  for (const value of ['', '  ']) expect(parseNightSettings({ ...models, [name]: value }, project)).toEqual(unset);
+});
+
+it.each(['GS_WRITER_FALLBACK', 'GS_REVIEWER_FALLBACK', 'GS_REPORT_MODEL', 'GS_MAX_SURVIVORS', 'GS_NIGHT_HOURS', 'GS_ROUND'])('still refuses a wrong %s', (name) => {
+  expect(() => parseNightSettings({ ...models, [name]: 'wrong' }, project)).toThrow(name);
+});
+
+it('still refuses a shift length without minutes', () => {
+  expect(() => parseNightSettings(models, project, ['--for', 'm'])).toThrow('--for must be a positive number.');
+});
+
+it.each([
+  ['GS_WRITER_FALLBACK', 'other/REVIEWER', 'GS_REVIEWER_MODEL'], ['GS_WRITER_FALLBACK', 'other/Writer', 'GS_WRITER_MODEL'],
+  ['GS_REVIEWER_FALLBACK', 'other/WRITER', 'GS_WRITER_MODEL'], ['GS_REVIEWER_FALLBACK', 'other/Reviewer', 'GS_REVIEWER_MODEL'],
+])('refuses %s set to %s', (name, value, taken) => {
+  expect(() => parseNightSettings({ ...models, [name]: value }, project)).toThrow(new ConfigError(`${name} must differ from ${taken}.`));
+  expect(parseNightSettings({ ...models, [name]: 'other/spare' }, project).plans[name === 'GS_WRITER_FALLBACK' ? 'writer' : 'reviewer'].fallback)
+    .toEqual({ profile: 'other', model: 'spare' });
 });
 
 it('resolves earlier states in order and rejects invalid folders before startup', () => {
