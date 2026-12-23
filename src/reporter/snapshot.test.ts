@@ -193,6 +193,50 @@ describe('Discord snapshots', () => {
     expectStopped();
   });
 
+  const copiesOf = async (html: string) => {
+    writeFileSync(file, html);
+    expect((await snapshot()).attachments).toHaveLength(2);
+    expect(readFileSync(file, 'utf8')).toBe(html);
+    const [phone = '', printed = ''] = calls.filter(({ method }) => method === 'Page.setDocumentContent').map(({ params }) => String(params.html));
+    return { phone, printed };
+  };
+  const words = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).sort();
+
+  it('moves the extra notices, the proofs and the next line to a full-width section in the PDF only', async () => {
+    const first = '<section class="deaths"><h2>Deaths</h2><div class="notices"><article class="notice">First<br>notice</article></div>';
+    const extra = '<summary>and 1 more</summary><div class="notices"><article class="notice" title="a > b">Second<wbr></article></div></details>';
+    const proof = '<summary>Proof for every notice</summary><ul><li>Proof one</li><li>Proof two</li></ul></details>';
+    const next = '<p class="next">What\'s next</p>';
+    const desk = '<div class="desk"><details open><summary>Action details</summary></details></div>';
+    const { phone, printed } = await copiesOf(`<head></head><main><div class="front">${desk}${first}<details>${extra}<details>${proof}${next}</section></div>\n<section>Later</section></main>`);
+    expect(printed).toContain(`<div class="front">${desk}${first}</section></div>\n<section class="more-deaths"><details open>${extra}<details open>${proof}${next}</section>\n<section>Later</section></main>`);
+    expect(phone).toContain(`${first}<details>${extra}<details>${proof}${next}</section></div>\n<section>Later</section></main>`);
+    expect(phone).not.toContain('more-deaths');
+    expect(words(printed)).toEqual(words(phone));
+  });
+
+  it.each([
+    ['a next line but no extra notices', '<section class="deaths"><div class="notices"><article class="notice">Only</article></div><p class="next">Next</p></section>'],
+    ['no deaths', '<div class="desk"><details open><summary>Action details</summary></details></div>'],
+    ['unexpected nesting', '<section class="deaths"><details open><p>Kept</details></section>'],
+  ])('adds no section to the PDF for %s', async (_name, content) => {
+    const main = `<main><div class="front">${content}</div><footer>End</footer></main>`;
+    const { printed } = await copiesOf(`<head></head>${main}`);
+    expect(printed).toContain(main);
+    expect(printed).not.toContain('<section class="more-deaths">');
+  });
+
+  it('keeps every word of the official night in the PDF copy', async () => {
+    const { phone, printed } = await copiesOf(readFileSync(new URL('../../site/official/report-2026-12-21-newspaper.html', import.meta.url), 'utf8'));
+    const [front = '', after = ''] = printed.split('<section class="more-deaths">');
+    expect(front.split('<section class="deaths">')[1]).not.toContain('<details');
+    expect(front.match(/<article class="notice">/g)).toHaveLength(3);
+    const section = after.split('</section>')[0] ?? '';
+    expect(section.match(/<article class="notice">/g)).toHaveLength(16);
+    expect(section).toMatch(/^<details open><summary>and 16 more<\/summary>[\s\S]*<details open><summary>Proof for every notice<\/summary>[\s\S]*<p class="next">/);
+    expect(words(printed)).toEqual(words(phone));
+  });
+
   it('handles long attribute whitespace without changing which links and details are kept', async () => {
     const gap = ' \t'.repeat(40_000);
     const kept = `<a title="href='local' >" ${gap}HREF ${gap}= ${gap}#receipt>External</a>`;

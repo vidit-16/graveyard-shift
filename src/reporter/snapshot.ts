@@ -110,17 +110,28 @@ const pdfStyle = `
   .front .figures { padding-inline-end: 1rem; }
   .front h1 { font-size: 3.5rem; }
   .front :is(code, dt, .glossary, .next, .action-notes small) { font-size: inherit; }
-  /* The PDF opens the extra notices and proofs, so set them as compact newspaper columns. */
   .deaths .notices { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4rem; }
-  .deaths details .notices { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .deaths .notice { font-size: .8125rem; }
   .deaths .notice h3 { font-size: 1rem; }
   .deaths .notice .proof { font-size: inherit; }
-  .deaths > details > ul { columns: 2; }
+
+  /* Everything after the front page is set small, to use less paper. */
+  .front ~ * { font-size: .8125rem; line-height: 1.3; }
+  .front ~ * :is(code, pre, .proof, .next) { font-size: inherit; }
+  .front ~ * h3 { font-size: 1rem; }
+  .front ~ section > details > ul, .front ~ section > details > details > ul, .front ~ section .scorecard td ul {
+    columns: 2; column-gap: 1.75rem; }
+  /* The PDF opens the extra notices and proofs, so they get the full width after the front page. */
+  .front ~ .more-deaths .notices { grid-template-columns: repeat(6,minmax(0,1fr)); gap: .4rem; }
+  .front ~ .more-deaths > details > ul { columns: 4; }
 
   h1, h2, h3, summary, section > h2 + p { break-after: avoid; }
   p { orphans: 2; widows: 2; }
-  tr, pre, .notice, .bug-briefs article, .deaths > details > ul > li, footer { break-inside: avoid; }
+  tr, pre, .notice, .bug-briefs article, .front ~ section details > ul > li, #receipt-list > details:last-child, footer { break-inside: avoid; }
+  /* A row holding a long list may continue on the next page instead of leaving a gap. */
+  tr:has(li) { break-inside: auto; }
+  /* The end of the last section moves to the next page with the footer. */
+  footer { break-before: avoid; }
   .bug-briefs { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .test-tables { grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); }
   .test-tables table { table-layout: fixed; }
@@ -130,6 +141,44 @@ const pdfStyle = `
   th, td, .notice-source, .notice-piece { overflow-wrap: anywhere; }
 }
 `;
+
+const voidTag = /^(?:br|col|hr|img|input|link|meta|wbr)$/i;
+
+// Moves the opened notices and proofs, and the "What's next" line below them,
+// from the narrow centre column into a full-width section after the front page.
+function widenDeaths(html: string): string {
+  const tags = /<(\/?)([a-z][a-z\d]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+  const open: string[] = []; // Elements from .front down to the current tag.
+  let inDeaths = false;
+  let start: number | undefined;
+  let kept = '';
+  let moved = '';
+  let copied = 0;
+  for (const { 0: tag, 1: slash, 2: name = '', index } of html.matchAll(tags)) {
+    if (voidTag.test(name)) continue;
+    if (!slash) {
+      const has = (value: string) => attribute(tag, 'class')?.split(/\s+/).includes(value) ?? false;
+      if (!open.length && !has('front')) continue;
+      if (open.length === 1) inDeaths = has('deaths');
+      if (open.length === 2 && inDeaths && (name.toLowerCase() === 'details' || (moved && has('next')))) start = index;
+      open.push(name.toLowerCase());
+    } else if (open.length) {
+      // Leave a page with unexpected nesting as it is, rather than risk losing text.
+      if (open.pop() !== name.toLowerCase()) return html;
+      const end = index + tag.length;
+      if (open.length === 2 && start !== undefined) {
+        kept += html.slice(copied, start);
+        moved += html.slice(start, end);
+        copied = end;
+        start = undefined;
+      }
+      if (!open.length) {
+        return moved ? `${kept}${html.slice(copied, end)}\n<section class="more-deaths">${moved}</section>${html.slice(end)}` : html;
+      }
+    }
+  }
+  return html;
+}
 
 function snapshotCopies(html: string) {
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
@@ -149,7 +198,7 @@ function snapshotCopies(html: string) {
     const style = `<style>${snapshotStyle}${extra}</style>`;
     return /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
   };
-  const pdf = styled(pdfStyle).replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
+  const pdf = widenDeaths(styled(pdfStyle)).replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
     attribute(tag, 'open') === undefined ? tag.replace(/>$/, ' open>') : tag);
   return { phone: styled(), pdf };
 }
