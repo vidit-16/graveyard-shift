@@ -328,7 +328,7 @@ describe('morning report', () => {
         expect(html).toContain('<h2>Needs you</h2><ol><li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.</li>');
         expect(html).toContain('<small>Signed out since 22:39; 1 tested survivor is waiting for review.');
         expect(text).toContain('Sign in to ChatGPT: run `tirion auth login chatgpt` — about 1 minute. Signed out since 22:39; 1 tested survivor is waiting for review.');
-        expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play/);
+        expect([text, html, JSON.stringify(facts)].join('\n')).not.toMatch(/TIRION_CREDENTIAL|Long wait|The crew had to wait/);
         expect(facts.calls).toContainEqual(expect.objectContaining({ reason: 'No ChatGPT sign-in at <sign-in file> · sign in again' }));
       } else {
         expect(text).toContain('## Needs you\n\n- 1 survivor was unfinished when the shift ended; the next shift picks them up.');
