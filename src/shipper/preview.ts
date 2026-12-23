@@ -4,12 +4,12 @@ import { openScoutJournal } from '../journal.js';
 import { huntMailbox } from '../mailbox.js';
 import { createNightLog } from '../scout/log.js';
 import { shipSteps } from './index.js';
-import { shipInputs } from './prepare.js';
+import { leftOutNote, shipInputs } from './prepare.js';
 import type { LocalSettings } from './settings.js';
 
 /** Preview each exact verified proposal without publishing or combining patches. */
 export async function previewShip(project: string, { stateDir, target }: LocalSettings, date: string) {
-  const { sha, files } = shipInputs(stateDir, target, 'preview', new Set());
+  const { sha, files, leftOut } = shipInputs(stateDir, target, 'preview', new Set());
   const journal = await openScoutJournal(stateDir, `preview:${target}`, date);
   const log = createNightLog(project, date, target);
   const handoff = huntMailbox(stateDir, target, date, 'preview', () => {}, (from, to) => { log.write(`${from} → ${to}`, 'local preview'); }, 'ship');
@@ -30,6 +30,7 @@ export async function previewShip(project: string, { stateDir, target }: LocalSe
       }
       return messages;
     });
+    for (const file of leftOut) log.write('shipper', leftOutNote(file));
     for (const text of messages.length ? messages : ['No approved patch to preview; no PR was opened.']) log.write('shipper', text);
     return messages;
   } finally { journal.close(); }

@@ -14,6 +14,26 @@ export function matchingFiles(packageDir: string, patterns: readonly string[]): 
     .map((file) => file.split(sep).join('/'));
 }
 
+/** On Windows, cmd.exe allows 8,191 characters for a whole command. */
+export const maxListLength = 6000;
+
+/** Split a list so that each part, joined with a one-character separator, stays under the limit. */
+export function splitToFit(items: readonly string[], limit = maxListLength): string[][] {
+  const groups: string[][] = [];
+  let length = 0;
+  for (const item of items) {
+    const group = groups.at(-1);
+    if (group && length + 1 + item.length < limit) {
+      group.push(item);
+      length += 1 + item.length;
+    } else {
+      groups.push([item]);
+      length = item.length;
+    }
+  }
+  return groups;
+}
+
 export interface Batch {
   id: string;
   files: string[];
@@ -29,7 +49,10 @@ export function makeBatches(files: readonly string[]): Batch[] {
       throw new Error('A mutation path contains a comma and cannot be passed to Stryker.');
     }
     // Old batch results truncated multi-line excerpts and cannot populate the new summary.
-    batches.push({ id: `batch:${String(batches.length + 1)}:${shortHash(JSON.stringify({ schema: 2, files: group }))}`, files: group });
+    // Parts of a group that is too long share its number, so the IDs of later batches stay the same.
+    for (const part of splitToFit(group)) {
+      batches.push({ id: `batch:${String(index / 15 + 1)}:${shortHash(JSON.stringify({ schema: 2, files: part }))}`, files: part });
+    }
   }
   return batches;
 }

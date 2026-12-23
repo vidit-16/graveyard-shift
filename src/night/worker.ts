@@ -108,9 +108,19 @@ async function huntRound(cwd: string, settings: NightSettings, journal: ScoutJou
 async function execute(cwd: string, settings: NightSettings, journal: ScoutJournal, job: Job): Promise<PhaseResult> {
   switch (job.phase) {
     case 'scout': {
-      await runScout(cwd, settings.hunt, undefined, (head) => nightStep(journal, 'scout-commit', head));
-      const { sha, batchIds } = loadCandidates(settings.stateDir, settings.name);
-      return sha ? { sha, batchIds: batchIds ?? [] } : {};
+      for (let call = 1; ; call++) {
+        await runScout(cwd, settings.hunt, undefined, (head) => nightStep(journal, 'scout-commit', head));
+        const { sha, batchIds = [], failedBatches = [] } = loadCandidates(settings.stateDir, settings.name);
+        // Each call scans only the batches that have not worked yet.
+        if (failedBatches.length && call < 3 && Date.now() < job.shift.deadline) continue;
+        if (failedBatches[0]) {
+          const total = failedBatches.length + batchIds.length;
+          if (!batchIds.length) throw new Error(`None of the ${String(total)} Scout batches could be scanned: ${failedBatches[0].error}`);
+          createNightLog(cwd, job.shift.date, settings.name)
+            .write('scout', `${String(failedBatches.length)} of ${String(total)} batches could not be scanned; their files are not covered tonight`);
+        }
+        return sha ? { sha, batchIds } : {};
+      }
     }
     case 'hunt': {
       const scout = await journal.completedResult('scout') as PhaseResult | undefined;

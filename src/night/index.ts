@@ -34,6 +34,8 @@ export type NightServices = {
   reportFailed?: (shift: Shift, reason: string) => Promise<void>;
   monitor?: (date: string, probe: () => Promise<boolean>) => () => Promise<void>;
   afterStep?: (id: string) => void;
+  /** Roles that have no fallback model. */
+  noFallback?: readonly string[];
 };
 
 export async function nightStep<T extends JsonValue>(journal: ScoutJournal, id: string, action: () => T | Promise<T>, after?: NightServices['afterStep']): Promise<T> {
@@ -62,6 +64,14 @@ async function restartMessage(options: NightOptions, shift: Shift, fallback: num
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** Saved steps that alone do not show that the night moved forward. */
+export const bookkeeping = /^(?:restart|time|call|call-started|plan-event|provider-pause|sign-in-check|connection|network-wait):/;
+
+/** An error after the shift has started: running the night again resumes it. */
+export class ShiftInterrupted extends Error {
+  constructor(cause: unknown) { super(errorMessage(cause), { cause }); }
+}
+
 export const nightStartError = (error: unknown) => error instanceof Error && 'errcode' in error && error.errcode === 5
   ? 'A night shift is already running in this state directory.' : oneLine(errorMessage(error));
 
@@ -83,6 +93,8 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
     if (completed !== undefined) return completed;
     const job = { phase, id, shift, limit, ...(earlierCopies.length ? { earlierCopies } : {}) };
     let streak = 0;
+    // Without a scan there is nothing to hunt, so Scout keeps trying until the deadline.
+    const givesUp = () => streak >= 5 && phase !== 'scout';
     let lastReason: string | undefined;
     for (let attempt = 1; ; attempt++) {
       const key = `${id}:attempt:${String(attempt)}`;
@@ -91,7 +103,7 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         const end = phase === 'reporter' ? until : Math.min(shift.deadline, until);
         if (end > services.now()) await services.sleep(end - services.now());
       };
-      if (prior) { streak = prior.streak; lastReason = prior.reason; if (streak >= 5) break; await sleepUntil(prior.until); continue; }
+      if (prior) { streak = prior.streak; lastReason = prior.reason; if (givesUp()) break; await sleepUntil(prior.until); continue; }
       if (phase !== 'reporter') {
         const canFinish = async () => network.online() && (phase === 'ship' && attempt === 1 ||
           phase === 'hunt' && await journal.completedResult(key) !== undefined);
@@ -114,12 +126,12 @@ function phaseRunner(journal: ScoutJournal, services: NightServices, shift: Shif
         const frozen = phase === 'reporter' && (await journalRecords(options.stateDir, `night-phase:${options.target}`, shift.date))
           .some(({ stepId, status }) => stepId === 'report-log-frozen' && status === 'succeeded');
         await save(`${key}:failure`, () => {
-          const message = `${id} stopped: ${reason}${streak >= 5 ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`;
+          const message = `${id} stopped: ${reason}${givesUp() ? '; giving up this phase' : `; retrying in ${String(delay / 1000)}s`}`;
           if (frozen) console.warn(message);
           else log(message);
           return { streak, until, reason, end: services.now() };
         });
-        if (streak >= 5) break;
+        if (givesUp()) break;
         await sleepUntil(until);
         continue;
       }
@@ -219,6 +231,7 @@ async function reporterFailure(journal: ScoutJournal) {
 export async function runNight(options: NightOptions, services: NightServices): Promise<'finished' | 'already finished' | 'report unavailable'> {
   mkdirSync(options.stateDir, { recursive: true });
   const release = acquireLock(join(options.stateDir, 'night-owner.sqlite'));
+  let started = false;
   try {
     const date = await activeDate(options, nightDate(services.now()));
     let logFrozen = false;
@@ -232,6 +245,7 @@ export async function runNight(options: NightOptions, services: NightServices): 
       if (await journal.completedResult('finished')) return 'already finished';
       const earlierCopies = await prepareEarlierStates(options.stateDir, options.earlierStates);
       const previous = await journal.completedResult('start') as Shift | undefined;
+      started = previous !== undefined;
       // A crash after the final report failure must not append a restart or heartbeat after its footer.
       if (previous && await journal.completedResult('reporter') === null) {
         logFrozen = true;
@@ -253,9 +267,14 @@ export async function runNight(options: NightOptions, services: NightServices): 
         const start = services.now();
         return { date, start, deadline: start + options.duration, roundSize: options.roundSize, max: options.max, ...(options.rehearsal ? { rehearsal: true } : {}) };
       }, services.afterStep);
+      started = true;
       const restart = previous && !frozen ? await restartMessage(options, shift, services.now()) : undefined;
       await nightStep(journal, 'announced', () => {
         services.log(date, `${shift.rehearsal ? 'Rehearsal: ' : ''}shift started; stop starting survivors at ${localClock.format(shift.deadline)} local time`);
+        const { noFallback = [] } = services;
+        if (noFallback.length) {
+          services.log(date, `no fallback model for the ${noFallback.join(' or the ')}; if ${noFallback.length > 1 ? 'either' : 'its'} plan runs out, the crew waits`);
+        }
         return true;
       }, services.afterStep);
       const network = await trackNetwork(journal, services, shift);
@@ -294,5 +313,8 @@ export async function runNight(options: NightOptions, services: NightServices): 
         return report === null ? 'report unavailable' : 'finished';
       } finally { if (!heartbeatStopped) await heartbeat(); }
     } finally { journal.close(); }
+  } catch (error) {
+    if (started) throw new ShiftInterrupted(error);
+    throw error;
   } finally { release(); }
 }

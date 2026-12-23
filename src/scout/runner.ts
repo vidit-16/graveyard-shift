@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseTirionEnvNames } from '../config.js';
 import { tirionEnvironment, type TirionRole } from '../crew.js';
 import type { RepeatResult } from '../verifier/index.js';
+import { closed, commandTimeout, CommandTimeout } from './processes.js';
 
 export interface Command {
   command: string;
@@ -12,6 +13,8 @@ export interface Command {
   env?: NodeJS.ProcessEnv;
   tirionRole?: TirionRole;
   fullStdout?: boolean;
+  /** Model calls (with a tirionRole) have their own limit instead. */
+  timeoutMs?: number;
 }
 
 export interface Runner {
@@ -25,6 +28,7 @@ interface CommandResult {
   code: number | null;
   signal: NodeJS.Signals | null;
   cutOff?: true;
+  timedOut?: true;
 }
 
 export interface CaptureRunner extends Runner {
@@ -35,11 +39,11 @@ export function commandLockPath(stateDir: string): string {
   return join(stateDir, 'scout-command.sqlite');
 }
 
-export function collect(child: ChildProcess, fullStdout: boolean, fullStderr: boolean): Promise<CommandResult> {
+export async function collect(child: ChildProcess, fullStdout: boolean, fullStderr: boolean): Promise<CommandResult> {
   let stdout = '';
   let stderr = '';
-  let cutOff = false;
-  child.on('message', (message: unknown) => { if (message === 'tirion-cut-off') cutOff = true; });
+  const messages = new Set<unknown>();
+  child.on('message', (message: unknown) => { messages.add(message); });
   child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
     stdout += chunk;
     if (!fullStdout) stdout = stdout.slice(-65536);
@@ -48,19 +52,21 @@ export function collect(child: ChildProcess, fullStdout: boolean, fullStderr: bo
     stderr += chunk;
     if (!fullStderr) stderr = stderr.slice(-65536);
   });
-  return new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => { resolve({ stdout, stderr, code, signal, ...(cutOff ? { cutOff: true } : {}) }); });
-  });
+  const { code, signal } = await closed(child);
+  return { stdout, stderr, code, signal, ...(messages.has('tirion-cut-off') ? { cutOff: true } : {}),
+    ...(messages.has('command-timed-out') ? { timedOut: true } : {}) };
 }
 
 export function createRunner(stateDir: string): CaptureRunner {
-  function launch({ command, args, cwd, env, tirionRole, fullStdout = false }: Command, fullOutput: boolean) {
+  async function launch({ command, args, cwd, env, tirionRole, fullStdout = false, timeoutMs = commandTimeout }: Command, fullOutput: boolean) {
     const worker = fileURLToPath(new URL(tirionRole ? '../tirion-worker.js' : './command-worker.js', import.meta.url));
     const extraEnv = tirionRole ? parseTirionEnvNames(process.env.GS_TIRION_ENV) : [];
     const workerArgs = tirionRole ? [tirionRole, command, extraEnv.join(','), ...args] : [command, ...args];
-    const parentEnv = tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) } : commandEnv(env);
-    return collect(startWorker(worker, cwd, workerArgs, parentEnv, Boolean(tirionRole)), fullStdout || fullOutput, fullOutput);
+    const parentEnv = tirionRole ? { PATH: process.env.PATH, ...tirionEnvironment(process.env, extraEnv) }
+      : { ...commandEnv(env), GS_COMMAND_TIMEOUT_MS: String(timeoutMs) };
+    const result = await collect(startWorker(worker, cwd, workerArgs, parentEnv, true), fullStdout || fullOutput, fullOutput);
+    if (result.timedOut) throw new CommandTimeout(command, timeoutMs);
+    return result;
   }
 
   function startWorker(worker: string, cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, ipc = false) {

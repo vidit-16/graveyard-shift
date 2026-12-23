@@ -397,8 +397,8 @@ function interruptions(facts: Facts) {
 
 export function standfirst(facts: Facts, night = isNightShift(facts)) {
   if (facts.demo) return `Demo: ${counted(facts.demo.previews.length, 'pull request')} previewed, none opened.`;
-  const wickets = survivorScorecard(facts).notKilled;
-  const escaped = wickets === 1 ? 'One got away' : wickets > 1 ? `${String(wickets)} got away` : '';
+  const { notKilled } = survivorScorecard(facts);
+  const escaped = notKilled === 1 ? 'One got away' : notKilled > 1 ? `${String(notKilled)} got away` : '';
   const { neverReached } = facts.counts;
   const unreached = neverReached > 0 ? `${String(neverReached)} ${neverReached === 1 ? 'was' : 'were'} never reached` : '';
   const survivors = [escaped, unreached].filter(Boolean).join(', and ');
@@ -407,22 +407,22 @@ export function standfirst(facts: Facts, night = isNightShift(facts)) {
   const longest = Math.max(0, ...interruptions(facts).map(({ start, end }) => end - start));
   const context = blocked ? (night ? 'The crew waited at the gate all night. You have the key.' : 'The crew is waiting at the gate. You have the key.')
     : longest >= 2 * hourMs && facts.counts.killed > 0
-      ? `Rain stopped play for ${counted(Math.floor(longest / hourMs), 'hour')}. The crew still buried ${String(facts.counts.killed)}.` : '';
+      ? `The crew had to wait for ${counted(Math.floor(longest / hourMs), 'hour')}. It still buried ${String(facts.counts.killed)}.` : '';
   return [context, survivors ? `${survivors}.` : ''].filter(Boolean).join(' ');
 }
 
-function playerOfTheMatch(shipping: Shipment[]) {
+function bestSingleTest(shipping: Shipment[]) {
   const deliveries = shipping.map((item) => ({ item,
     tests: item.detail?.tests ?? (item.detail?.addedTests === 1 ? [{ survivors: item.survivors }] : []),
     time: item.detail?.shippedAt ?? item.detail?.openedAt ?? item.pr.openedAt ?? Infinity }));
-  const player = deliveries.flatMap(({ item, tests, time }) =>
+  const bestTest = deliveries.flatMap(({ item, tests, time }) =>
     tests.map((test) => ({ item, count: new Set(test.survivors).size, time, title: 'title' in test ? test.title : undefined })))
     .sort((a, b) => b.count - a.count || a.time - b.time)[0];
-  if (!player || player.count < 2 || deliveries.some(({ item, tests, time }) => {
+  if (!bestTest || bestTest.count < 2 || deliveries.some(({ item, tests, time }) => {
     const possible = new Set(item.survivors).size;
-    return tests.length !== item.detail?.addedTests && (possible > player.count || (possible === player.count && time <= player.time));
+    return tests.length !== item.detail?.addedTests && (possible > bestTest.count || (possible === bestTest.count && time <= bestTest.time));
   })) return;
-  return player;
+  return bestTest;
 }
 
 function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.DateTimeFormat) {
@@ -433,12 +433,12 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
   const hours = ((facts.finished - facts.shift.start) / hourMs).toFixed(1);
   const killed = facts.demo?.killedKeys.length ?? facts.counts.killed;
   const summary = survivorScorecard(facts);
-  const wickets = summary.notKilled;
+  const { notKilled } = summary;
   const decisions = reviewDecisions(facts);
   const rejected = decisions.length ? `<details><summary>${e(reviewRejectionSummary(decisions.length))}</summary><ul>${list(decisions.map(({ label, reason }) =>
     `${display(lineLocations(label))}: ${display(period(reason))}`))}</ul></details>` : '';
-  const rows = [row(`Crew ${String(killed)}${wickets >= 10 ? ' all out' : `/${String(wickets)}`} in ${hours} hours`,
-    `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by ${facts.demo ? 'approved' : 'shipped'} tests; ${counted(wickets, 'survivor')} tried but not killed.`)];
+  const rows = [row(`${String(killed)} killed, ${String(notKilled)} not killed, in ${hours} hours`,
+    `${counted(facts.counts.judged, 'survivor')} judged. ${counted(killed, 'mutant')} killed by ${facts.demo ? 'approved' : 'shipped'} tests; ${counted(notKilled, 'survivor')} tried but not killed.`)];
   if (killed !== summary.killed) rows.push(row('Killed among those judged', counted(summary.killed, 'survivor')));
   if (summary.bugClaims) rows.push(row('Bug claims', `${counted(summary.bugClaims, 'survivor')} had a bug claim recorded.`));
   if (summary.harmless) rows.push(row('Harmless', `${counted(summary.harmless, 'change')} made no difference.`));
@@ -452,10 +452,10 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
     rows.push(row('Settled earlier', settled));
   }
   const shipped = facts.shipping.filter(closed);
-  const player = playerOfTheMatch(shipped);
-  if (player) rows.push(markupRow('Player of the match',
-    `${e(counted(player.count, 'mutant'))} killed by ${player.title ? `the test “${prose(player.title)}”` : 'one test'} in ${prose(nameOf(player.item))}, ${prLink(player.item)}.`));
-  if (summary.unfinished) rows.push(row('Not out', `${counted(summary.unfinished, 'survivor')} unfinished when the shift ended (not included in the judged total).`));
+  const bestTest = bestSingleTest(shipped);
+  if (bestTest) rows.push(markupRow('Best single test',
+    `${e(counted(bestTest.count, 'mutant'))} killed by ${bestTest.title ? `the test “${prose(bestTest.title)}”` : 'one test'} in ${prose(nameOf(bestTest.item))}, ${prLink(bestTest.item)}.`));
+  if (summary.unfinished) rows.push(row('Unfinished', `${counted(summary.unfinished, 'survivor')} unfinished when the shift ended (not included in the judged total).`));
   const timing = timedRoles.flatMap((role) => {
     const avg = facts.averageRoleMinutes?.[role];
     return avg === undefined ? [] : [`${role} ${avg.toFixed(1)} min${role === 'shipping' ? ' per PR' : ''}`];
@@ -469,11 +469,11 @@ function scorecard(facts: Facts, totals: string, night: boolean, clock: Intl.Dat
   for (const { start, end, role, cause } of pauses.filter(({ start, end }) => end - start >= halfHour)) {
     const elapsed = Math.round((end - start) / 60_000);
     const length = [elapsed >= 60 ? counted(Math.floor(elapsed / 60), 'hour') : '', elapsed % 60 ? counted(elapsed % 60, 'minute') : ''].filter(Boolean).join(' ');
-    rows.push(row(`Rain stopped play ${range(start, end)}`, `${role ? `The ${role}` : 'The crew'} could not run for ${length} (${cause}).`));
+    rows.push(row(`Long wait ${range(start, end)}`, `${role ? `The ${role}` : 'The crew'} could not run for ${length} (${cause}).`));
   }
   if (short.length) {
     const breaks = short.map(({ start, end }) => end - start < 60_000 ? `${clock.format(start)}, under a minute` : range(start, end));
-    rows.push(row(`Chai breaks: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
+    rows.push(row(`Short waits: ${String(short.length)} (${breaks.join(', ')})`, 'Short provider or network pauses; the crew carried on.'));
   }
   return `<section><h2>Scorecard of the ${night ? 'night' : 'shift'}</h2><details><summary>${counted(facts.counts.judged, 'survivor')} judged</summary><p>${e(totals)}</p><table class="scorecard"><thead><tr><th scope="col">On the scorecard</th><th scope="col">What it means</th></tr></thead><tbody>${rows.join('\n')}</tbody></table>${rejected}</details></section>`;
 }

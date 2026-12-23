@@ -60,7 +60,7 @@ async function writerCheckpoint(git: Git, worktree: string, packageDir: string, 
       return { path, mode: stat.mode, content: stat.isFile() ? readFileSync(path) : null, link: stat.isSymbolicLink() ? readlinkSync(path) : null };
     });
   return async () => {
-    await resetPackage(git, packageDir, true);
+    await resetPackage(git, worktree, packageDir, true);
     await git(['-c', 'core.autocrlf=false', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths], worktree);
     await git(['clean', '-fd', '-e', '.env*', '--', '.'], worktree);
     if (patch) {
@@ -173,7 +173,7 @@ export async function runAttempt(runner: CaptureRunner, git: Git, settings: Hunt
       if (problem) return { attempt: { ...attempt, verification: { verdict: 'rejected', failedCheck: 'diff', evidence: problem } }, diff: null };
       if (changed && patch !== null) {
         if (written.replayed) {
-          await resetPackage(git, packageDir, true);
+          await resetPackage(git, worktree, packageDir, true);
           const patchFile = join(attemptDir, 'writer.patch');
           writeFileSync(patchFile, patch);
           await git(['apply', '--whitespace=nowarn', '--', patchFile], worktree);

@@ -27,7 +27,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
   const testFile = join(worktree, testPath);
   const dir = makeTempDir(join(tmpdir(), 'gs-combine-'));
   try {
-    await resetPackage(git, packageDir, true);
+    await resetPackage(git, worktree, packageDir, true);
     if (!lstatSync(testFile, { throwIfNoEntry: false })?.isFile()) throw new Error(`Expected a regular test file at ${testPath}.`);
     const original = readFileSync(testFile, 'utf8');
     const base = original.split(/\r?\n/);
@@ -52,7 +52,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
         result.dropped.push({ key: proposal.key, reason: error.message });
         continue;
       }
-      await resetPackage(git, packageDir, true);
+      await resetPackage(git, worktree, packageDir, true);
       writeFileSync(testFile, text);
       const claims = [...new Map([...result.claims, ...proposal.claims].map((item) => [survivorKey(item), item])).values()];
       const [first, ...others] = claims;
@@ -72,7 +72,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
       result.accepted.push(proposal.key);
       result.evidence = verification.evidence;
     }
-    await resetPackage(git, packageDir, true);
+    await resetPackage(git, worktree, packageDir, true);
     result.testCount = passing.length - baseline.length;
     if (result.accepted.length) {
       writeFileSync(testFile, prior);
@@ -85,7 +85,7 @@ export async function combine(runner: Runner, worktree: string, packagePath: str
 }
 
 export async function restoreCombined(git: Git, worktree: string, packagePath: string, patch: string) {
-  await resetPackage(git, join(worktree, packagePath), true);
+  await resetPackage(git, worktree, join(worktree, packagePath), true);
   if (!patch) return;
   const dir = makeTempDir(join(tmpdir(), 'gs-restore-'));
   try {

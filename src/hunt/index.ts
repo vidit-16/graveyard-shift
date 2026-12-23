@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonValue, OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import { analysisScores } from '../analyst/index.js';
@@ -14,7 +14,7 @@ import { acquireLock, waitForLock } from '../scout/lock.js';
 import { cleanInterruptedReferences, referenceCopies } from '../scout/references.js';
 import { createLog, createNightLog, oneLine, type Log } from '../scout/log.js';
 import { commandLockPath, createRunner, type CaptureRunner } from '../scout/runner.js';
-import { checkoutActivities, commitPattern, gitRunner, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
+import { checkoutActivities, commitPattern, gitRunner, hasCheckout, readTemplate, remoteCommit, resetCheckout } from '../scout/setup.js';
 import { mutationExcerpt, survivorKey, survivorLabels } from '../scout/survivors.js';
 import { loadTarget } from '../scout/target.js';
 import { ModelInterruption } from '../tirion.js';
@@ -144,7 +144,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
       }
       const scout = join(stateDir, 'work', name, 'scout');
       // Brief 02 summaries predate commit metadata; prefer the existing Scout clone over a moving HEAD.
-      const sha = summary.sha ?? (existsSync(scout)
+      const sha = summary.sha ?? (hasCheckout(scout)
         ? (await git(['rev-parse', 'HEAD'], scout)).trim() : await remoteCommit(git, target.repo, projectDir));
       if (!commitPattern.test(sha)) throw new Error('Could not determine the commit scanned by Scout.');
       const journal = await openScoutJournal(stateDir, `hunt:${name}`, sha);
@@ -248,7 +248,7 @@ export async function runHunt(projectDir: string, settings: HuntSettings, limit:
               await options.onResult?.(key, 'finished');
               continue;
             }
-            if (needsReset) await resetPackage(git, packageDir, true);
+            if (needsReset) await resetPackage(git, worktree, packageDir, true);
             const survivor = reviewSurvivor(key) ?? item;
             const timings: import('../night/time.js').Timing[] = [];
             const step: Step = async <T extends JsonValue>(id: string, action: () => T | Promise<T>) => {

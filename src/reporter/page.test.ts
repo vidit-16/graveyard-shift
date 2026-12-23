@@ -309,7 +309,7 @@ describe('the night edition', () => {
     expect(notices).toContain('Caught by the test “Returns 0 for equal dates”.');
     expect(notices).toContain('Caught by the test “Invalid dates and their reference date type”.');
     expect(html).not.toContain('got away.');
-    expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in add, <a href="https://example.test/pull/1">PR #1</a>.');
+    expect(html).toContain('Best single test</th><td>2 mutants killed by one test in add, <a href="https://example.test/pull/1">PR #1</a>.');
     const proofStart = '<details><summary>Proof for every notice</summary>';
     const proof = region(notices, proofStart, '</details>');
     expect(proof.match(/<li>/g)).toHaveLength(12);
@@ -322,7 +322,7 @@ describe('the night edition', () => {
     expect(html).toContain('Per survivor: writer 1.4 min, verifier 2.0 min, reviewer 0.7 min; shipping 5.1 min per PR.');
     expect(html).toContain(`Latest hash: <code title="${facts.ledger.latestHash ?? ''}">3f5c6a13ad1a</code>`);
     expect(html).not.toContain('<h2>What went wrong</h2>');
-    expect(html).not.toMatch(/Chai breaks|Rain stopped play|gradient|box-shadow|@import|<script|<img/i);
+    expect(html).not.toMatch(/Short waits|Long wait|The crew had to wait|gradient|box-shadow|@import|<script|<img/i);
     const md = renderReport(facts);
     expect(md).toContain('not settled (older run)');
     expect(md).not.toContain('Known bug, reported upstream');
@@ -416,11 +416,11 @@ describe('the night edition', () => {
     expect(html).toContain('1 tested survivor is waiting for review');
     expect(html).toContain('70% · unchanged (nothing shipped)');
     expect(html).toContain('<dt>Never reached</dt><dd>2</dd>');
-    expect(html).toContain('<th scope="row">Not out</th><td>1 survivor unfinished when the shift ended (not included in the judged total).');
+    expect(html).toContain('<th scope="row">Unfinished</th><td>1 survivor unfinished when the shift ended (not included in the judged total).');
     expect(html).toContain('2 survivors never reached and 1 unfinished. The next night starts with <code>src/add/index.ts</code>, ranked by Git churn and mutation kind.');
     expect(html).toContain('<p class="standfirst">The crew waited at the gate all night. You have the key. 2 were never reached.</p>');
     expect(html).toContain('SonarQube ranking was off: No SonarQube project configured; survivors were ranked by Git churn and mutation kind.');
-    expect(html).not.toMatch(/<h2>(Deaths|Harmless)|Review \d+ PR|Average time|not measured|Player of the match/);
+    expect(html).not.toMatch(/<h2>(Deaths|Harmless)|Review \d+ PR|Average time|not measured|Best single test/);
     expect(html.match(/claude auth login/g)).toHaveLength(1);
   });
 
@@ -434,7 +434,7 @@ describe('the night edition', () => {
     expect(html).toContain('<li>Sign in to ChatGPT: run <code>tirion auth login chatgpt</code> — about 1 minute.</li>');
     expect(html).toContain('<small>Signed out since 00:42; 1 tested survivor is waiting for review.');
     expect(html).toContain('No ChatGPT sign-in at &lt;sign-in file&gt; · sign in again');
-    expect(html).not.toMatch(/TIRION_CREDENTIAL|Rain stopped play|claude auth login/);
+    expect(html).not.toMatch(/TIRION_CREDENTIAL|Long wait|The crew had to wait|claude auth login/);
   });
 
   it('groups older claims in Needs you without presenting their examples as proof', () => {
@@ -500,14 +500,14 @@ describe('the night edition', () => {
     expect(needs).not.toContain('https://github.com/date-fns/date-fns/pull/4349');
     expect(needs).toContain('<a href="#new-tests">Review 2 PRs</a>: 16 lines total, tests only — about 2 minutes.');
     expect(region(needs, 'aria-label="Pull requests">', '</ul>')).not.toContain('pull/2');
-    expect(html).toContain('Crew 3/2 in 9.0 hours');
+    expect(html).toContain('3 killed, 2 not killed, in 9.0 hours');
     const decisions = region(html, '</tbody></table><details><summary>2 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(decisions.match(/<li>/g)).toHaveLength(2);
     expect(html).toContain('ranked by SonarQube and Git churn');
-    expect(html).toContain('Rain stopped play 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
-    expect(html).toContain('Chai breaks: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
+    expect(html).toContain('Long wait 04:30–08:30</th><td>The reviewer could not run for 4 hours (provider unavailable).');
+    expect(html).toContain('Short waits: 2 (00:50–01:05, 03:10–03:14)</th><td>Short provider or network pauses; the crew carried on.');
     const wrong = region(html, '<h2>What went wrong</h2>', '</section>');
-    expect(wrong).not.toMatch(/Chai breaks|Rain stopped play/);
+    expect(wrong).not.toMatch(/Short waits|Long wait|The crew had to wait/);
     expect(wrong).toContain('00:50 to 01:05 (15 min): Internet connection lost.');
     expect(wrong).toContain('04:30 to 08:30 (4 hours):');
     expect(wrong).toContain('Restarted at 03:48 after the process was stopped; 21 finished steps kept, nothing redone among those steps.');
@@ -571,14 +571,14 @@ describe('the night edition', () => {
     [0, 20_000, '00:35, under a minute'],
     [50_000, 20_000, '00:35, under a minute'],
     [0, 60_000, '00:35–00:36'],
-  ] as const)('labels a Chai break starting %i ms into the minute and lasting %i ms as %s', (offset, lengthMs, label) => {
+  ] as const)('labels a short wait starting %i ms into the minute and lasting %i ms as %s', (offset, lengthMs, label) => {
     const facts = fixture('good');
     const start = facts.shift.start + 5 * 60_000 + offset;
     const html = renderPage({ ...facts, pauses: [{ start, end: start + lengthMs, lengthMs, failures: [] }] });
-    expect(html).toContain(`Chai breaks: 1 (${label})</th>`);
+    expect(html).toContain(`Short waits: 1 (${label})</th>`);
   });
 
-  it('uses the wickets in the standfirst alongside sign-ins or rain delays', () => {
+  it('uses the not-killed count in the standfirst alongside sign-ins or long waits', () => {
     const withoutUnreached = (facts: Facts) => ({ ...facts, counts: { ...facts.counts, neverReached: 0 } });
     const bad = withoutUnreached(fixture('bad'));
     const good = fixture('good');
@@ -588,7 +588,7 @@ describe('the night edition', () => {
     expect(standfirst(bad)).toBe('The crew waited at the gate all night. You have the key.');
     expect(standfirst({ ...bad, accountIssues: [{ ...issue, reviews: [], writer: false }] })).toBe('');
     expect(standfirst({ ...bad, accountIssues: [{ ...issue, end: bad.finished }] })).toBe('');
-    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3. 2 got away.');
+    expect(standfirst(rough)).toBe('The crew had to wait for 4 hours. It still buried 3. 2 got away.');
     expect(standfirst({ ...rough, accountIssues: [issue] })).toBe(`${standfirst(bad)} 2 got away.`);
     expect(standfirst({ ...rough, pauses: [], counts: { ...rough.counts, killed: 0 } })).toBe('2 got away.');
     expect(standfirst({ ...rough, counts: { ...rough.counts, killed: 0 } })).toBe('2 got away.');
@@ -597,14 +597,14 @@ describe('the night edition', () => {
     const clean = { ...rough, outcomes: [], failedShipments: [] };
     const twoHours = 7_200_000;
     expect(standfirst({ ...clean, pauses: [pause(twoHours - 1)] })).toBe('');
-    expect(standfirst({ ...clean, pauses: [pause(twoHours)] })).toBe('Rain stopped play for 2 hours. The crew still buried 3.');
+    expect(standfirst({ ...clean, pauses: [pause(twoHours)] })).toBe('The crew had to wait for 2 hours. It still buried 3.');
     expect(standfirst(good)).toBe('');
-    const wickets = Array.from({ length: 10 }, (_, index) => ({ key: String(index), label: String(index), verdict: 'stubborn' as const,
+    const survivingOutcomes = Array.from({ length: 10 }, (_, index) => ({ key: String(index), label: String(index), verdict: 'stubborn' as const,
       reason: 'Survived verification.', reviewerReason: null, approvedTests: null, time: start, rejections: [] }));
-    expect(standfirst({ ...clean, pauses: [], outcomes: wickets.slice(1) })).toBe('9 got away.');
-    expect(standfirst({ ...clean, pauses: [], outcomes: wickets })).toBe('10 got away.');
-    expect(standfirst({ ...clean, pauses: [], shipping: [], outcomes: wickets.slice(0, 1) })).toBe('One got away.');
-    expect(standfirst({ ...clean, outcomes: wickets })).toBe('Rain stopped play for 4 hours. The crew still buried 3. 10 got away.');
+    expect(standfirst({ ...clean, pauses: [], outcomes: survivingOutcomes.slice(1) })).toBe('9 got away.');
+    expect(standfirst({ ...clean, pauses: [], outcomes: survivingOutcomes })).toBe('10 got away.');
+    expect(standfirst({ ...clean, pauses: [], shipping: [], outcomes: survivingOutcomes.slice(0, 1) })).toBe('One got away.');
+    expect(standfirst({ ...clean, outcomes: survivingOutcomes })).toBe('The crew had to wait for 4 hours. It still buried 3. 10 got away.');
     expect(renderPage({ ...rough, pauses: [] })).toContain('<p class="standfirst">2 got away.</p>');
     expect(renderPage({ ...bad, shift: { ...bad.shift, rehearsal: true } })).not.toContain('SonarQube ranking was off');
   });
@@ -612,7 +612,7 @@ describe('the night edition', () => {
   it('shows the number never reached even when none got away', () => {
     const rough = fixture('rough');
     const bad = fixture('bad');
-    expect(standfirst(rough)).toBe('Rain stopped play for 4 hours. The crew still buried 3. 2 got away, and 2 were never reached.');
+    expect(standfirst(rough)).toBe('The crew had to wait for 4 hours. It still buried 3. 2 got away, and 2 were never reached.');
     expect(renderPage({ ...rough, pauses: [], counts: { ...rough.counts, neverReached: 196 } }))
       .toContain('<p class="standfirst">2 got away, and 196 were never reached.</p>');
     expect(standfirst({ ...bad, accountIssues: [], counts: { ...bad.counts, neverReached: 196 } })).toBe('196 were never reached.');
@@ -630,10 +630,10 @@ describe('the night edition', () => {
         tests: ['a', 'b', 'c'].map((key) => ({ survivors: [key] })) } },
     ];
     const html = renderPage({ ...facts, shipping });
-    expect(html).toContain('Player of the match</th><td>2 mutants killed by one test in compareAsc, <a href="https://example.test/pull/2">PR #2</a>.');
+    expect(html).toContain('Best single test</th><td>2 mutants killed by one test in compareAsc, <a href="https://example.test/pull/2">PR #2</a>.');
     const unknown = { ...third, survivors: ['a', 'b', 'c'], detail: { ...third.detail, addedTests: 3 } };
-    expect(renderPage({ ...facts, shipping: [second, unknown] })).not.toContain('Player of the match');
-    expect(renderPage({ ...facts, shipping: shipping.slice(2) })).not.toContain('Player of the match');
+    expect(renderPage({ ...facts, shipping: [second, unknown] })).not.toContain('Best single test');
+    expect(renderPage({ ...facts, shipping: shipping.slice(2) })).not.toContain('Best single test');
   });
 
   it('labels a long network interruption and reports an open provider pause from the recorded timestamps', () => {
@@ -642,8 +642,8 @@ describe('the night edition', () => {
     const html = renderPage({ ...facts, accountIssues: [], waits: [{ start, end: start + 31 * 60_000, lengthMs: 31 * 60_000,
       phase: 'network', reason: 'Offline.' }], pauses: [{ start: start + 20 * 60_000, end: null, lengthMs: null, failures: [] }],
     nightLogName: '..', measurement: { ...facts.measurement, error: 'Scout did not finish.' } });
-    expect(html).toContain('Rain stopped play 00:30–01:01</th><td>The crew could not run for 31 minutes (network unavailable).');
-    expect(html).toContain('Rain stopped play 00:50–01:30</th><td>The crew could not run for 40 minutes (provider unavailable).');
+    expect(html).toContain('Long wait 00:30–01:01</th><td>The crew could not run for 31 minutes (network unavailable).');
+    expect(html).toContain('Long wait 00:50–01:30</th><td>The crew could not run for 40 minutes (provider unavailable).');
     expect(html).toContain('00:50 to still open: the provider was unavailable (0 tries).');
     expect(html).toContain('Scout did not finish.');
     expect(html).not.toContain('Night log</a>');
@@ -741,7 +741,7 @@ describe('the night edition', () => {
     const extra = Array.from({ length: 9 }, (_, i) => ({ ...stubborn, key: `extra-${String(i)}`,
       reviewRejections: i < 5 ? [`Rejected reason ${String(i)}`] : [] }));
     const html = renderPage({ ...facts, pauses: [], outcomes: [...facts.outcomes, ...extra] });
-    expect(html).toContain('Crew 3 all out in 9.0 hours');
+    expect(html).toContain('3 killed, 11 not killed, in 9.0 hours');
     expect(html).toContain('11 survivors tried but not killed');
     const decisions = region(html, '</tbody></table><details><summary>7 reviewer rejections across proposal attempts (tests or claims)</summary>', '</details>');
     expect(decisions.match(/<li>/g)).toHaveLength(7);
@@ -1372,7 +1372,7 @@ describe('the night edition', () => {
   });
 
   it('preserves the bytes rendered from the tracked saved night shape', () => {
-    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"d9c5df1801f57c8c1d1c9fe1197e17dcc248c921c68303f0b1514df1098de4eb"`);
+    expect(createHash('sha256').update(renderPage(fixture('rough'))).digest('hex')).toMatchInlineSnapshot(`"b875d4ef368e1f9795e09d7da3b4b7ec479438942eabb42f1352da2f4d305120"`);
   });
 
   it('preserves the bytes rendered from the saved official night', () => {
@@ -1393,7 +1393,14 @@ describe('the night edition', () => {
       expect([...front.matchAll(/<h3>(.*?)<\/h3>/g)].map((match) => match[1]?.replaceAll('<wbr>', '')))
         .toEqual(['differenceInDays', 'areIntervalsOverlapping', 'differenceInMonths']);
       expect([...front.matchAll(/<a href="[^"]+">PR #(\d+)<\/a>/g)].map((match) => match[1])).toEqual(['35', '33', '31']);
-      expect(html.replaceAll('\r\n', '\n')).toBe(readFileSync(published, 'utf8').replaceAll('\r\n', '\n'));
+      // Keep the published edition intact. Update only the four renamed row headings
+      // in the expected HTML, then still compare every byte of the rendered page.
+      const expected = readFileSync(published, 'utf8').replaceAll('\r\n', '\n')
+        .replace(/<th scope="row">[^<]+(?=<\/th><td>78 survivors judged\.)/, '<th scope="row">35 killed, 3 not killed, in 6.4 hours')
+        .replace(/(<th scope="row">)[^<]+(?=<\/th><td>4 mutants killed by the test)/, '$1Best single test')
+        .replace(/(<th scope="row">)[^<]+(?=<\/th><td>2 survivors unfinished when the shift ended)/, '$1Unfinished')
+        .replace(/(<th scope="row">)[^:<]+(?=: \d+ \([^<]+\)<\/th><td>Short provider or network pauses)/, '$1Short waits');
+      expect(html.replaceAll('\r\n', '\n')).toBe(expected);
     } finally {
       now.mockRestore();
       rmSync(cwd, { recursive: true, force: true });

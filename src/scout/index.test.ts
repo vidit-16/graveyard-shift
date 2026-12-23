@@ -50,6 +50,7 @@ describe('Scout', () => {
         if (!cloneDir) throw new Error('Missing fake clone destination');
         const leftover = join(cloneDir, 'pkgs', 'core', 'node_modules', '.stryker-tmp');
         mkdirSync(leftover, { recursive: true });
+        mkdirSync(join(cloneDir, '.git'));
         writeFileSync(join(leftover, 'marker'), 'prior mutation run');
         const dirs = Array.from({ length: 16 }, (_, i) => [String(i).padStart(2, '0')]);
         for (const dir of [...dirs, ['tp', 'experimental']]) {
@@ -129,11 +130,11 @@ describe('Scout', () => {
     expect(await run()).toBe(6);
     // Reset and the upstream HEAD lookup are startup bookkeeping, not journaled activities.
     expect(commands()).toEqual([
-      ['git', ...checkout], ['git', ...clean], ['git', 'ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'],
+      ['git', 'rev-parse', '--absolute-git-dir'], ['git', ...checkout], ['git', ...clean], ['git', 'ls-files', '--others', '-z', '--', ':(glob)stryker-setup-*.js'],
       ['git', 'config', '--local', '--null', '--list'],
       ['git', 'ls-remote', '--exit-code', '--', 'https://github.com/vidit-16/date-fns.git', 'HEAD'],
     ]);
-    expect(calls.slice(0, 2).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir]);
+    expect(calls.slice(0, 3).map(({ cwd }) => cwd)).toEqual([packageDir, packageDir, packageDir]);
     expect(readFileSync(summaryFile, 'utf8')).toBe(summary);
     const logs = readdirSync(join(root, 'runs'));
     expect(logs).toHaveLength(2);

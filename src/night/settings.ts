@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigError, discordWebhookSetting, loadEnv, parseDiscordWebhook, parseEffort, parseHuntSettings, type Env } from '../config.js';
+import { ConfigError, discordWebhookSetting, loadEnv, parseDiscordWebhook, parseEffort, parseHuntSettings, type Env, type HuntSettings } from '../config.js';
 import { loadTarget } from '../scout/target.js';
 import { repoFromTarget } from '../shipper/remote.js';
 import { parseShipSettings } from '../shipper/settings.js';
@@ -41,10 +41,21 @@ function executable(command: string, cwd: string, path = process.env.PATH) {
   }
 }
 
+/** A fallback that is already the Writer's or the Reviewer's model could never be used. */
+function parseFallback(value: string | undefined, name: string, { writer, reviewer }: Pick<HuntSettings, 'writer' | 'reviewer'>) {
+  const fallback = parseModel(value, name);
+  for (const [setting, { model }] of [['GS_WRITER_MODEL', writer], ['GS_REVIEWER_MODEL', reviewer]] as const) {
+    if (fallback?.model.toLowerCase() === model.toLowerCase()) throw new ConfigError(`${name} must differ from ${setting}.`);
+  }
+  return fallback;
+}
+
 export function parseNightSettings(env: Env, cwd: string, args: readonly string[] = []) {
+  // An empty line in .env means "not set".
+  const setting = (name: string) => env[name]?.trim() || undefined;
   const discordWebhook = parseDiscordWebhook(env[discordWebhookSetting]);
-  const retryClosed = env.GS_RETRY_CLOSED_PRS?.trim();
-  if (retryClosed !== undefined && retryClosed !== '0' && retryClosed !== '1') {
+  const retryClosed = setting('GS_RETRY_CLOSED_PRS') ?? '0';
+  if (retryClosed !== '0' && retryClosed !== '1') {
     throw new ConfigError('GS_RETRY_CLOSED_PRS must be 0 or 1.');
   }
   const hunt = parseHuntSettings(env, cwd);
@@ -64,15 +75,16 @@ export function parseNightSettings(env: Env, cwd: string, args: readonly string[
   }
   const sonarProject = env.GS_SONAR_PROJECT?.trim() || target.sonarProject?.trim();
   if (hunt.writer.model.toLowerCase() === hunt.reviewer.model.toLowerCase()) throw new ConfigError('GS_REVIEWER_MODEL must differ from GS_WRITER_MODEL.');
-  const writer = parseModel(env.GS_WRITER_FALLBACK, 'GS_WRITER_FALLBACK');
-  const reviewer = parseModel(env.GS_REVIEWER_FALLBACK, 'GS_REVIEWER_FALLBACK');
+  const writer = parseFallback(setting('GS_WRITER_FALLBACK'), 'GS_WRITER_FALLBACK', hunt);
+  const reviewer = parseFallback(setting('GS_REVIEWER_FALLBACK'), 'GS_REVIEWER_FALLBACK', hunt);
   const plans: PlanModels = { writer: { primary: hunt.writer, ...(writer ? { fallback: writer } : {}) },
     reviewer: { primary: hunt.reviewer, ...(reviewer ? { fallback: reviewer } : {}) } };
-  const reportModel = parseModel(env.GS_REPORT_MODEL, 'GS_REPORT_MODEL');
+  const reportModel = parseModel(setting('GS_REPORT_MODEL'), 'GS_REPORT_MODEL');
+  const max = setting('GS_MAX_SURVIVORS');
   const reportEffort = parseEffort(env, 'GS_REPORT_EFFORT', 'high');
   return { hunt, ship, target, rehearsal, plans, reportModel, reportEffort, sonarProject, discordWebhook, stateDir: hunt.stateDir, name: hunt.target,
-    retryClosedPRs: retryClosed === '1', duration: duration(args, env.GS_NIGHT_HOURS), roundSize: positive(env.GS_ROUND, 'GS_ROUND', 8),
-    max: env.GS_MAX_SURVIVORS === undefined ? null : positive(env.GS_MAX_SURVIVORS, 'GS_MAX_SURVIVORS', 1) };
+    retryClosedPRs: retryClosed === '1', duration: duration(args, setting('GS_NIGHT_HOURS')), roundSize: positive(setting('GS_ROUND'), 'GS_ROUND', 8),
+    max: max === undefined ? null : positive(max, 'GS_MAX_SURVIVORS', 1) };
 }
 
 export function loadNightSettings(cwd: string, args?: readonly string[], options?: { phaseWorker: true }) {

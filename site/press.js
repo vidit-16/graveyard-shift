@@ -1,6 +1,5 @@
 /* global AudioContext, CustomEvent, addEventListener, clearInterval, dispatchEvent, document, innerHeight, innerWidth, matchMedia, removeEventListener, requestAnimationFrame, setInterval, setTimeout */
 const counts = [["00:16:10", 0, 0, 0], ["00:31:10", 0, 0, 0], ["00:46:10", 0, 0, 0], ["01:01:11", 5, 0, 0], ["01:16:11", 10, 0, 0], ["01:31:11", 13, 1, 3], ["01:46:11", 16, 1, 3], ["02:01:11", 18, 1, 3], ["02:16:11", 27, 1, 3], ["02:31:11", 31, 2, 5], ["02:46:11", 35, 4, 11], ["03:01:11", 39, 4, 11], ["03:16:11", 43, 5, 12], ["03:31:11", 48, 5, 12], ["03:46:12", 49, 7, 14], ["04:01:11", 51, 8, 17], ["04:16:11", 56, 8, 17], ["04:31:11", 58, 9, 18], ["04:46:12", 58, 12, 22], ["05:01:11", 60, 13, 23], ["05:16:12", 62, 13, 23], ["05:31:13", 66, 13, 23], ["05:46:12", 66, 15, 27], ["06:01:12", 71, 15, 27], ["06:16:12", 78, 15, 27], ["06:31:12", 78, 18, 34], ["06:39:15", 78, 19, 35]];
-const graves = ["01:14:18", "01:14:18", "01:14:18", "02:24:18", "02:24:18", "02:29:16", "02:29:16", "02:34:22", "02:34:22", "02:34:22", "02:34:22", "03:02:05", "03:37:38", "03:42:56", "03:47:50", "03:47:50", "03:47:50", "04:25:58", "04:31:09", "04:36:09", "04:41:31", "04:41:31", "04:46:51", "05:29:36", "05:34:25", "05:34:25", "05:34:25", "06:14:46", "06:14:46", "06:14:46", "06:20:00", "06:20:00", "06:20:00", "06:25:22", "06:30:42"];
 const $ = (id) => document.getElementById(id);
 const sign = $('sign');
 function flip(broken) {
@@ -20,16 +19,23 @@ const times = lines.map((li) => seconds(li.querySelector('time').textContent));
 const first = seconds(counts[0][0]), last = seconds(counts.at(-1)[0]);
 const clamp = (n) => Math.min(1, Math.max(0, n));
 const smooth = (n) => n * n * (3 - 2 * n);
-// One headstone on the horizon for each mutant killed that night.
-const yard = $('yard'), died = graves.map(seconds);
-const headstones = graves.map((_, i) => {
-  const stone = document.createElement('i'), row = i % 3, place = Math.floor(i / 3);
-  stone.style.cssText = `left:${(place + [.5, .1, .5][row]) / 12.4 * 100}%;--row:${2 - row};--tall:${[1, .88, 1.08, .94][(i * 7) % 4]}`;
+// One row of headstones. They light up as the night's bugs are caught.
+const yard = $('yard');
+const headstones = Array.from({ length: 9 }, (_, i) => {
+  const stone = document.createElement('i');
+  stone.style.cssText = `left:${(i + .1) / 9 * 100}%;--tall:${[1, .86, 1.08, .94][(i * 7) % 4]}`;
   stone.style.backgroundImage = `url(graves/small-${i * 5 % 8 + 1}.webp)`;
-  stone.style.rotate = `${[-2, 1.5, 0, 3, -1][i * 3 % 5]}deg`;
+  stone.style.rotate = `${[-2, 1.5, 0, 2, -1][i * 3 % 5]}deg`;
   yard.append(stone);
   return stone;
 });
+// The sky from midnight to morning: top, middle, horizon.
+const skies = [[0, [13, 15, 24], [18, 19, 29], [27, 25, 34]], [.45, [32, 42, 66], [66, 66, 88], [150, 98, 82]], [1, [127, 163, 187], [205, 185, 166], [240, 185, 131]]];
+function sky(light) {
+  const to = skies.findIndex(([at]) => light <= at) || 1, [a, ...from] = skies[to - 1], [b, ...next] = skies[to];
+  const mixed = from.map((colour, i) => `rgb(${colour.map((v, k) => Math.round(v + (next[i][k] - v) * (light - a) / (b - a))).join()})`);
+  return `linear-gradient(${mixed[0]}, ${mixed[1]} 55%, ${mixed[2]})`;
+}
 let fed = 0, waiting = false;
 
 // The press is made in the browser: no sound files, and silent until someone asks for it.
@@ -108,12 +114,20 @@ function draw() {
   const grown = Math.min(wide * .94, (high - 56) / ratio) / width;
   const scale = 1 + (grown - 1) * lift;
   const endX = (wide - width * scale) / 2, endY = (high - full * scale) / 2;
-  headstones.forEach((stone, i) => stone.classList.toggle('dead', p > .1 && died[i] <= now + 1));
+  headstones.forEach((stone, i) => stone.classList.toggle('dead', p > .1 && killed >= (i + 1) / 9 * 35));
+  document.querySelector('.scene').style.background = sky(.45 * smooth(clamp((night - .55) / .45)) + .55 * lift);
   const ground = phone ? floor - out : floor;
   const room = phone ? 84 : Math.min(168, high - 22 - document.querySelector('.hook').offsetTop - document.querySelector('.hook').offsetHeight - 18);
-  yard.style.cssText = `left:${phone ? x : Math.max(16, wide * .045)}px;width:${phone ? width : x - Math.max(16, wide * .045) - 34}px;top:${ground}px;--room:${Math.max(56, room)}px;opacity:${1 - clamp(lift * 2)}`;
-  const moon = $('moon'), size = phone ? 34 : Math.min(118, high * .125);
-  moon.style.cssText = `width:${size}px;height:${size}px;transform:translate(${phone ? wide - 54 : wide * (.86 + .04 * night) - size / 2}px, ${phone ? 18 : high * .082 + high * .66 * night ** 2}px);opacity:${1 - lift}`;
+  const left = phone ? x : Math.max(16, wide * .045), plot = phone ? width : x - left - 34;
+  yard.style.cssText = `left:${left}px;width:${plot}px;top:${ground}px;--room:${Math.max(56, Math.min(room, plot * .2))}px;opacity:${1 - clamp(lift * 2)}`;
+  // The moon keeps to the empty sky right of the first headline line, and sets before the paper reaches it.
+  const line = document.querySelector('.hook h1 span'), top = document.querySelector('.hook').offsetTop;
+  const size = phone ? 34 : Math.min(150, line.offsetHeight * 1.05), sheet = floor - out;
+  const moonX = phone ? wide - 54 : x + width - size - wide * .02 - wide * .1 * night, moonY = phone ? 18 : top + (line.offsetHeight - size) / 2;
+  const clear = phone ? 1 - clamp((night - .6) / .2) : clamp((sheet - moonY - size) / 60);
+  $('moon').style.cssText = `width:${size}px;height:${size}px;transform:translate(${moonX}px, ${moonY}px);opacity:${clear * (1 - clamp(lift * 3))}`;
+  const sun = Math.min(150, wide * .16);
+  $('sun').style.cssText = `width:${sun}px;height:${sun}px;transform:translate(${wide * .045}px, ${high - high * .62 * lift}px);opacity:${clamp(lift * 4)}`;
   paper.style.width = `${width}px`;
   paper.style.transform = `translate(${x + (endX - x) * lift}px, ${floor - out + (endY - floor + out) * lift}px) scale(${scale})`;
 }
@@ -126,7 +140,7 @@ function start() {
   if (!moving) {
     removeEventListener('scroll', queue); removeEventListener('resize', queue);
     lines.forEach((li) => { li.hidden = false; li.classList.remove('new'); });
-    paper.removeAttribute('style'); stage.removeAttribute('style'); delete stage.dataset.act;
+    paper.removeAttribute('style'); stage.removeAttribute('style'); document.querySelector('.scene').removeAttribute('style'); delete stage.dataset.act;
     $('clock').textContent = '06:39'; $('judged').textContent = 78; $('prs').textContent = 19; $('killed').textContent = 35;
     return;
   }
@@ -135,10 +149,6 @@ function start() {
   const rise = setInterval(() => { fed = ++row / 8; draw(); if (row === 8) clearInterval(rise); }, 110);
   draw();
   setTimeout(() => { if (!touched) flip(true); }, 2200);
-}
-for (const stone of document.querySelectorAll('.stones a')) {
-  const tell = () => { $('caught').textContent = `Caught by the test “${stone.dataset.test}”`; };
-  stone.addEventListener('pointerenter', tell); stone.addEventListener('focus', tell);
 }
 still.addEventListener('change', start);
 start();

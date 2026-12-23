@@ -93,6 +93,43 @@ it('journals each phase once and runs no Hunt or Analyst without a completed sca
   } finally { scout.close(); }
 }, 30_000);
 
+const scan = (scanned: number, failed: number) => ({ sha: 'scanned', survivors: [],
+  batchIds: Array.from({ length: scanned }, (_, i) => `batch:${String(i)}`),
+  failedBatches: Array.from({ length: failed }, (_, i) => ({ id: `failed:${String(i)}`, files: [], error: 'No tests were executed' })) });
+
+it('scans a batch that fails twice and then works', async () => {
+  boundary.candidates.mockReturnValueOnce(scan(1, 1)).mockReturnValueOnce(scan(1, 1)).mockReturnValue(scan(2, 0));
+  expect(await worker('scout')).toBeUndefined();
+  expect(boundary.scout).toHaveBeenCalledTimes(3);
+  expect((await rows()).find(({ stepId }) => stepId === 'scout')?.result).toEqual({ sha: 'scanned', batchIds: ['batch:0', 'batch:1'] });
+  expect(readdirSync(dir)).not.toContain('runs');
+});
+
+it('fails the phase when every batch still fails after three calls', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  boundary.candidates.mockReturnValue(scan(0, 2));
+  expect(await worker('scout')).toBe(1);
+  expect(boundary.scout).toHaveBeenCalledTimes(3);
+  expect(error).toHaveBeenCalledWith('None of the 2 Scout batches could be scanned: No tests were executed');
+  expect((await rows()).some(({ stepId, status }) => stepId === 'scout' && status === 'succeeded')).toBe(false);
+});
+
+it('logs one line for the batches that still fail, and hunts the rest', async () => {
+  boundary.candidates.mockReturnValue(scan(12, 2));
+  expect(await worker('scout')).toBeUndefined();
+  expect(boundary.scout).toHaveBeenCalledTimes(3);
+  expect(logs().match(/scout +2 of 14 batches could not be scanned; their files are not covered tonight\n/g)).toHaveLength(1);
+  expect(await worker('hunt', 'hunt:1')).toBeUndefined();
+  expect(boundary.hunt).toHaveBeenCalledOnce();
+});
+
+it('does not scan failed batches again after the deadline', async () => {
+  shift.deadline = Date.now() - 1;
+  boundary.candidates.mockReturnValue(scan(1, 1));
+  expect(await worker('scout')).toBeUndefined();
+  expect(boundary.scout).toHaveBeenCalledOnce();
+});
+
 it('passes the journaled exclusions to Hunt on each round with earlier copies', async () => {
   const clone = join(dir, 'work', 'fixture', 'scout');
   const copy = join(dir, 'earlier');

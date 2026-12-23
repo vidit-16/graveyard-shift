@@ -2,7 +2,7 @@ import { openScoutJournal } from '../journal.js';
 import { approvalId, shipInputs } from './prepare.js';
 import type { shipAuthor } from './delivery.js';
 
-export type Plan = Omit<ReturnType<typeof shipInputs>, 'labels'> & { date: string; author: typeof shipAuthor; ledgerHash: string;
+export type Plan = Omit<ReturnType<typeof shipInputs>, 'labels' | 'leftOut'> & { date: string; author: typeof shipAuthor; ledgerHash: string;
   destination: string; configuration: string; labels?: Record<string, string> };
 
 export async function nextBatch(stateDir: string, target: string, night: string, destination: string, skipped?: ReadonlySet<string>) {

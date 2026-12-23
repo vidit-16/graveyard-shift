@@ -93,7 +93,7 @@ describe('Hunt', { timeout: 30_000 }, () => {
         calls.push(request);
         const { command, args, cwd, env } = request;
         if (command === 'git') {
-          if (args[0] === 'clone') mkdirSync(join(args.at(-1) ?? '', 'pkgs', 'core'), { recursive: true });
+          if (args[0] === 'clone') for (const path of ['.git', join('pkgs', 'core')]) mkdirSync(join(args.at(-1) ?? '', path), { recursive: true });
           if (args[0] === 'ls-remote') return `${sha}\tHEAD\n`;
           if (args[0] === 'rev-parse') return `${sha}\n`;
           if (args[0] === 'ls-tree') return headEntries;
@@ -658,6 +658,7 @@ describe('Hunt', { timeout: 30_000 }, () => {
     const worktree = join(settings.stateDir, 'work', settings.target, 'writer');
     const live = join(worktree, 'pkgs', 'core', '.graveyard-reference');
     mkdirSync(live, { recursive: true });
+    mkdirSync(join(worktree, '.git'));
     writeFileSync(join(live, 'README.md'), '# Read-only reference packages\n\nGraveyard Shift generated these copies from Git-tracked files for this call. Do not edit or ship them.\n');
     writeFileSync(join(live, 'orphan'), 'from an interrupted call');
     for (const [file, text] of [
@@ -1179,6 +1180,7 @@ describe('Hunt', { timeout: 30_000 }, () => {
       key: `src/add/index.ts:10:4:ArithmeticOperator:${shortHash(survivor.replacement)}` };
     const source = join(settings.stateDir, 'work', 'date-fns', 'writer', 'pkgs', 'core', 'src', 'add');
     mkdirSync(source, { recursive: true });
+    mkdirSync(join(settings.stateDir, 'work', 'date-fns', 'writer', '.git'));
     writeFileSync(join(source, 'index.ts'), '\n'.repeat(9) + 'abc def\n x;\n');
     writeFileSync(join(settings.stateDir, 'survivors.json'), JSON.stringify({ target: 'date-fns', sha, survivors: [legacy] }));
     captureOverride = () => {

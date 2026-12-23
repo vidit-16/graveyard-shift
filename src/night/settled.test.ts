@@ -114,7 +114,7 @@ it('treats an unavailable earlier commit as changed and omits PR exclusions from
   expect(log).toContain('1 settled survivor judged again: its source file changed');
 }, 30_000);
 
-it('does nothing without copies and never falls back from an unfinished latest night', async () => {
+it('does nothing without copies and falls back to an older night for survivors the latest holds no verdict for', async () => {
   const items = summarizeSurvivors([mutant(1)]);
   const copies = job.earlierCopies;
   job.earlierCopies = [];
@@ -128,7 +128,43 @@ it('does nothing without copies and never falls back from an unfinished latest n
   outcomes(older, items.map(({ key }) => ({ key, verdict: 'equivalent' })));
   summary(latest, before, items);
   outcomes(latest, []);
-  expect(await check()).toEqual({ skipped: [], changed: [] });
+  expect(await check()).toEqual({ skipped: items.map(({ key }) => ({ key, verdict: 'equivalent' })), changed: [] });
+}, 30_000);
+
+it('keeps what the first night settled when the second skipped it, and lets a newer verdict win', async () => {
+  const items = summarizeSurvivors([mutant(1), mutant(2), mutant(3), mutant(4)]);
+  const [first = '', reopened = '', resettled = '', second = ''] = items.map(({ key }) => key);
+  summary(settings.stateDir, after, items);
+  summary(older, before, items);
+  // The second night scanned another commit, so each copy must be checked against its own.
+  summary(latest, after, items);
+  outcomes(older, [first, reopened, resettled].map((key) => ({ key, verdict: 'equivalent' })));
+  outcomes(latest, [{ key: reopened, verdict: 'approved', sha: after }, { key: resettled, verdict: 'disputed', sha: after },
+    { key: second, verdict: 'unrealistic', sha: after }]);
+  expect(await check()).toEqual({ skipped: [{ key: first, verdict: 'equivalent' }, { key: resettled, verdict: 'disputed' },
+    { key: second, verdict: 'unrealistic' }], changed: [] });
+}, 30_000);
+
+it('compares the source file with the commit of the night that settled each survivor', async () => {
+  const items = summarizeSurvivors([{ ...mutant(1), file: changedFile }, { ...mutant(2), file: changedFile }]);
+  const [first = '', second = ''] = items.map(({ key }) => key);
+  summary(settings.stateDir, after, items);
+  summary(older, before, items);
+  summary(latest, after, items);
+  outcomes(older, [{ key: first, verdict: 'equivalent' }]);
+  outcomes(latest, [{ key: second, verdict: 'equivalent', sha: after }]);
+  expect(await check()).toEqual({ skipped: [{ key: second, verdict: 'equivalent' }], changed: [first] });
+}, 30_000);
+
+it.each(['missing', 'broken', 'other target'])('skips a latest copy that cannot be used (%s)', async (problem) => {
+  const items = summarizeSurvivors([mutant(1)]);
+  summary(settings.stateDir, after, items);
+  summary(older, before, items);
+  outcomes(older, items.map(({ key }) => ({ key, verdict: 'equivalent' })));
+  outcomes(latest, items.map(({ key }) => ({ key, verdict: 'approved' })));
+  if (problem === 'broken') writeFileSync(join(latest, 'survivors.json'), '{');
+  if (problem === 'other target') writeFileSync(join(latest, 'survivors.json'), JSON.stringify({ target: 'other', sha: before, survivors: items }));
+  expect(await check()).toEqual({ skipped: items.map(({ key }) => ({ key, verdict: 'equivalent' })), changed: [] });
 }, 30_000);
 
 it('keeps a settled survivor out of the real Hunt admission and unfinished queues', async () => {

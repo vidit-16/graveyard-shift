@@ -5,7 +5,7 @@ import { commitPattern } from '../scout/setup.js';
 import { survivorKey, type Survivor } from '../scout/survivors.js';
 
 type Candidate = Survivor & { key: string };
-interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[] }
+interface Summary { target?: string; sha?: string; survivors: Candidate[]; batchIds?: string[]; failedBatches?: { error: string }[] }
 
 function legacyKey({ file, line, column, mutatorName, replacement }: Survivor): string {
   return `${file}:${String(line)}:${String(column)}:${mutatorName}:${shortHash(replacement)}`;

@@ -33,6 +33,18 @@ describe('mutation batches', () => {
     }
   });
 
+  it('splits a batch whose file list is too long without changing the IDs of the others', () => {
+    const long = Array.from({ length: 15 }, (_, index) => `src/15-${'x'.repeat(500)}/${String(index).padStart(2, '0')}.ts`);
+    const all = [...files.slice(0, 15), ...long, ...files.slice(16)];
+    const batches = makeBatches(all);
+    expect(batches.flatMap(({ files: group }) => group)).toEqual(all);
+    expect(batches.map(({ files: group }) => group.length)).toEqual([15, 11, 4, 15, 1]);
+    for (const { files: group } of batches) expect(group.join(',').length).toBeLessThan(6000);
+    const id = (number: number, group: string[]) => `batch:${String(number)}:${shortHash(JSON.stringify({ schema: 2, files: group }))}`;
+    expect(batches.map((batch) => batch.id)).toEqual([id(1, files.slice(0, 15)), id(2, long.slice(0, 11)), id(2, long.slice(11)),
+      id(3, files.slice(16, 31)), id(4, files.slice(31))]);
+  });
+
   it('rejects a comma in a path and can return no batches', () => {
     expect(makeBatches([])).toEqual([]);
     expect(() => makeBatches(['src/a,b/index.ts'])).toThrow(/comma/);

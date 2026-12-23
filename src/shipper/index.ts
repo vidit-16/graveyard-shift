@@ -19,7 +19,7 @@ import { combine, restoreCombined } from './combine.js';
 import { addedLines, fileLabel, headFor, prBody, publishBranch, reproducibleCommit, shipAuthor } from './delivery.js';
 import { nextBatch } from './batch.js';
 import { shortHash } from '../scout/batches.js';
-import { prepareShipper, shipInputs } from './prepare.js';
+import { leftOutNote, prepareShipper, shipInputs } from './prepare.js';
 import { githubAccess, isRemoteRefusal, localRemote, type Fetch, type PullRequest } from './remote.js';
 import { reviewRepair, revise } from './repair.js';
 import type { ShipSettings } from './settings.js';
@@ -103,7 +103,8 @@ export async function runShip(projectDir: string, settings: ShipSettings, option
       if (plan && (plan.destination !== destination || plan.configuration !== configuration)) {
         throw new Error('Resume this shipping batch with its original target, destination and SonarCloud project.');
       }
-      const inputs = plan ?? shipInputs(stateDir, name, destination, batch.attempted, options.prior);
+      const { leftOut, ...inputs } = plan ? { ...plan, leftOut: [] } : shipInputs(stateDir, name, destination, batch.attempted, options.prior);
+      for (const file of leftOut) await step(`left-out:${file}`, () => { log.write('shipper', leftOutNote(file)); return null; });
       if (!inputs.files.length) { if (!keepPending) rmSync(pointer, { force: true }); return []; }
       const access = async <T>(service: RemoteAccount, operation: string, action: () => Promise<T>) => {
         let result: T;

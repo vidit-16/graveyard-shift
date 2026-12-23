@@ -143,7 +143,7 @@ export function demoCommands(runner: CaptureRunner, modules: string, stateDir: s
     const files: MutationReport['files'] = {};
     for (const item of options.recorded.survivors) {
       const { file, line, column, endLine, endColumn, mutatorName, replacement } = item;
-      if (!ranges.has(`${file}:${String(line)}-${String(endLine)}`)) continue;
+      if (!ranges.has(file) && !ranges.has(`${file}:${String(line)}-${String(endLine)}`)) continue;
       const sourceFile = join(cwd, file);
       const original = readFileSync(sourceFile, 'utf8');
       const source = original.replaceAll('\r\n', '\n');

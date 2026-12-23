@@ -119,13 +119,23 @@ function resetTime(value: string | number | undefined): number | null {
   return Number.isFinite(timestamp) && Math.abs(timestamp) <= 8.64e15 ? timestamp : null;
 }
 
+function textAfter(text: string, markers: readonly string[]) {
+  const marker = markers.find((value) => text.includes(value));
+  return marker === undefined ? '' : text.slice(text.indexOf(marker) + marker.length);
+}
+
+/** Reads "resets at <ISO time>", "resets in 3d 20h (<local date and time>)" and "resets in 3d 20h"; only a time still to come counts. */
 function resetInText(text: string) {
-  const position = ['resets at ', 'reset at '].map((marker) => {
-    const index = text.indexOf(marker);
-    return index === -1 ? -1 : index + marker.length;
-  }).find((index) => index >= 0);
-  if (position === undefined) return null;
-  return resetTime(/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})/.exec(text.slice(position))?.[0]);
+  const now = Date.now();
+  const at = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})/.exec(textAfter(text, ['resets at ', 'reset at ']))?.[0];
+  const rest = textAfter(text, ['resets in ', 'reset in ']);
+  const [, date = '', clock = ''] = /^[^()]{0,40}\((\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?)\)/.exec(rest) ?? [];
+  const local = new Date(`${date}T${clock}`);
+  // JavaScript turns 30 February into 2 March; such a date is invalid here.
+  const bracket = local.getDate() === Number(date.slice(8)) ? local.getTime() : null;
+  const [, days, hours, minutes] = /^(?:(\d{1,4})d ?)?(?:(\d{1,4})h ?)?(?:(\d{1,4})m)?(?![a-z\d]| \d)/i.exec(rest) ?? [];
+  const length = ((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes ?? 0)) * 60_000;
+  return [resetTime(at), bracket, now + length].find((time) => time !== null && time > now) ?? null;
 }
 
 function usageLimit(result: ResultEnvelope, reasons: (string | undefined)[]) {
