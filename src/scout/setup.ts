@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { OmegaDurableTaskStepDefinition, OmegaDurableTaskStepHandler } from '@future-agi/omega-core';
 import { makeTempDir } from '../temp-dir.js';
@@ -35,8 +35,11 @@ export async function remoteCommit(git: Git, repo: string, cwd: string): Promise
   return sha;
 }
 
+/** Without its own `.git` a leftover folder is not a checkout: Git run in it could find a repository around the state directory. */
+export const hasCheckout = (worktree: string) => existsSync(join(worktree, '.git'));
+
 export async function resetCheckout(git: Git, worktree: string, packageDir: string, log: Log, srcOnly = false): Promise<void> {
-  if (!existsSync(worktree)) return;
+  if (!hasCheckout(worktree)) return;
   const start = Date.now();
   log('reset', 'started', 0);
   await resetPackage(git, worktree, packageDir, srcOnly);
@@ -65,7 +68,7 @@ export function checkoutActivities(projectDir: string, worktree: string, package
   const templates = testConfigs(projectDir);
   return [
     logged('prepare', async () => {
-      if (!existsSync(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
+      if (!hasCheckout(worktree) || (await git(['rev-parse', 'HEAD'], worktree)).trim() !== sha) {
         const parent = dirname(worktree);
         mkdirSync(parent, { recursive: true });
         const staging = makeTempDir(`${worktree}-cloning-`);
@@ -73,7 +76,8 @@ export function checkoutActivities(projectDir: string, worktree: string, package
         try {
           await git(['clone', '-c', 'core.autocrlf=false', '--no-checkout', '--', target.repo, checkout], parent);
           await git(['checkout', '--detach', sha], checkout);
-          rmSync(worktree, { recursive: true, force: true });
+          // Two renames, so that a killed run leaves this path complete or absent, never half-deleted.
+          if (existsSync(worktree)) renameSync(worktree, join(staging.path, 'old'));
           renameSync(checkout, worktree);
         } finally { await staging.cleanup(); }
       }

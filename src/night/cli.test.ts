@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const { run, load, services } = vi.hoisted(() => ({ run: vi.fn(), load: vi.fn(), services: vi.fn() }));
@@ -6,6 +9,32 @@ vi.mock('./settings.js', async (actual) => ({ ...await actual<typeof import('./s
 vi.mock('./services.js', () => ({ createServices: services }));
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it.each([true, false])('retries a started shift until it is over or five failures saved nothing (recovers: %s)', async (recovers) => {
+  vi.resetModules();
+  const { ShiftInterrupted } = await import('./index.js');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const stateDir = mkdtempSync(join(tmpdir(), 'gs-cli-'));
+  const sleep = vi.fn(() => Promise.resolve());
+  load.mockReturnValue({ stateDir, name: 'demo', hunt: {} });
+  services.mockReturnValue({ sleep });
+  run.mockReset().mockRejectedValue(new ShiftInterrupted(new Error('disk is full')));
+  if (recovers) run.mockRejectedValueOnce(new ShiftInterrupted(new Error('disk is full'))).mockResolvedValueOnce('already finished');
+  const exit = process.exitCode;
+  try {
+    process.exitCode = undefined;
+    await import('./cli.js');
+    expect(run).toHaveBeenCalledTimes(recovers ? 2 : 5);
+    expect(sleep).toHaveBeenCalledTimes(recovers ? 1 : 4);
+    expect(process.exitCode).toBe(recovers ? undefined : 1);
+    if (!recovers) expect(error).toHaveBeenLastCalledWith('disk is full');
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    process.exitCode = exit;
+    rmSync(stateDir, { recursive: true, force: true, maxRetries: 10 });
+  }
+}, 30_000);
 
 it.each(['finished', 'already finished', 'report unavailable', 'locked'] as const)('reports the %s status at the command boundary', async (status) => {
   vi.resetModules();

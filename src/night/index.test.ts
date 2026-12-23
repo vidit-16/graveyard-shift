@@ -383,11 +383,44 @@ describe('night shift', () => {
     expect(jobs.at(-1)?.shift.timeSpent?.networkWaitMinutes).toBe(0.42);
   });
 
+  it('lets Scout fail eight times, waits at most five minutes between tries, and then hunts', async () => {
+    options.duration = 60 * 60_000;
+    const normal = services.execute;
+    let failures = 0;
+    services.execute = (job) => job.phase === 'scout' && failures++ < 8 ? Promise.reject(new Error('clone failed')) : normal(job);
+    expect(await runNight(options, services)).toBe('finished');
+    expect(pauses).toEqual([10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000, 300_000]);
+    expect(jobs.map(({ phase }) => phase)).toEqual(['scout', 'analyst', 'hunt', 'ship', 'reporter']);
+    expect(messages.some((message) => message.includes('giving up'))).toBe(false);
+  });
+
+  it('ends at the deadline with a report when Scout fails all night', async () => {
+    const normal = services.execute;
+    services.execute = (job) => job.phase === 'scout' ? Promise.reject(new Error('clone failed')) : normal(job);
+    expect(await runNight(options, services)).toBe('finished');
+    expect(now).toBe(start + options.duration);
+    expect(jobs.map(({ phase }) => phase)).toEqual(['ship', 'reporter']);
+  });
+
+  it('replays an older night in which Scout already gave up', async () => {
+    const journal = await openScoutJournal(options.stateDir, 'night:demo', '2026-07-11');
+    try {
+      await nightStep(journal, 'start', () => ({ date: '2026-07-11', start, deadline: start + options.duration, roundSize: 2, max: null }));
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await nightStep(journal, `scout:attempt:${String(attempt)}`, () => ({ progress: 0, start }));
+        await nightStep(journal, `scout:attempt:${String(attempt)}:failure`, () => ({ streak: attempt, until: start, reason: 'clone failed', end: start }));
+      }
+      await nightStep(journal, 'scout', () => null);
+    } finally { journal.close(); }
+    expect(await runNight(options, services)).toBe('finished');
+    expect(jobs.map(({ phase }) => phase)).toEqual(['analyst', 'hunt', 'ship', 'reporter']);
+  });
+
   it('waits out a network outage and skips a phase after five failures without progress', async () => {
     services.connected = vi.fn(() => Promise.resolve(true)).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
     const normal = services.execute;
     services.execute = async (job) => {
-      if (job.phase === 'scout') throw new Error('exit 75');
+      if (job.phase === 'analyst') throw new Error('exit 75');
       return normal(job);
     };
     await runNight(options, services);

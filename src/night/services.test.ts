@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,7 +10,8 @@ import { createServices } from './services.js';
 import { parseNightSettings } from './settings.js';
 import { quarterHour, type Job } from './index.js';
 
-const { spawn, health } = vi.hoisted(() => ({ spawn: vi.fn(), health: vi.fn() }));
+const { spawn, health, records } = vi.hoisted(() => ({ spawn: vi.fn(), health: vi.fn(), records: vi.fn() }));
+vi.mock('../journal.js', async (load) => ({ ...await load<typeof import('../journal.js')>(), journalRecords: records }));
 vi.mock('node:child_process', async (load) => ({ ...await load<typeof import('node:child_process')>(), spawn }));
 vi.mock('../tirion.js', async (load) => ({ ...await load<typeof import('../tirion.js')>(), checkModelHealth: health }));
 
@@ -29,7 +30,8 @@ function child(code = 0, signal: string | null = null, message = '') {
   return events;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  records.mockReset().mockImplementation((await vi.importActual<typeof import('../journal.js')>('../journal.js')).journalRecords);
   spawn.mockReset().mockImplementation(() => child());
   health.mockReset().mockResolvedValue({});
   dir = mkdtempSync(join(tmpdir(), 'gs-services-'));
@@ -135,6 +137,77 @@ it('waits for the pending monitor probe on stop and records its failure once', a
   expect(log(dir)).toContain('network check failed: Error: fixture failure');
   vi.advanceTimersByTime(10_000);
   expect(probe).toHaveBeenCalledOnce();
+});
+
+it('does not reject when the monitor cannot write its failure to the night log', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+  writeFileSync(join(dir, 'runs'), 'not a folder');
+  const stop = services.monitor?.(date, () => Promise.reject(new Error('fixture failure')));
+  vi.advanceTimersByTime(10_000);
+  await expect(stop?.()).resolves.toBeUndefined();
+  expect(printed).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('network check failed: Error: fixture failure; could not write the night log: '));
+});
+
+async function passMinutes(count: number) {
+  for (let minute = 0; minute < count; minute++) {
+    vi.advanceTimersByTime(60_000);
+    // Let this check finish before the next one is due.
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+}
+
+it('stops a phase worker and its child after 90 minutes without a journal record', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.stubGlobal('fetch', () => Promise.resolve(new Response()));
+  const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const real = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+  spawn.mockImplementation((file: string, _args: string[], options: import('node:child_process').SpawnOptions) => real.spawn(file, ['-e', `
+const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+require('node:fs').writeFileSync('pids', process.pid + ' ' + child.pid + ' ');
+setInterval(() => {}, 1000);
+`], options));
+  records.mockResolvedValue([]);
+  const run = services.execute(job).then(() => 'finished', String);
+  const file = join(dir, 'pids');
+  await vi.waitFor(() => { expect(existsSync(file) && readFileSync(file, 'utf8')).toMatch(/ $/); }, { timeout: 10_000 });
+  const alive = () => readFileSync(file, 'utf8').trim().split(' ').filter((pid) => {
+    try { return process.kill(Number(pid), 0); } catch { return false; }
+  });
+  records.mockRejectedValueOnce(new Error('journal is busy'));
+  await passMinutes(90);
+  expect(printed).toHaveBeenCalledExactlyOnceWith('Worker check failed: Error: journal is busy');
+  expect(alive()).toHaveLength(2);
+  await passMinutes(1);
+  expect(await run).toBe('Error: hunt:1 made no progress for 90 minutes');
+  await vi.waitFor(() => { expect(alive()).toEqual([]); }, { timeout: 5000 });
+});
+
+it('does not count a pause, a sign-in wait, a network outage or time before a new record as silence', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const fetch = vi.fn(() => Promise.resolve(new Response()));
+  vi.stubGlobal('fetch', fetch);
+  const worker = Object.assign(new EventEmitter(), { stderr: new PassThrough() });
+  spawn.mockReturnValue(worker);
+  const row = (stepId: string, result: JsonValue, time = job.shift.start) => ({ stepId, status: 'succeeded', result, updatedAt: new Date(time).toISOString() });
+  const pause = (end: number | null) => ({ start: job.shift.start, until: job.shift.deadline, end });
+  job.shift.deadline = Date.now() + 60 * 60_000;
+  const run = services.execute(job).then(() => 'finished', String);
+  records.mockResolvedValue([row('provider-pause:1', pause(null))]);
+  await passMinutes(100);
+  records.mockResolvedValue([row('provider-pause:1', pause(null)), row('provider-pause:2', pause(job.shift.start)),
+    row('sign-in-check:1', { ...pause(null), account: 'chatgpt' }), row('sign-in-check:2', { ...pause(job.shift.start), account: 'claude' })]);
+  await passMinutes(100);
+  expect(fetch).not.toHaveBeenCalled();
+  records.mockResolvedValue([]);
+  fetch.mockRejectedValue(new Error('offline'));
+  await passMinutes(100);
+  fetch.mockResolvedValue(new Response());
+  await passMinutes(89);
+  records.mockResolvedValue([row('attempt:1', {}, Date.now() + 1000)]);
+  await passMinutes(90);
+  worker.emit('close', 0, null);
+  expect(await run).toBe('Error: Missing child result for hunt:1.');
 });
 
 it('heads only the remote origin and treats a transport error as offline', async () => {

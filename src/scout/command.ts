@@ -36,7 +36,8 @@ export async function runCommand<T>(command: string, args: readonly string[], ti
   const onSignal = (signal: NodeJS.Signals) => { stop(new Error(`${command} interrupted by ${signal}`)); };
   const timer = setTimeout(() => { stop(new CommandTimeout(command, timeoutMs)); }, timeoutMs);
   child.once('exit', () => { clearTimeout(timer); });
-  process.on('SIGTERM', onSignal).on('SIGINT', onSignal);
+  // SIGHUP: closing the terminal does not reach a detached command.
+  process.on('SIGTERM', onSignal).on('SIGINT', onSignal).on('SIGHUP', onSignal);
   try {
     const result = await finish(child);
     await stopped.done;
@@ -44,7 +45,7 @@ export async function runCommand<T>(command: string, args: readonly string[], ti
     return result;
   } finally {
     clearTimeout(timer);
-    process.off('SIGTERM', onSignal).off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal).off('SIGINT', onSignal).off('SIGHUP', onSignal);
   }
 }
 

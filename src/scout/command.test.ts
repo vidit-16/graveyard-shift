@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commandInvocation, runWorker } from './command.js';
+import { commandInvocation, runCommand, runWorker } from './command.js';
 import { acquireLock, waitForLock } from './lock.js';
+import { closed } from './processes.js';
 import { loadTarget } from './target.js';
 
 describe('command worker', () => {
@@ -48,6 +49,14 @@ describe('command worker', () => {
     await expect(runWorker([lock, parentPid, join(dir, 'missing-command')])).rejects.toThrow('ENOENT');
     const release = acquireLock(lock);
     release();
+  });
+
+  it.each(['SIGTERM', 'SIGHUP'] as const)('stops the command on %s', async (signal) => {
+    const listeners = process.listenerCount(signal);
+    const run = runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], 60_000, { stdio: 'ignore' }, closed);
+    process.emit(signal, signal);
+    await expect(run).rejects.toThrow(`interrupted by ${signal}`);
+    expect(process.listenerCount(signal)).toBe(listeners);
   });
 
   it('validates worker inputs', async () => {

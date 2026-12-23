@@ -124,6 +124,13 @@ it.each(['state', 'temp', 'project', null])('checks available disk blocks agains
   expect(stat.mock.calls.flat()).toEqual(low ? directories.slice(0, directories.indexOf(low) + 1) : directories);
 });
 
+it('carries on when the free space of a folder cannot be read, and still checks the others', () => {
+  const unreadable = () => { throw new Error('EIO: statfs'); };
+  expect(diskSpaceProblem('project', 'state', 'temp', unreadable)).toBeNull();
+  const low = (dir: string) => dir === 'project' ? { bsize: 4096, bavail: 1 } : unreadable();
+  expect(diskSpaceProblem('project', 'state', 'temp', low)).toBe('Night needs at least 2 GiB free at project.');
+});
+
 it.each(['before', 'after'])('resumes %s report sealing without a model call or a second seal', async (cut) => {
   const cwd = mkdtempSync(join(tmpdir(), 'gs-report-restart-'));
   const shift = { date: '2026-07-11', start: Date.now(), deadline: Date.now() + 60_000, roundSize: 1, max: null };
