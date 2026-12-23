@@ -124,12 +124,18 @@ const pdfStyle = `
   /* The PDF opens the extra notices and proofs, so they get the full width after the front page. */
   .front ~ .more-deaths .notices { grid-template-columns: repeat(6,minmax(0,1fr)); gap: .4rem; }
   .front ~ .more-deaths > details > ul { columns: 4; }
+  /* So do the opened details from the right column, which would leave a hole in the centre. */
+  .front ~ .more-desk > details > ul { columns: 3; }
+  .front ~ .more-desk small { font-size: inherit; }
+  .front ~ .more-desk details + h3 { margin-top: .6rem; }
 
   h1, h2, h3, summary, section > h2 + p { break-after: avoid; }
   p { orphans: 2; widows: 2; }
   tr, pre, .notice, .bug-briefs article, .front ~ section details > ul > li, #receipt-list > details:last-child, footer { break-inside: avoid; }
   /* A row holding a long list may continue on the next page instead of leaving a gap. */
   tr:has(li) { break-inside: auto; }
+  /* An action holding a long list may continue in the next column. */
+  .front ~ .more-desk li:has(li) { break-inside: auto; }
   /* The end of the last section moves to the next page with the footer. */
   footer { break-before: avoid; }
   .bug-briefs { grid-template-columns: repeat(4,minmax(0,1fr)); }
@@ -144,36 +150,57 @@ const pdfStyle = `
 
 const voidTag = /^(?:br|col|hr|img|input|link|meta|wbr)$/i;
 
-// Moves the opened notices and proofs, and the "What's next" line below them,
-// from the narrow centre column into a full-width section after the front page.
-function widenDeaths(html: string): string {
-  const tags = /<(\/?)([a-z][a-z\d]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+const tags = /<(\/?)([a-z][a-z\d]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+
+// "Needs you: action details" or "What went wrong: more", from the report's own heading and summary.
+function deskHeading(before: string, details: string): string {
+  const section = [...before.matchAll(/<h2(?:\s[^>]*)?>([\s\S]*?)<\/h2\s*>/gi)].at(-1)?.[1]?.replace(tags, '').trim();
+  const summary = (/<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary\s*>/i.exec(details)?.[1] ?? '').replace(tags, '').trim().replace(/^and \d+ /, '');
+  return section && summary ? `<h3>${section}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}</h3>` : '';
+}
+
+// Moves the opened details out of the narrow front-page columns into full-width sections after
+// the front page: first the notices, proofs and "What's next" line, then the desk's details.
+function fitFrontPage(html: string): string {
   const open: string[] = []; // Elements from .front down to the current tag.
-  let inDeaths = false;
+  let column: 'deaths' | 'desk' | undefined;
+  let part = 0; // Where the current section of the column starts.
   let start: number | undefined;
+  let depth = 0;
   let kept = '';
-  let moved = '';
+  let deaths = '';
+  let desk = '';
   let copied = 0;
   for (const { 0: tag, 1: slash, 2: name = '', index } of html.matchAll(tags)) {
     if (voidTag.test(name)) continue;
     if (!slash) {
       const has = (value: string) => attribute(tag, 'class')?.split(/\s+/).includes(value) ?? false;
       if (!open.length && !has('front')) continue;
-      if (open.length === 1) inDeaths = has('deaths');
-      if (open.length === 2 && inDeaths && (name.toLowerCase() === 'details' || (moved && has('next')))) start = index;
+      if (open.length === 1) column = has('deaths') ? 'deaths' : has('desk') ? 'desk' : undefined;
+      if (open.length === 2) part = index;
+      const details = name.toLowerCase() === 'details';
+      const moves = column === 'desk' ? open.length >= 2 && details
+        : column === 'deaths' && open.length === 2 && (details || (deaths && has('next')));
+      if (start === undefined && moves) {
+        start = index;
+        depth = open.length;
+      }
       open.push(name.toLowerCase());
     } else if (open.length) {
       // Leave a page with unexpected nesting as it is, rather than risk losing text.
       if (open.pop() !== name.toLowerCase()) return html;
       const end = index + tag.length;
-      if (open.length === 2 && start !== undefined) {
+      if (start !== undefined && open.length === depth) {
+        const block = html.slice(start, end);
         kept += html.slice(copied, start);
-        moved += html.slice(start, end);
+        if (column === 'desk') desk += deskHeading(html.slice(part, start), block) + block;
+        else deaths += block;
         copied = end;
         start = undefined;
       }
       if (!open.length) {
-        return moved ? `${kept}${html.slice(copied, end)}\n<section class="more-deaths">${moved}</section>${html.slice(end)}` : html;
+        const section = (name: string, content: string) => content && `\n<section class="${name}">${content}</section>`;
+        return kept + html.slice(copied, end) + section('more-deaths', deaths) + section('more-desk', desk) + html.slice(end);
       }
     }
   }
@@ -198,7 +225,7 @@ function snapshotCopies(html: string) {
     const style = `<style>${snapshotStyle}${extra}</style>`;
     return /<\/head>/i.test(protectedCopy) ? protectedCopy.replace(/<\/head>/i, `${style}</head>`) : protectedCopy + style;
   };
-  const pdf = widenDeaths(styled(pdfStyle)).replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
+  const pdf = fitFrontPage(styled(pdfStyle)).replace(/<details(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
     attribute(tag, 'open') === undefined ? tag.replace(/>$/, ' open>') : tag);
   return { phone: styled(), pdf };
 }

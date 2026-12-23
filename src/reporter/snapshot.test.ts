@@ -200,41 +200,66 @@ describe('Discord snapshots', () => {
     const [phone = '', printed = ''] = calls.filter(({ method }) => method === 'Page.setDocumentContent').map(({ params }) => String(params.html));
     return { phone, printed };
   };
+  const withoutDeskHeadings = (html: string) => html.replace(/<section class="more-desk">[\s\S]*?<\/section>/, (section) => section.replace(/<h3>.*?<\/h3>/g, ''));
   const words = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).sort();
 
-  it('moves the extra notices, the proofs and the next line to a full-width section in the PDF only', async () => {
+  it('moves the extra notices, the proofs, the next line and then the desk details to full-width sections in the PDF only', async () => {
     const first = '<section class="deaths"><h2>Deaths</h2><div class="notices"><article class="notice">First<br>notice</article></div>';
     const extra = '<summary>and 1 more</summary><div class="notices"><article class="notice" title="a > b">Second<wbr></article></div></details>';
     const proof = '<summary>Proof for every notice</summary><ul><li>Proof one</li><li>Proof two</li></ul></details>';
     const next = '<p class="next">What\'s next</p>';
-    const desk = '<div class="desk"><details open><summary>Action details</summary></details></div>';
-    const { phone, printed } = await copiesOf(`<head></head><main><div class="front">${desk}${first}<details>${extra}<details>${proof}${next}</section></div>\n<section>Later</section></main>`);
-    expect(printed).toContain(`<div class="front">${desk}${first}</section></div>\n<section class="more-deaths"><details open>${extra}<details open>${proof}${next}</section>\n<section>Later</section></main>`);
-    expect(phone).toContain(`${first}<details>${extra}<details>${proof}${next}</section></div>\n<section>Later</section></main>`);
-    expect(phone).not.toContain('more-deaths');
-    expect(words(printed)).toEqual(words(phone));
+    const needs = '<aside class="needs"><h2>Needs you</h2><ol><li>Review 9 PRs</li></ol>';
+    const nested = '<summary>and 1 more PRs</summary><ul><li><a href="https://example.test/9">#9</a></li></ul></details></li></ul></details>';
+    const actions = '<summary>Action details</summary><ul><li><a href="#new-tests">Tests</a>';
+    const wrong = '<section><h2>What <em>went</em> wrong</h2><ul><li>Stopped</li></ul>';
+    const failures = '<summary>and 12 more</summary><ul><li>Paused</li></ul></details>';
+    const later = '\n<section id="new-tests">Later</section></main>';
+    const front = `<div class="front"><div class="desk">${needs}<details class="action-notes">${actions}<details>${nested}</aside>${wrong}<details>${failures}</section></div>${first}<details>${extra}<details>${proof}${next}</section></div>`;
+    const { phone, printed } = await copiesOf(`<head></head><main>${front}${later}`);
+    expect(printed).toContain(`<div class="front"><div class="desk">${needs}</aside>${wrong}</section></div>${first}</section></div>` +
+      `\n<section class="more-deaths"><details open>${extra}<details open>${proof}${next}</section>` +
+      `\n<section class="more-desk"><h3>Needs you: action details</h3><details class="action-notes" open>${actions}<details open>${nested}` +
+      `<h3>What went wrong: more</h3><details open>${failures}</section>${later}`);
+    expect(printed).toContain('.front ~ .more-desk > details > ul { columns: 3; }');
+    expect(phone).toContain(`<main>${front}${later}`);
+    expect(phone).not.toMatch(/more-deaths|more-desk/);
+    expect(words(withoutDeskHeadings(printed))).toEqual(words(phone));
+  });
+
+  it('puts the desk details directly after a front page without deaths, under that report\'s own heading', async () => {
+    const details = '<summary>and 3 more</summary><ul><li>Kept</li></ul></details>';
+    const { printed } = await copiesOf(`<head></head><main><div class="front"><div class="desk"><section><h2>Trouble &amp; strife</h2><details>${details}</section></div></div><footer>End</footer></main>`);
+    expect(printed).toContain('<section><h2>Trouble &amp; strife</h2></section></div></div>' +
+      `\n<section class="more-desk"><h3>Trouble &amp; strife: more</h3><details open>${details}</section><footer>End</footer></main>`);
+    expect(printed).not.toContain('<section class="more-deaths">');
   });
 
   it.each([
     ['a next line but no extra notices', '<section class="deaths"><div class="notices"><article class="notice">Only</article></div><p class="next">Next</p></section>'],
-    ['no deaths', '<div class="desk"><details open><summary>Action details</summary></details></div>'],
+    ['a desk without details', '<div class="desk"><aside class="needs"><h2>Needs you</h2><ol><li>Review 1 PR</li></ol></aside></div>'],
     ['unexpected nesting', '<section class="deaths"><details open><p>Kept</details></section>'],
+    ['unexpected nesting in the desk', '<div class="desk"><section><h2>Desk</h2><details open><p>Kept</details></section></div>'],
   ])('adds no section to the PDF for %s', async (_name, content) => {
     const main = `<main><div class="front">${content}</div><footer>End</footer></main>`;
     const { printed } = await copiesOf(`<head></head>${main}`);
     expect(printed).toContain(main);
-    expect(printed).not.toContain('<section class="more-deaths">');
+    expect(printed).not.toMatch(/<section class="more-(?:deaths|desk)">/);
   });
 
   it('keeps every word of the official night in the PDF copy', async () => {
     const { phone, printed } = await copiesOf(readFileSync(new URL('../../site/official/report-2026-12-21-newspaper.html', import.meta.url), 'utf8'));
     const [front = '', after = ''] = printed.split('<section class="more-deaths">');
-    expect(front.split('<section class="deaths">')[1]).not.toContain('<details');
+    expect(front.split('<div class="front">')[1]).not.toContain('<details');
     expect(front.match(/<article class="notice">/g)).toHaveLength(3);
     const section = after.split('</section>')[0] ?? '';
     expect(section.match(/<article class="notice">/g)).toHaveLength(16);
     expect(section).toMatch(/^<details open><summary>and 16 more<\/summary>[\s\S]*<details open><summary>Proof for every notice<\/summary>[\s\S]*<p class="next">/);
-    expect(words(printed)).toEqual(words(phone));
+    expect(after).toContain('</section>\n<section class="more-desk"><h3>Needs you: action details</h3><details class="action-notes" open>');
+    const desk = after.split('<section class="more-desk">')[1]?.split('</section>')[0] ?? '';
+    expect([...desk.matchAll(/<h3>(.*?)<\/h3>/g)].map((match) => match[1])).toEqual(['Needs you: action details', 'What went wrong: more']);
+    const links = (html: string) => html.match(/<a\s[^>]*>/g)?.sort();
+    expect(links(printed)).toEqual(links(phone));
+    expect(words(withoutDeskHeadings(printed))).toEqual(words(phone));
   });
 
   it('handles long attribute whitespace without changing which links and details are kept', async () => {
